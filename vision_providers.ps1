@@ -121,6 +121,24 @@ function Get-VisionModelList {
     return @($r.data | ForEach-Object { [string]$_.id } | Where-Object { $_ -notmatch 'embedding|whisper|tts|dall-e|audio|realtime|moderation|transcribe|sora|babbage|davinci|gpt-image' } | Sort-Object -Descending)
 }
 
+# Which model "預設模型" means right now, so the settings panel can say it.
+# Claude: the same choice as photo_identify.ps1's Resolve-AnthropicModel --
+# claude-haiku-5-5 while it is offered, otherwise the newest Haiku, then
+# Sonnet, then Opus. Other services have no default (a model must be picked).
+$script:AnthropicPreferredModel = 'claude-haiku-5-5'
+function Get-VisionDefaultModel {
+    param([Parameter(Mandatory)][string]$Provider, [string[]]$ModelList)
+    if ($script:VisionProviders[$Provider].Kind -ne 'anthropic') { return '' }
+    $list = @($ModelList)
+    if ($list.Count -eq 0) {
+        if (-not (Test-VisionApiKey $Provider)) { return $script:AnthropicPreferredModel }
+        try { $list = @(Get-VisionModelList -Provider $Provider) } catch { return $script:AnthropicPreferredModel }
+    }
+    if ($list -contains $script:AnthropicPreferredModel) { return $script:AnthropicPreferredModel }
+    foreach ($tier in 'haiku', 'sonnet', 'opus') { $m = @($list | Where-Object { $_ -match $tier })[0]; if ($m) { return $m } }
+    return [string]@($list)[0]
+}
+
 function ConvertFrom-VisionAnswer {
     param([string]$Text)
     $t = ([string]$Text).Trim() -replace '(?s)^.*?```(?:json)?\s*', '' -replace '(?s)```.*$', ''

@@ -403,7 +403,15 @@ $onPick = {
 # ---- settings panel: which AI service/model reads the photos and films ----
 # The page never sees an API key: "輸入 API key" pops the entry window on this
 # computer and the key goes straight into Windows Credential Manager.
-$script:SettingsInfo = [ordered]@{ current = $null; providers = @(); models = [ordered]@{}; message = ''; messageOk = $true; busy = $false }
+$script:SettingsInfo = [ordered]@{ current = $null; providers = @(); models = [ordered]@{}; defaultModel = ''; message = ''; messageOk = $true; busy = $false }
+# Fill the Claude model list and say what "預設模型" is before anyone asks
+# (one quick call to the model list; skipped when there is no key yet).
+try {
+    if (Test-VisionApiKey 'claude') {
+        $script:SettingsInfo.models['claude'] = @(Get-VisionModelList -Provider 'claude')
+        $script:SettingsInfo.defaultModel = Get-VisionDefaultModel -Provider 'claude' -ModelList $script:SettingsInfo.models['claude']
+    } else { $script:SettingsInfo.defaultModel = $script:AnthropicPreferredModel }
+} catch { $script:SettingsInfo.defaultModel = $script:AnthropicPreferredModel }
 function Publish-SettingsInfo {
     $cur = Get-VisionSettings
     $script:SettingsInfo.current = [ordered]@{ provider = $cur.Provider; model = $cur.Model }
@@ -419,6 +427,7 @@ function Update-SettingsModels([string]$Provider) {
     try {
         $list = @(Get-VisionModelList -Provider $Provider)
         $script:SettingsInfo.models[$Provider] = $list
+        if ($Provider -eq 'claude') { $script:SettingsInfo.defaultModel = Get-VisionDefaultModel -Provider 'claude' -ModelList $list }
         Set-SettingsMessage "已載入 $($script:VisionProviders[$Provider].Label) 的模型清單（$($list.Count) 個）。清單不會標示哪些能看圖，選好後請按「測試這個模型」。"
     } catch { Set-SettingsMessage "載入模型清單失敗：$($_.Exception.Message)" $false }
 }
@@ -439,7 +448,7 @@ $onSettings = {
         }
         'save' {
             if ($script:VisionProviders[$req.provider].Kind -ne 'anthropic' -and -not $req.model) { Set-SettingsMessage "請先選一個模型再儲存。" $false }
-            else { Set-VisionSettings -Provider $req.provider -Model $req.model; Set-SettingsMessage "已儲存：之後用 $label $(if ($req.model) { $req.model } else { '（預設模型）' }) 辨識。這次已經辨識完的結果不會重跑，下次執行開始生效。" }
+            else { Set-VisionSettings -Provider $req.provider -Model $req.model; Set-SettingsMessage "已儲存：之後用 $label $(if ($req.model) { $req.model } else { "預設模型（目前是 $($script:SettingsInfo.defaultModel)）" }) 辨識。這次已經辨識完的結果不會重跑，下次執行開始生效。" }
         }
         default { Set-SettingsMessage "不認得的設定動作。" $false }
     }

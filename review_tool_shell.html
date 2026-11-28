@@ -441,7 +441,34 @@ document.getElementById('reviewBtn').addEventListener('click', () => {
 const uploadBtn = document.getElementById('uploadBtn');
 const uploadMsg = document.getElementById('uploadMsg');
 const OFFLINE = '連不到本機程式（執行視窗可能已關閉）';
-function post(path, body){ return fetch(path, { method:'POST', headers:{ 'Content-Type':'application/json', 'X-Review-Token': REVIEW_TOKEN }, body: JSON.stringify(body) }); }
+function post(path, body){ return fetch(path, { method:'POST', headers:{ 'Content-Type':'application/json', 'X-Review-Token': REVIEW_TOKEN }, body: JSON.stringify(body) })
+  .catch(e => { setOffline(true); throw e; }); }
+
+// The page can outlive the program behind it (the tool window was closed or
+// stopped). Say so at the top and grey out what can no longer work, instead
+// of letting each button fail on its own.
+let offline = false;
+function setOffline(on){
+  if (on === offline) return;
+  offline = on;
+  let b = document.getElementById('offlineBanner');
+  if (!b) {
+    b = document.createElement('div'); b.id = 'offlineBanner'; b.className = 'notice n-bad';
+    b.style.cssText = 'position:sticky;top:0;z-index:6;margin-top:10px';
+    b.textContent = '健保附件工具的視窗已經關閉（或按了停止），這個頁面不能再上傳、撤回、選檔案或改設定。要繼續的話，在工具視窗重新按「開始找片，開啟審核頁面」，會開一個新的頁面。';
+    document.querySelector('.wrap').prepend(b);
+  }
+  b.style.display = on ? '' : 'none';
+  for (const el of document.querySelectorAll('button, select')) {
+    if (on) { if (!el.disabled) { el.dataset.offline = '1'; el.disabled = true; } }
+    else if (el.dataset.offline === '1') { el.disabled = false; delete el.dataset.offline; }
+  }
+}
+function startHeartbeat(){
+  setInterval(async () => {
+    try { const r = await fetch('/status', { cache: 'no-store' }); setOffline(!r.ok); } catch (e) { setOffline(true); }
+  }, 8000);
+}
 
 function confirmedIds(){
   return allItems().filter(m => decisions[dkey(m.id)] === "confirmed" && !isUp(m)).map(m => m.id);
@@ -586,13 +613,14 @@ function renderSettings(){
   }
   const pid = setProvider.value, prov = s.providers.find(p => p.id === pid);
   const cur = s.providers.find(p => p.id === s.current.provider);
-  document.getElementById('setCurrent').textContent = `（目前：${cur ? cur.label : s.current.provider} ${s.current.model || '預設模型'}）`;
+  const dflt = s.defaultModel || '';
+  document.getElementById('setCurrent').textContent = `（目前：${cur ? cur.label : s.current.provider} ${s.current.model || (dflt ? dflt + '，預設' : '預設模型')}）`;
   document.getElementById('setKeyState').textContent = prov && prov.hasKey ? '已有 API key' : '還沒有 API key';
   const list = (s.models && s.models[pid]) || [];
   const keep = setModel.dataset.provider === pid ? setModel.value : (pid === s.current.provider ? s.current.model : '');
   const opts = list.slice();
   if (keep && !opts.includes(keep)) opts.unshift(keep);
-  setModel.innerHTML = (pid === 'claude' ? '<option value="">（預設模型）</option>' : (opts.length ? '' : '<option value="">（請先載入模型清單）</option>')) + opts.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+  setModel.innerHTML = (pid === 'claude' ? `<option value="">（預設：${esc(dflt || '自動選擇')}）</option>` : (opts.length ? '' : '<option value="">（請先載入模型清單）</option>')) + opts.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
   setModel.value = keep || setModel.options[0].value;
   setModel.dataset.provider = pid;
   const msg = document.getElementById('setMsg');
@@ -620,7 +648,7 @@ document.getElementById('setTestBtn').addEventListener('click', () => settingsAc
 document.getElementById('setSaveBtn').addEventListener('click', () => settingsAction('save'));
 
 draw();
-if (HAS_SERVER) { startPolling(); loadSettings(); }
+if (HAS_SERVER) { startPolling(); loadSettings(); startHeartbeat(); }
 else { uploadBtn.disabled = true; uploadMsg.textContent = '這是離線檢視：要上傳請用 run_attachment_review.ps1 開啟的頁面'; }
 </script>
 </body>
