@@ -1,0 +1,472 @@
+﻿# run_attachment_review.ps1
+# The whole flow in one run, for one date range:
+#   1. find films (xray_export.ps1) and 90012C photo candidates
+#      (xray_photo_match.ps1) for visits that still lack attachments
+#   2. show them on one review page served from localhost
+#   3. when "上傳已確認的項目到 Cooper" is pressed on that page, write the
+#      confirmed ones into Cooper (cooper_db_attach.ps1, backup first)
+#   4. list the visits that are still short of a film or photo afterwards
+# Keep this window open while reviewing; close it (or Ctrl+C) when done.
+#
+# Must run in 32-bit PowerShell (Dimaxis ODBC DSN and the VFP provider):
+#   C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe -ExecutionPolicy Bypass -File .\run_attachment_review.ps1
+#
+# With no dates it covers the last -Days days up to yesterday, so a backlog of
+# several days is handled in one run. Today is never included: the clinic may
+# still be seeing patients and Cooper's list for today must not be generated yet.
+
+param(
+    [Nullable[datetime]]$StartDate,
+    [Nullable[datetime]]$EndDate,
+    [int]$Days = 7,
+    # Upload without waiting for a person: every film found (identity comes
+    # from the imaging system's own record) and every 90012C photo that passed
+    # the second identity check. Everything else still waits for confirmation.
+    # OFF unless this switch is given or attachment_settings.json says
+    # { "autoUpload": true } -- to stay off until a row written by this tool
+    # has been seen to go through the clinic's real NHI upload.
+    [switch]$AutoUpload,
+    # Go through every check but write nothing to Cooper (for testing the flow).
+    [switch]$SimulateUpload,
+    [int]$Port = 8788,
+    [switch]$NoAutoOpen,
+    # How far back from a visit to look for its photographed record sheets
+    # (doc_photo_match.ps1). Every camera photo in that span is read by the AI
+    # once, ever; the first run over a long span takes a while.
+    [int]$DocLookbackDays = 180,
+    # Testing aid: files to use for "自己選檔案" instead of showing the
+    # file-picker window (so the flow can be exercised without a person).
+    [string[]]$TestPickFiles
+)
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+trap { Write-Host "執行中斷：$($_.Exception.Message)`n$($_.InvocationInfo.PositionMessage)" -ForegroundColor Red; break }
+if ([IntPtr]::Size -ne 4) { throw "請用 32-bit PowerShell 執行：C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe" }
+
+. "$PSScriptRoot\nhi_rules.ps1"
+. "$PSScriptRoot\dbflib.ps1"
+. "$PSScriptRoot\fastdbf.ps1"
+. "$PSScriptRoot\build_review_tool.ps1"
+. "$PSScriptRoot\review_server.ps1"
+. "$PSScriptRoot\cooper_db_attach.ps1"
+. "$PSScriptRoot\attachment_gaps.ps1"
+. "$PSScriptRoot\vision_providers.ps1"
+
+$yesterday = (Get-Date).Date.AddDays(-1)
+if ($null -eq $EndDate) { $EndDate = $yesterday }
+if ($null -eq $StartDate) { $StartDate = ([datetime]$EndDate).Date.AddDays(1 - [Math]::Max(1, $Days)) }
+$StartDate = ([datetime]$StartDate).Date; $EndDate = ([datetime]$EndDate).Date
+if ($EndDate -gt $yesterday) { Write-Host "結束日期改成昨天（$($yesterday.ToString('yyyy/MM/dd'))）：當天不處理。" -ForegroundColor Yellow; $EndDate = $yesterday }
+if ($StartDate -gt $EndDate) { throw "沒有可處理的日期：起始日 $($StartDate.ToString('yyyy/MM/dd')) 晚於昨天。當天的就診要等隔天再處理。" }
+Write-Host ("處理日期：{0} ~ {1}" -f $StartDate.ToString('yyyy/MM/dd'), $EndDate.ToString('yyyy/MM/dd')) -ForegroundColor Cyan
+
+# Which treatment line an image is attached under, from Cooper's own lines for the visit.
+function Select-ForCode([string]$Kind, $Lines, [string]$FileName = '', [string]$WantCode = '') {
+    $Lines = @($Lines | Where-Object { $_ })
+    # A record sheet goes under the code that asks for it (doc_photo_match.ps1 says which).
+    if ($Kind -eq 'doc') { return [string](@($Lines | Where-Object { $_.Code -eq $WantCode } | Select-Object -First 1).Code) }
+    if ($Kind -eq 'photo') { return [string](@($Lines | Where-Object { $_.Code -in $photoEvidenceCodes } | Select-Object -First 1).Code) }
+    # A panoramic film goes under the code that asks for one, if the visit has it.
+    $priority = if ($FileName -match '_PAN_') { $sameDayPanoCodes + $perioXrayCodes + $panoRequiredCodes + $panoOkCodes + $filmCodePriority } else { $filmCodePriority }
+    $code = @($priority | Where-Object { $Lines.Code -contains $_ } | Select-Object -First 1)
+    if (-not $code) { $code = @($Lines | Where-Object { $_.XRay -eq 'T' -and $_.Code -notin $photoEvidenceCodes } | Select-Object -First 1).Code }
+    return [string]$code
+}
+
+# ---- 1. find films and photo candidates ----
+Write-Host "=== 找 X 光片 ===" -ForegroundColor Cyan
+$filmRows = @(& "$PSScriptRoot\xray_export.ps1" -StartDate $StartDate -EndDate $EndDate | Where-Object { $_ -and $_.PSObject.Properties['檔案'] })
+Write-Host "`n=== 找 90012C 口內照片 ===" -ForegroundColor Cyan
+$photo = & "$PSScriptRoot\xray_photo_match.ps1" -StartDate $StartDate -EndDate $EndDate -PassThru | Where-Object { $_ -and $_.PSObject.Properties['Matches'] } | Select-Object -Last 1
+$photoMatches = @(); $photoMissing = @()
+if ($photo) { $photoMatches = @($photo.Matches); $photoMissing = @($photo.Missing) }
+Write-Host "`n=== 找記錄表照片（牙周確認單、囊袋記錄表、牙菌斑記錄表）===" -ForegroundColor Cyan
+$doc = & "$PSScriptRoot\doc_photo_match.ps1" -StartDate $StartDate -EndDate $EndDate -LookbackDays $DocLookbackDays -PassThru | Where-Object { $_ -and $_.PSObject.Properties['Matches'] } | Select-Object -Last 1
+$docMatches = @(); $docMissing = @()
+if ($doc) { $docMatches = @($doc.Matches); $docMissing = @($doc.Missing) }
+
+# ---- 2. look every visit up in Cooper once ----
+$candidates = New-Object System.Collections.Generic.List[object]
+foreach ($f in $filmRows) {
+    foreach ($path in @(([string]$f.檔案) -split ';' | Where-Object { $_ })) {
+        $candidates.Add([pscustomobject]@{ Kind = 'film'; PatientId = ([string]$f.病歷編號).Trim(); VisitNo = [int]$f.就診次數; RocDate = ([string]$f.就診日期).Trim(); Name = $f.病患姓名; Path = $path; Row = $f })
+    }
+}
+foreach ($m in $photoMatches) {
+    if ($m.Id -match '^(\d{9})_(\d{7})_(\d{3})') {
+        $candidates.Add([pscustomobject]@{ Kind = 'photo'; PatientId = $Matches[1]; VisitNo = [int]$Matches[3]; RocDate = $Matches[2]; Name = $m.Name; Path = $m.PhotoPath; Row = $m })
+    }
+}
+foreach ($m in $docMatches) {
+    if ($m.Id -match '^(\d{9})_(\d{7})_(\d{3})') {
+        $candidates.Add([pscustomobject]@{ Kind = 'doc'; PatientId = $Matches[1]; VisitNo = [int]$Matches[3]; RocDate = $Matches[2]; Name = $m.Name; Path = $m.PhotoPath; Row = $m })
+    }
+}
+
+$keys = [System.Collections.Generic.HashSet[string]]::new()
+foreach ($c in $candidates) { [void]$keys.Add("$($c.PatientId)|$($c.VisitNo)") }
+$oikeyByKey = @{}; $linesByOIKey = @{}; $attachedByKey = @{}
+if ($keys.Count -gt 0) {
+    foreach ($r in [FastDbf]::Scan((Join-Path $script:CooperDataRoot 'E_rc11.DBF'), [string[]]@('病歷編號', '就診次數', 'O_IKEY'), $null, $null, $null, [string[]]@('病歷編號', '就診次數'), $keys)) { $oikeyByKey["$($r[0].Trim())|$([int]$r[1])"] = $r[2].Trim() }
+    $oikeys = [System.Collections.Generic.HashSet[string]]::new([string[]]@($oikeyByKey.Values))
+    if ($oikeys.Count -gt 0) {
+        foreach ($r in [FastDbf]::Scan((Join-Path $script:CooperDataRoot 'E_rc12.DBF'), [string[]]@('O_IKEY', '代號', 'X_RAY'), $null, $null, $null, [string[]]@('O_IKEY'), $oikeys)) {
+            # ArrayList, not List[object]: Windows PowerShell 5.1 throws "引數類型不相容" on @() around a List[object].
+            if (-not $linesByOIKey.ContainsKey($r[0])) { $linesByOIKey[$r[0]] = New-Object System.Collections.ArrayList }
+            [void]$linesByOIKey[$r[0]].Add([pscustomobject]@{ Code = $r[1].Trim(); XRay = $r[2].Trim() })
+        }
+    }
+    foreach ($r in [FastDbf]::Scan((Join-Path $script:CooperDataRoot 'E_rc13.DBF'), [string[]]@('病歷編號', '就診次數', '檔名'), $null, $null, $null, [string[]]@('病歷編號', '就診次數'), $keys)) {
+        $k = "$($r[0].Trim())|$([int]$r[1])"
+        if (-not $attachedByKey.ContainsKey($k)) { $attachedByKey[$k] = New-Object System.Collections.Generic.List[string] }
+        $attachedByKey[$k].Add($r[2].Trim().ToUpper())
+    }
+}
+
+# ---- 3. build the review items ----
+$script:Manifest = @{}
+$items = New-Object System.Collections.Generic.List[object]
+$filmSeq = @{}
+foreach ($c in $candidates) {
+    $k = "$($c.PatientId)|$($c.VisitNo)"
+    if (-not $c.Path -or -not (Test-Path -LiteralPath $c.Path)) { continue }
+    $leaf = Split-Path $c.Path -Leaf
+    if (@($attachedByKey[$k]) -contains $leaf.ToUpper()) { continue }    # already in Cooper
+
+    $warn = ''
+    $forCode = ''
+    if (-not $oikeyByKey.ContainsKey($k)) {
+        $warn = '⚠ 這次就診不在 Cooper 上傳清單，要先對該日期執行「1.資料轉入選取」才能寫入。'
+    } else {
+        $forCode = Select-ForCode $c.Kind $linesByOIKey[$oikeyByKey[$k]] $leaf $(if ($c.Kind -eq 'doc') { $c.Row.Code } else { '' })
+        if (-not $forCode) { $warn = '⚠ Cooper 這次就診的治療明細裡找不到這張圖對應的代碼，無法寫入。' }
+    }
+
+    if ($c.Kind -eq 'film') {
+        $filmSeq[$k] = 1 + [int]$filmSeq[$k]
+        $id = '{0}_{1}_{2:D3}_x{3}' -f $c.PatientId, $c.RocDate, $c.VisitNo, $filmSeq[$k]
+        $isPano = $leaf -match '_PAN_'
+        $item = [pscustomobject]@{
+            Id = $id; Name = ([string]$c.Name).Trim(); VisitDate = (ConvertTo-DisplayDate $c.RocDate); Code = $(if ($forCode) { $forCode } else { '—' })
+            Via = $(if ($isPano) { '環口片：病歷編號相符（拍攝日見檔名）' } else { 'Dimaxis 根尖片：病歷編號與就診當天日期相符' })
+            Confidence = 'high'; Source = $c.Path
+            Status = (@($c.Row.備註, $warn) | Where-Object { $_ }) -join '　'
+            PhotoPath = $c.Path
+        }
+    } else {
+        $id = $c.Row.Id
+        $item = [pscustomobject]@{
+            Id = $id; Name = $c.Row.Name; VisitDate = $c.Row.VisitDate; Code = $c.Row.Code; Via = $c.Row.Via; Confidence = $c.Row.Confidence
+            Source = $c.Row.Source; Status = (@($c.Row.Status, $warn) | Where-Object { $_ }) -join '　'; PhotoPath = $c.Row.PhotoPath
+        }
+    }
+    $items.Add($item)
+    $script:Manifest[$id] = [pscustomobject]@{ PatientId = $c.PatientId; VisitNo = $c.VisitNo; SourceFile = $c.Path; ForCode = $forCode; Name = $item.Name; Kind = $c.Kind; WantCode = $(if ($c.Kind -eq 'doc') { [string]$c.Row.Code } else { '' }); Block = ($warn -replace '^⚠\s*', ''); AutoOk = [bool]($c.Kind -eq 'film' -or $c.Row.IdentityVerified) }
+}
+
+Write-Host ("`n待確認項目：{0}（X 光片 {1}、口內照片候選 {2}、記錄表照片 {3}）" -f $items.Count, @($items | Where-Object { $_.Id -match '_x\d+$' }).Count, @($items | Where-Object { $_.Id -notmatch '_x\d+$' -and $_.Id -notmatch '_d(consent|chart|plaque)' }).Count, @($items | Where-Object { $_.Id -match '_d(consent|chart|plaque)' }).Count)
+
+$htmlPath = New-ReviewToolHtml -Matches $items.ToArray() -Missing @($photoMissing + $docMissing) -Check @() -NoAutoOpen | Select-Object -Last 1
+$script:Server = Start-ReviewServer -HtmlPath $htmlPath -ValidIds ([string[]]@($script:Manifest.Keys)) -Port $Port -NoAutoOpen    # the page is opened at the end, after any automatic upload
+$script:RangeStart = $StartDate; $script:RangeEnd = $EndDate; $script:Simulate = [bool]$SimulateUpload
+# The page's big viewer shows the file itself, not the embedded thumbnail.
+foreach ($id in $script:Manifest.Keys) { $script:Server.State.ImagePaths[$id] = $script:Manifest[$id].SourceFile }
+
+# Images this tool wrote into Cooper in the last $HistoryDays days and that are
+# still there, so one can be taken back after the run that uploaded it has
+# ended. Comes from the tool's own write log (cooper_backup\attach_log.csv);
+# images staff attached in Cooper themselves are never listed. An image that
+# has been through the NHI upload (PIC_TYPE filled in) is shown but locked.
+$script:HistoryDays = 30
+function Update-ReviewHistory {
+    $st = $script:Server.State
+    foreach ($k in @($script:Manifest.Keys | Where-Object { $script:Manifest[$_].Kind -eq 'history' })) { $script:Manifest.Remove($k); $st.ImagePaths.Remove($k) }
+    $list = New-Object System.Collections.ArrayList
+    try {
+        $latest = @{}
+        if (Test-Path -LiteralPath $script:CooperAttachLogPath) {
+            $cut = (Get-Date).AddDays(-$script:HistoryDays)
+            foreach ($l in [IO.File]::ReadAllLines($script:CooperAttachLogPath, [Text.Encoding]::UTF8)) {
+                $p = $l -split ','
+                if ($p.Count -lt 4) { continue }
+                $t = [datetime]::MinValue
+                if (-not [datetime]::TryParse($p[0], [ref]$t) -or $t -lt $cut) { continue }
+                $latest[('{0}|{1}|{2}' -f $p[1].Trim(), [int]$p[2], $p[3].Trim().ToUpper())] = $t
+            }
+        }
+        if ($latest.Count -gt 0) {
+            $vkeys = [System.Collections.Generic.HashSet[string]]::new([string[]]@($latest.Keys | ForEach-Object { $a = $_ -split '\|'; "$($a[0])|$($a[1])" }))
+            $nameByKey = @{}
+            foreach ($r in [FastDbf]::Scan((Join-Path $script:CooperDataRoot 'E_rc11.DBF'), [string[]]@('病歷編號', '就診次數', '姓名'), $null, $null, $null, [string[]]@('病歷編號', '就診次數'), $vkeys)) { $nameByKey["$($r[0].Trim())|$([int]$r[1])"] = $r[2].Trim() }
+            # Shown in the "uploaded" section already when it was uploaded by this run.
+            $thisRun = [System.Collections.Generic.HashSet[string]]::new()
+            foreach ($it in @($st.Items)) { if ($it.state -eq 'ok' -and $script:Manifest.ContainsKey($it.id)) { $m = $script:Manifest[$it.id]; [void]$thisRun.Add(('{0}|{1}|{2}' -f $m.PatientId, [int]$m.VisitNo, (Split-Path $m.SourceFile -Leaf).ToUpper())) } }
+            $f = [string[]]@('病歷編號', '就診次數', '就醫日期', '檔名', 'FILE_PATH', 'PIC_TYPE', 'FDI')
+            $rows = foreach ($r in [FastDbf]::Scan((Join-Path $script:CooperDataRoot 'E_rc13.DBF'), $f, $null, $null, $null, [string[]]@('病歷編號', '就診次數'), $vkeys)) {
+                $key = '{0}|{1}|{2}' -f $r[0].Trim(), [int]$r[1], $r[3].Trim().ToUpper()
+                if (-not $latest.ContainsKey($key) -or $thisRun.Contains($key)) { continue }
+                [pscustomobject]@{ Key = $key; PatientId = $r[0].Trim(); VisitNo = [int]$r[1]; RocDate = $r[2].Trim(); FileName = $r[3].Trim(); Folder = $r[4].Trim(); PicType = $r[5].Trim(); FDI = $r[6].Trim(); Time = $latest[$key] }
+            }
+            foreach ($a in @($rows | Sort-Object Time -Descending)) {
+                $hid = 'h_{0}_{1:D3}_{2}' -f $a.PatientId, $a.VisitNo, ($a.FileName -replace '[^A-Za-z0-9_.-]', '_')
+                $full = Join-Path $a.Folder $a.FileName
+                $preview = Join-Path $a.Folder ("PREVIEW\" + $a.FileName)
+                $photo = $null
+                try { if (Test-Path -LiteralPath $preview) { $photo = 'data:image/jpeg;base64,' + [Convert]::ToBase64String([IO.File]::ReadAllBytes($preview)) } } catch {}
+                $name = $(if ($nameByKey["$($a.PatientId)|$($a.VisitNo)"]) { $nameByKey["$($a.PatientId)|$($a.VisitNo)"] } else { $a.PatientId })
+                $script:Manifest[$hid] = [pscustomobject]@{ PatientId = $a.PatientId; VisitNo = $a.VisitNo; SourceFile = $full; ForCode = ''; Name = $name; Kind = 'history'; WantCode = ''; Block = ''; AutoOk = $false }
+                $st.ImagePaths[$hid] = $full
+                [void]$list.Add([ordered]@{ id = $hid; name = $name; pid = $a.PatientId; visitNo = $a.VisitNo; visitDate = (ConvertTo-DisplayDate $a.RocDate); file = $a.FileName; fdi = $a.FDI; time = $a.Time.ToString('yyyy/MM/dd HH:mm'); locked = [bool]$a.PicType; photo = $photo })
+            }
+        }
+    } catch { Write-Host "讀取之前的上傳紀錄失敗：$($_.Exception.Message)" -ForegroundColor Yellow }
+    $st.History.Clear()
+    foreach ($h in $list) { [void]$st.History.Add($h) }
+    $st.ValidIds = [string[]]@($script:Manifest.Keys)
+    $st.DynVersion = 1 + [int]$st.DynVersion
+}
+
+# Notices at the top of the page: is the upload function still verified against
+# this Cooper version, and is Cooper's upload list there (and complete) for
+# each day. Refreshed after every upload, so running 「1.資料轉入選取」 in
+# Cooper and pressing upload again is enough -- no restart.
+function Update-ReviewNotices {
+    $list = New-Object System.Collections.ArrayList
+    try {
+        $compat = Test-CooperCompatibility
+        if (-not $compat.Ok) { [void]$list.Add([ordered]@{ level = 'bad'; text = "上傳功能已停用：$($compat.Message)" }) }
+        elseif ($compat.Changed) { [void]$list.Add([ordered]@{ level = 'warn'; text = $compat.Message }) }
+    } catch { [void]$list.Add([ordered]@{ level = 'bad'; text = "無法檢查 Cooper 版本與資料表結構：$($_.Exception.Message)" }) }
+    try { foreach ($n in (Get-CooperListNotices -StartDate $script:RangeStart -EndDate $script:RangeEnd)) { [void]$list.Add($n) } }
+    catch { [void]$list.Add([ordered]@{ level = 'bad'; text = "無法檢查 Cooper 上傳清單：$($_.Exception.Message)" }) }
+    $script:Server.State.Notices.Clear()
+    foreach ($n in $list) { [void]$script:Server.State.Notices.Add($n) }
+    foreach ($n in $list) { if ($n.level -ne 'ok') { Write-Host ("[提醒] " + $n.text) -ForegroundColor Yellow } }
+}
+Update-ReviewNotices
+
+$script:AutoRun = $false
+function Set-UploadItem([string]$Id, [string]$Name, [string]$State, [string]$Message) {
+    $list = $script:Server.State.Items
+    $auto = $script:AutoRun
+    for ($i = 0; $i -lt $list.Count; $i++) { if ($list[$i].id -eq $Id) { if (-not $script:AutoRun) { $auto = [bool]$list[$i].auto }; $list.RemoveAt($i); break } }
+    [void]$list.Add([ordered]@{ id = $Id; name = $Name; state = $State; message = $Message; auto = $auto })
+}
+
+function Update-ReviewGaps {
+    $gaps = @(Get-AttachmentGaps -StartDate $script:RangeStart -EndDate $script:RangeEnd)
+    $script:Server.State.Missing.Clear()
+    foreach ($g in $gaps) { [void]$script:Server.State.Missing.Add($g) }
+    Write-Host ("仍缺 X 光片或照片的就診：{0} 筆（明細在審核頁面最下面）" -f $gaps.Count)
+}
+
+$onUpload = {
+    param($ids)
+    foreach ($id in $ids) {
+        $m = $script:Manifest[$id]
+        if (@($script:Server.State.Items | Where-Object { $_.id -eq $id -and $_.state -eq 'ok' }).Count -gt 0) { continue }
+        Set-UploadItem $id $m.Name 'running' ''
+        Write-Host ("上傳 {0}（{1} 第{2}次）{3} ... " -f $m.Name, $m.PatientId, $m.VisitNo, (Split-Path $m.SourceFile -Leaf)) -NoNewline
+        try {
+            if ($m.Block) {
+                # Blocked when the page was built -- look again, the list may have been generated since.
+                $visit = Get-CooperVisitInfo -PatientId $m.PatientId -VisitNo $m.VisitNo
+                $m.ForCode = Select-ForCode $m.Kind (Get-CooperTreatmentLines -OIKey $visit.OIKey) (Split-Path $m.SourceFile -Leaf) $m.WantCode
+                if (-not $m.ForCode) { throw "Cooper 這次就診的治療明細裡找不到這張圖對應的代碼，無法寫入。" }
+                $m.Block = ''
+            }
+            $r = Add-CooperAttachment -PatientId $m.PatientId -VisitNo $m.VisitNo -SourceFile $m.SourceFile -ForCode $m.ForCode -WhatIf:$script:Simulate
+            $msg = "$($r.Record['檔名'])，掛在 $($m.ForCode)（牙位 $($r.Record['FDI'])）"
+            if ($script:Simulate) { $msg = "【模擬，沒有真的寫入】$msg" }
+            Set-UploadItem $id $m.Name 'ok' $msg
+            Write-Host "OK" -ForegroundColor Green
+        } catch {
+            Set-UploadItem $id $m.Name 'fail' $_.Exception.Message
+            Write-Host "沒有寫入：$($_.Exception.Message)" -ForegroundColor Yellow
+        }
+    }
+    Update-ReviewGaps
+    Update-ReviewNotices
+    Update-ReviewHistory
+}
+
+# Takes back items this run uploaded (the page's 撤回 button), or an image an
+# earlier run uploaded (the history list at the bottom of the page).
+$onUndo = {
+    param($ids)
+    foreach ($id in $ids) {
+        $m = $script:Manifest[$id]
+        if ($m.Kind -eq 'history') {
+            $leaf = Split-Path $m.SourceFile -Leaf
+            Write-Host ("撤回之前上傳的 {0}（{1} 第{2}次）{3} ... " -f $m.Name, $m.PatientId, $m.VisitNo, $leaf) -NoNewline
+            try {
+                $row = @(Get-CooperAttachmentRows -PatientId $m.PatientId -VisitNo $m.VisitNo | Where-Object { $_.FileName -ieq $leaf })
+                if ($row.Count -ne 1) { throw "Cooper 裡已經沒有這張圖（可能已被刪除）。" }
+                if ($row[0].PicType) { throw "這張圖已經送過健保上傳，不能從這裡撤回。" }
+                if (-not $script:Simulate) { [void](Remove-CooperAttachment -PatientId $m.PatientId -VisitNo $m.VisitNo -FileName $leaf) }
+                $script:Server.State.Message = "$(if ($script:Simulate) { '【模擬，沒有真的撤回】' })已撤回 $($m.Name) 的 $leaf。"
+                Write-Host "OK" -ForegroundColor Green
+            } catch {
+                $script:Server.State.Message = "撤回 $($m.Name) 的 $leaf 失敗：$($_.Exception.Message)"
+                Write-Host "撤回失敗：$($_.Exception.Message)" -ForegroundColor Yellow
+            }
+            continue
+        }
+        if (@($script:Server.State.Items | Where-Object { $_.id -eq $id -and $_.state -eq 'ok' }).Count -eq 0) { continue }
+        $leaf = Split-Path $m.SourceFile -Leaf
+        Write-Host ("撤回 {0}（{1} 第{2}次）{3} ... " -f $m.Name, $m.PatientId, $m.VisitNo, $leaf) -NoNewline
+        try {
+            if (-not $script:Simulate) { [void](Remove-CooperAttachment -PatientId $m.PatientId -VisitNo $m.VisitNo -FileName $leaf) }
+            Set-UploadItem $id $m.Name 'undone' $(if ($script:Simulate) { '【模擬】已撤回' } else { '已從 Cooper 撤回' })
+            Write-Host "OK" -ForegroundColor Green
+        } catch {
+            Set-UploadItem $id $m.Name 'ok' "撤回失敗：$($_.Exception.Message)"
+            Write-Host "撤回失敗：$($_.Exception.Message)" -ForegroundColor Yellow
+        }
+    }
+    Update-ReviewGaps
+    Update-ReviewHistory
+}
+
+# ---- "自己選檔案": a person names the file for a visit when no candidate is right ----
+# The page sends only the visit and the kind of evidence. The file is chosen in
+# a window on this computer (the page cannot see file paths), then shows up on
+# the page like any other candidate, already marked confirmed -- a person chose
+# it -- and is written to Cooper only when the upload button is pressed.
+Add-Type -AssemblyName System.Windows.Forms
+$script:ManualSeq = 0
+$script:LastPickDir = ''
+$script:TestPickFiles = $TestPickFiles
+function Show-PickFileDialog([string]$Title, [string]$StartDir) {
+    if ($script:TestPickFiles) { return @($script:TestPickFiles) }
+    $dlg = New-Object System.Windows.Forms.OpenFileDialog
+    $dlg.Title = $Title
+    $dlg.Filter = 'JPG 圖檔 (*.jpg;*.jpeg)|*.jpg;*.jpeg'
+    $dlg.Multiselect = $true
+    if ($StartDir -and (Test-Path -LiteralPath $StartDir)) { $dlg.InitialDirectory = $StartDir }
+    # An invisible always-on-top owner, so the window opens in front of the browser.
+    $owner = New-Object System.Windows.Forms.Form
+    $owner.TopMost = $true; $owner.ShowInTaskbar = $false; $owner.Opacity = 0; $owner.StartPosition = 'CenterScreen'; $owner.Size = New-Object System.Drawing.Size(1, 1)
+    try {
+        $owner.Show(); $owner.Activate()
+        if ($dlg.ShowDialog($owner) -ne [System.Windows.Forms.DialogResult]::OK) { return @() }
+        return @($dlg.FileNames)
+    } finally { $owner.Close(); $owner.Dispose(); $dlg.Dispose() }
+}
+$onPick = {
+    param($req)
+    $st = $script:Server.State
+    $kindLabel = @{ film = 'X 光片'; photo = '口內照片'; doc = '記錄表' }
+    if (-not $kindLabel.ContainsKey($req.kind)) { $st.PickMessage = '不認得的附件種類。'; return }
+    $label = $kindLabel[$req.kind]
+    $pid_ = ([string]$req.pid).Trim().PadLeft(9, '0')
+    $visitNo = 0
+    if ($pid_ -notmatch '^\d{9}$' -or -not [int]::TryParse(([string]$req.visitNo), [ref]$visitNo)) { $st.PickMessage = '就診資料不正確，沒有加入。'; return }
+    try { $visit = Get-CooperVisitInfo -PatientId $pid_ -VisitNo $visitNo } catch { $st.PickMessage = $_.Exception.Message; return }
+    if ($visit.RocDate -gt (ConvertTo-RocDateString $yesterday)) { $st.PickMessage = '當天的就診要等隔天再處理。'; return }
+    $lines = @(Get-CooperTreatmentLines -OIKey $visit.OIKey)
+    $want = ''
+    if ($req.kind -eq 'doc') { $want = [string](@($lines | Where-Object { $docTypesByCode.ContainsKey($_.Code) } | Select-Object -First 1).Code) }
+    if (-not (Select-ForCode $req.kind $lines 'x.jpg' $want)) { $st.PickMessage = "$($visit.Name) 這次就診的治療明細裡沒有需要「$label」的代碼，沒有加入。"; return }
+
+    $display = ConvertTo-DisplayDate $visit.RocDate
+    $st.PickMessage = "請在這台電腦跳出的視窗選檔案：$($visit.Name) $display 的$label（JPG，可以多選）…"
+    $startDir = $(if ($script:LastPickDir) { $script:LastPickDir } elseif ($req.kind -eq 'film') { "$PSScriptRoot\xray_staging" } else { @($script:Site.CameraFolders)[0] })
+    $files = @(Show-PickFileDialog "選 $($visit.Name) $display 的$label" $startDir)
+    if ($files.Count -eq 0) { $st.PickMessage = '沒有選檔案。'; return }
+    $script:LastPickDir = Split-Path $files[0] -Parent
+
+    $added = 0; $skipped = @()
+    foreach ($file in $files) {
+        $leaf = Split-Path $file -Leaf
+        if ($leaf -notmatch '\.jpe?g$') { $skipped += "$leaf（只能用 JPG 檔）"; continue }
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { $skipped += "$leaf（找不到檔案）"; continue }
+        if (@($script:Manifest.Values | Where-Object { $_.Kind -ne 'history' -and $_.PatientId -eq $pid_ -and [int]$_.VisitNo -eq $visitNo -and $_.SourceFile -eq $file }).Count -gt 0) { $skipped += "$leaf（已經在清單裡）"; continue }
+        $forCode = Select-ForCode $req.kind $lines $leaf $want
+        $script:ManualSeq++
+        $id = '{0}_{1}_{2:D3}_m{3}' -f $pid_, $visit.RocDate, $visitNo, $script:ManualSeq
+        $script:Manifest[$id] = [pscustomobject]@{ PatientId = $pid_; VisitNo = $visitNo; SourceFile = $file; ForCode = $forCode; Name = $visit.Name; Kind = $req.kind; WantCode = $want; Block = ''; AutoOk = $false }
+        $st.ImagePaths[$id] = $file
+        [void]$st.Extra.Add([ordered]@{
+            id = $id; name = $visit.Name; visitDate = $display; code = $forCode; via = "人工選的檔案（$label）"; confidence = 'high'
+            source = $file; status = '這張是人工指定的，沒有經過程式比對。'; manual = $true
+            photo = ('data:image/jpeg;base64,' + (Convert-ImageToReviewThumbnail -ImagePath $file))
+        })
+        $added++
+    }
+    $st.ValidIds = [string[]]@($script:Manifest.Keys)
+    $st.DynVersion = 1 + [int]$st.DynVersion
+    $st.PickMessage = "已加入 $added 個檔案並標成「確認」，按右上角的上傳才會寫入 Cooper。$(if ($skipped.Count) { '沒有加入：' + ($skipped -join '、') })"
+    Write-Host ("人工選檔：{0} 第{1}次 {2}，加入 {3} 個" -f $visit.Name, $visitNo, $label, $added)
+}
+
+# ---- settings panel: which AI service/model reads the photos and films ----
+# The page never sees an API key: "輸入 API key" pops the entry window on this
+# computer and the key goes straight into Windows Credential Manager.
+$script:SettingsInfo = [ordered]@{ current = $null; providers = @(); models = [ordered]@{}; message = ''; messageOk = $true; busy = $false }
+function Publish-SettingsInfo {
+    $cur = Get-VisionSettings
+    $script:SettingsInfo.current = [ordered]@{ provider = $cur.Provider; model = $cur.Model }
+    $script:SettingsInfo.providers = @($script:VisionProviders.Keys | ForEach-Object { [ordered]@{ id = $_; label = $script:VisionProviders[$_].Label; hasKey = (Test-VisionApiKey $_) } })
+    $script:Server.State.SettingsJson = ($script:SettingsInfo | ConvertTo-Json -Depth 6 -Compress)
+}
+function Set-SettingsMessage([string]$Text, [bool]$Ok = $true, [bool]$Busy = $false) {
+    $script:SettingsInfo.message = $Text; $script:SettingsInfo.messageOk = $Ok; $script:SettingsInfo.busy = $Busy
+    Publish-SettingsInfo
+}
+function Update-SettingsModels([string]$Provider) {
+    if (-not (Test-VisionApiKey $Provider)) { Set-SettingsMessage "還沒有輸入 $($script:VisionProviders[$Provider].Label) 的 API key。" $false; return }
+    try {
+        $list = @(Get-VisionModelList -Provider $Provider)
+        $script:SettingsInfo.models[$Provider] = $list
+        Set-SettingsMessage "已載入 $($script:VisionProviders[$Provider].Label) 的模型清單（$($list.Count) 個）。清單不會標示哪些能看圖，選好後請按「測試這個模型」。"
+    } catch { Set-SettingsMessage "載入模型清單失敗：$($_.Exception.Message)" $false }
+}
+$onSettings = {
+    param($req)
+    if (-not $script:VisionProviders.Contains($req.provider)) { Set-SettingsMessage "不認得的辨識服務：$($req.provider)" $false; return }
+    $label = $script:VisionProviders[$req.provider].Label
+    switch ($req.action) {
+        'setkey' {
+            Set-SettingsMessage "請在這台電腦上跳出的視窗輸入 $label 的 API key…" $true $true
+            if (Request-VisionApiKey -Provider $req.provider) { Update-SettingsModels $req.provider } else { Set-SettingsMessage "沒有儲存 API key（已取消）。" $false }
+        }
+        'models' { Set-SettingsMessage "載入 $label 的模型清單中…" $true $true; Update-SettingsModels $req.provider }
+        'test' {
+            Set-SettingsMessage "測試 $label $($req.model) 能不能看圖…" $true $true
+            if (-not (Test-VisionApiKey $req.provider)) { Set-SettingsMessage "還沒有輸入 $label 的 API key。" $false }
+            else { $t = Test-VisionModel -Provider $req.provider -Model $req.model; Set-SettingsMessage "$label $($req.model)：$($t.Message)" $t.Ok }
+        }
+        'save' {
+            if ($script:VisionProviders[$req.provider].Kind -ne 'anthropic' -and -not $req.model) { Set-SettingsMessage "請先選一個模型再儲存。" $false }
+            else { Set-VisionSettings -Provider $req.provider -Model $req.model; Set-SettingsMessage "已儲存：之後用 $label $(if ($req.model) { $req.model } else { '（預設模型）' }) 辨識。這次已經辨識完的結果不會重跑，下次執行開始生效。" }
+        }
+        default { Set-SettingsMessage "不認得的設定動作。" $false }
+    }
+}
+Publish-SettingsInfo
+
+# ---- automatic upload (off by default) ----
+$auto = [bool]$AutoUpload
+$settingsPath = "$PSScriptRoot\attachment_settings.json"
+if (-not $auto -and (Test-Path -LiteralPath $settingsPath)) {
+    try { $auto = [bool]([IO.File]::ReadAllText($settingsPath, [Text.Encoding]::UTF8) | ConvertFrom-Json).autoUpload } catch { Write-Host "attachment_settings.json 讀不懂，當作沒有開啟自動上傳。" -ForegroundColor Yellow }
+}
+if ($auto) {
+    $autoIds = @($script:Manifest.Keys | Where-Object { $script:Manifest[$_].AutoOk -and -not $script:Manifest[$_].Block } | Sort-Object)
+    Write-Host ("`n自動上傳：{0} 項（X 光片，以及通過第二道身分核對的照片）" -f $autoIds.Count) -ForegroundColor Cyan
+    if ($autoIds.Count -gt 0) {
+        $script:Server.State.Phase = 'running'
+        $script:AutoRun = $true
+        try { & $onUpload $autoIds } catch { $script:Server.State.Message = "自動上傳發生錯誤：$($_.Exception.Message)" } finally { $script:AutoRun = $false }
+        $script:Server.State.Phase = 'done'
+    } else { Update-ReviewGaps; Update-ReviewHistory }
+} else {
+    Update-ReviewGaps
+    Update-ReviewHistory
+}
+
+Write-Host "`n審核頁面已就緒。$(if ($auto) { '已自動上傳的請掃過一遍，有錯按「撤回」；其餘' } else { '' })逐筆確認後按「上傳已確認的項目到 Cooper」。期間請不要關這個視窗；全部做完後關閉視窗就結束。" -ForegroundColor Cyan
+if ($SimulateUpload) { Write-Host "目前是模擬模式（-SimulateUpload）：不會寫入 Cooper。" -ForegroundColor Yellow }
+if (-not $NoAutoOpen) { Start-Process $script:Server.Url }
+Wait-ReviewUploads -Server $script:Server -OnUpload $onUpload -OnUndo $onUndo -OnSettings $onSettings -OnPick $onPick

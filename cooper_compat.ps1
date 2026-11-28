@@ -1,0 +1,209 @@
+﻿# cooper_compat.ps1
+# Guards cooper_db_attach.ps1 against a Cooper update changing what a valid
+# attachment row looks like. Dot-sourced by cooper_db_attach.ps1.
+#
+# A "fingerprint" (Cooper's exe path/version/size/date + the field layout of
+# E_rc11/E_rc12/E_rc13) is saved when a check passes. Before any real write
+# the current fingerprint is compared with it. If it differs (or none is
+# saved yet) the replay test runs on a private copy of E_rc13: take a row
+# Cooper itself wrote, remove it from the copy, write it back with
+# Add-CooperAttachment, and compare the two rows byte for byte. Only a pass
+# re-enables writing. After an exe change the reference row must be one Cooper
+# wrote AFTER the change; if there is none yet, writing stays off until staff
+# attach one image through Cooper's own "選取圖檔".
+#
+# The check runs when this tool runs, not in the background.
+
+$script:CooperFingerprintPath = "$PSScriptRoot\cooper_fingerprint.json"
+$script:CooperAttachLogPath = "$PSScriptRoot\cooper_backup\attach_log.csv"
+$script:CooperCompatResult = $null
+
+function Get-DbfLayout {
+    param([Parameter(Mandatory)][string]$Path)
+    $fs = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+    try {
+        $br = New-Object IO.BinaryReader($fs)
+        $hdr = $br.ReadBytes(32)
+        $enc = [Text.Encoding]::GetEncoding(950)
+        $fields = New-Object System.Collections.ArrayList
+        $offset = 1
+        while ($true) {
+            $d = $br.ReadBytes(32)
+            if ($d.Length -lt 32 -or $d[0] -eq 0x0D) { break }
+            [void]$fields.Add([pscustomobject]@{ Name = $enc.GetString($d, 0, 11).TrimEnd([char]0); Type = [char]$d[11]; Len = [int]$d[16]; Dec = [int]$d[17]; Offset = $offset })
+            $offset += [int]$d[16]
+        }
+        $sig = 'v{0:X2}|rec{1}|{2}' -f $hdr[0], [BitConverter]::ToUInt16($hdr, 10), (($fields | ForEach-Object { '{0}:{1}:{2}:{3}' -f $_.Name, $_.Type, $_.Len, $_.Dec }) -join ';')
+        return [pscustomobject]@{ Signature = $sig; Fields = $fields.ToArray(); HeaderLen = [int][BitConverter]::ToUInt16($hdr, 8); RecLen = [int][BitConverter]::ToUInt16($hdr, 10); Records = [BitConverter]::ToInt32($hdr, 4) }
+    } finally { $fs.Close() }
+}
+
+function Read-CooperSavedFingerprint {
+    if (-not (Test-Path -LiteralPath $script:CooperFingerprintPath)) { return $null }
+    try { return ([IO.File]::ReadAllText($script:CooperFingerprintPath, [Text.Encoding]::UTF8) | ConvertFrom-Json) } catch { return $null }
+}
+
+# Cooper's exe lives in a folder named after its version, so both the path and
+# the file change on an update. Taken from the running process; if Cooper is
+# not running, from the path saved last time.
+function Get-CooperFingerprint {
+    param($Saved)
+    $path = $null
+    $proc = Get-Process -Name cooper_xemr -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($proc) { try { $path = $proc.Path } catch {} }
+    $exeKnown = [bool]$path
+    if (-not $path -and $Saved -and $Saved.exePath -and (Test-Path -LiteralPath $Saved.exePath)) { $path = $Saved.exePath }
+    $fp = [ordered]@{ exePath = ''; exeVersion = ''; exeLength = 0; exeModified = ''; exeInstalled = '' }
+    if ($path) {
+        $f = Get-Item -LiteralPath $path
+        $fp.exePath = $path; $fp.exeVersion = [string]$f.VersionInfo.FileVersion; $fp.exeLength = [long]$f.Length
+        $fp.exeModified = $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'); $fp.exeInstalled = $f.CreationTime.ToString('yyyy-MM-dd HH:mm:ss')
+    }
+    foreach ($t in 'E_rc11', 'E_rc12', 'E_rc13') { $fp[$t] = (Get-DbfLayout (Join-Path $script:CooperDataRoot "$t.DBF")).Signature }
+    return [pscustomobject]@{ Fingerprint = $fp; ExeFromRunningProcess = $exeKnown }
+}
+
+function Compare-CooperFingerprint {
+    param($Saved, $Current)
+    $diff = @()
+    if (-not $Saved) { return @('還沒有驗證過的紀錄') }
+    if ($Current.exePath -and ($Saved.exePath -ne $Current.exePath -or $Saved.exeVersion -ne $Current.exeVersion -or [long]$Saved.exeLength -ne [long]$Current.exeLength -or $Saved.exeModified -ne $Current.exeModified)) {
+        $diff += "Cooper 程式變了（$($Saved.exeVersion) → $($Current.exeVersion)，$($Current.exePath)）"
+    }
+    foreach ($t in 'E_rc11', 'E_rc12', 'E_rc13') { if ($Saved.$t -ne $Current[$t]) { $diff += "$t 資料表欄位結構變了" } }
+    return $diff
+}
+
+function Add-CooperAttachLog {
+    param([string]$PatientId, [int]$VisitNo, [string]$FileName)
+    $dir = Split-Path $script:CooperAttachLogPath -Parent
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $line = '{0},{1},{2},{3}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $PatientId, $VisitNo, $FileName.ToUpper()
+    [IO.File]::AppendAllText($script:CooperAttachLogPath, $line + "`r`n", (New-Object Text.UTF8Encoding($false)))
+}
+
+function Get-CooperAttachLogKeys {
+    $set = [System.Collections.Generic.HashSet[string]]::new()
+    if (Test-Path -LiteralPath $script:CooperAttachLogPath) {
+        foreach ($l in [IO.File]::ReadAllLines($script:CooperAttachLogPath, [Text.Encoding]::UTF8)) {
+            $p = $l -split ','
+            if ($p.Count -ge 4) { [void]$set.Add(('{0}|{1}|{2}' -f $p[1], [int]$p[2], $p[3].ToUpper())) }
+        }
+    }
+    return ,$set
+}
+
+# Result: Pass | Fail | NoReference, with a one-line Detail.
+# -NotBefore: only accept a reference row whose image Cooper copied in at or
+# after this time (i.e. written by the updated program).
+function Test-CooperReplay {
+    param([Nullable[datetime]]$NotBefore)
+    Assert-CooperDbAttach32Bit
+    $work = Join-Path ([IO.Path]::GetTempPath()) ("cooper_replay_" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $work -Force | Out-Null
+    try {
+        Get-ChildItem -LiteralPath $script:CooperDataRoot -File | Where-Object { $_.Name -match '^e_rc13\.(dbf|cdx|fpt)$' } | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $work $_.Name) }
+        $dbf = Join-Path $work 'E_rc13.DBF'
+        $layout = Get-DbfLayout $dbf
+        $fld = @{}; foreach ($f in $layout.Fields) { $fld[$f.Name] = $f }
+        foreach ($need in '檔名', 'FDI', 'PIC_TYPE', '就醫日期', '病歷編號', '就診次數', 'FILE_PATH', 'O_IKEY', '建檔日期', '操作電腦') {
+            if (-not $fld.ContainsKey($need)) { return [pscustomobject]@{ Result = 'Fail'; Detail = "E_rc13 已經沒有「$need」欄位" } }
+        }
+        $all = [IO.File]::ReadAllBytes($dbf)
+        $enc = [Text.Encoding]::GetEncoding(950)
+        $mine = Get-CooperAttachLogKeys
+        $get = { param($o, $name) $enc.GetString($all, $o + $fld[$name].Offset, $fld[$name].Len).TrimEnd() }
+
+        $ref = $null
+        $tries = 0
+        for ($i = $layout.Records - 1; $i -ge [Math]::Max(0, $layout.Records - 20000) -and -not $ref -and $tries -lt 8; $i--) {
+            $o = $layout.HeaderLen + $i * $layout.RecLen
+            if ($all[$o] -eq 0x2A) { continue }
+            if ((& $get $o '建檔日期') -or (& $get $o '操作電腦') -or (& $get $o 'PIC_TYPE')) { continue }   # written by another Cooper function
+            $name = & $get $o '檔名'; $patient = & $get $o '病歷編號'; $visit = [BitConverter]::ToInt32($all, $o + $fld['就診次數'].Offset)
+            if ($name -notmatch '\.(JPG|JPEG)$') { continue }
+            if ($mine.Contains(('{0}|{1}|{2}' -f $patient, $visit, $name.ToUpper()))) { continue }                 # this tool's own row
+            $file = Join-Path (& $get $o 'FILE_PATH') $name.ToLower()
+            if (-not (Test-Path -LiteralPath $file)) { continue }
+            if ($NotBefore -and (Get-Item -LiteralPath $file).CreationTime -lt $NotBefore) { break }               # older rows only get older
+            $tries++
+            $fdi = & $get $o 'FDI'
+            $oikey = [BitConverter]::ToInt32($all, $o + $fld['O_IKEY'].Offset)
+            $lines = @(Get-CooperTreatmentLines -OIKey $oikey)
+            $code = @($lines | Where-Object { $_.Tooth -eq $fdi } | Select-Object -First 1).Code
+            if (-not $code) { continue }
+            if (@($lines | Where-Object { $_.Code -eq $code } | Select-Object -First 1).Tooth -ne $fdi) { continue }
+            $bytes = New-Object byte[] $layout.RecLen
+            [Array]::Copy($all, $o, $bytes, 0, $layout.RecLen)
+            $ref = [pscustomobject]@{ PatientId = $patient; VisitNo = $visit; Name = $name; File = $file; Code = $code; RocDate = (& $get $o '就醫日期'); Folder = (Split-Path (& $get $o 'FILE_PATH').TrimEnd('\') -Leaf); Bytes = $bytes }
+        }
+        if (-not $ref) {
+            $when = if ($NotBefore) { "（$($NotBefore.ToString('yyyy/MM/dd HH:mm')) 之後）" } else { '' }
+            return [pscustomobject]@{ Result = 'NoReference'; Detail = "找不到 Cooper 自己用「選取圖檔」寫入$when、可以拿來比對的記錄" }
+        }
+
+        New-Item -ItemType Directory -Path (Join-Path $work (Join-Path $ref.RocDate.Substring(0, 3) (Join-Path $ref.RocDate $ref.Folder))) -Force | Out-Null
+        $script:CooperBackupDone[$work] = '(重測用複本，不另外備份)'
+        try {
+            [void](Remove-CooperAttachment -PatientId $ref.PatientId -VisitNo $ref.VisitNo -FileName $ref.Name -WriteRoot $work)
+            [void](Add-CooperAttachment -PatientId $ref.PatientId -VisitNo $ref.VisitNo -SourceFile $ref.File -ForCode $ref.Code -WriteRoot $work)
+        } catch {
+            return [pscustomobject]@{ Result = 'Fail'; Detail = "在複本上重寫 $($ref.Name) 失敗：$($_.Exception.Message)" }
+        } finally { $script:CooperBackupDone.Remove($work) }
+
+        $all2 = [IO.File]::ReadAllBytes($dbf)
+        $n2 = [BitConverter]::ToInt32($all2, 4)
+        $new = $null
+        for ($i = $n2 - 1; $i -ge $layout.Records - 1 -and -not $new; $i--) {
+            $o = $layout.HeaderLen + $i * $layout.RecLen
+            if ($all2[$o] -ne 0x2A -and $enc.GetString($all2, $o + $fld['檔名'].Offset, $fld['檔名'].Len).TrimEnd() -eq $ref.Name -and $enc.GetString($all2, $o + $fld['病歷編號'].Offset, $fld['病歷編號'].Len).TrimEnd() -eq $ref.PatientId) { $new = $o }
+        }
+        if ($null -eq $new) { return [pscustomobject]@{ Result = 'Fail'; Detail = "重寫後在複本裡找不到新記錄（$($ref.Name)）" } }
+        $diff = 0
+        for ($b = 1; $b -lt $layout.RecLen; $b++) { if ($ref.Bytes[$b] -ne $all2[$new + $b]) { $diff++ } }
+        if ($diff -ne 0) { return [pscustomobject]@{ Result = 'Fail'; Detail = "跟 Cooper 自己寫的記錄（$($ref.Name)）有 $diff 個 byte 不同" } }
+        return [pscustomobject]@{ Result = 'Pass'; Detail = "跟 Cooper 自己寫的記錄（$($ref.RocDate) $($ref.Name)）逐位元組相同" }
+    } finally {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# Ok = writing is allowed. Checked once per run (-Force to check again).
+function Test-CooperCompatibility {
+    param([switch]$Force)
+    if ($script:CooperCompatResult -and -not $Force) { return $script:CooperCompatResult }
+    $saved = Read-CooperSavedFingerprint
+    $cur = Get-CooperFingerprint -Saved $saved
+    $changes = @(Compare-CooperFingerprint -Saved $saved -Current $cur.Fingerprint)
+    $note = if (-not $cur.ExeFromRunningProcess) { '（Cooper 沒有開著，程式版本沿用上次記錄的位置來檢查）' } else { '' }
+
+    if ($changes.Count -eq 0) {
+        $script:CooperCompatResult = [pscustomobject]@{ Ok = $true; Changed = $false; Message = "Cooper $($cur.Fingerprint.exeVersion) 與資料表結構跟上次驗證時相同$note" }
+        return $script:CooperCompatResult
+    }
+
+    $notBefore = $null
+    if ($saved -and $cur.Fingerprint.exePath -and @($changes | Where-Object { $_ -match '程式變了' }).Count -gt 0) {
+        $f = Get-Item -LiteralPath $cur.Fingerprint.exePath
+        $notBefore = if ($f.CreationTime -gt $f.LastWriteTime) { $f.CreationTime } else { $f.LastWriteTime }
+    }
+    $what = $changes -join '；'
+    $rp = Test-CooperReplay -NotBefore $notBefore
+    if ($rp.Result -eq 'Pass') {
+        $out = [ordered]@{}
+        foreach ($k in $cur.Fingerprint.Keys) { $out[$k] = $cur.Fingerprint[$k] }
+        $out.verifiedAt = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'); $out.verifiedBy = $rp.Detail
+        [IO.File]::WriteAllText($script:CooperFingerprintPath, ($out | ConvertTo-Json), (New-Object Text.UTF8Encoding($true)))
+        $script:CooperCompatResult = [pscustomobject]@{ Ok = $true; Changed = $true; Message = "偵測到變更：$what。已自動在複本上重測通過（$($rp.Detail)），上傳功能照常。" }
+    } elseif ($rp.Result -eq 'NoReference') {
+        $script:CooperCompatResult = [pscustomobject]@{ Ok = $false; Changed = $true; Message = "偵測到變更：$what。$($rp.Detail)，所以無法確認上傳功能是否還正確，已先停用。請先在 Cooper 用「選取圖檔」手動上傳任一張圖，再重新執行本程式。" }
+    } else {
+        $script:CooperCompatResult = [pscustomobject]@{ Ok = $false; Changed = $true; Message = "偵測到變更：$what。自動重測沒有通過（$($rp.Detail)），上傳功能已停用，需要重新檢查程式。" }
+    }
+    return $script:CooperCompatResult
+}
+
+function Assert-CooperCompatible {
+    $r = Test-CooperCompatibility
+    if (-not $r.Ok) { throw $r.Message }
+}

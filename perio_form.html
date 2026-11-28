@@ -1,0 +1,757 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>牙周病統合治療填表</title>
+<script>
+  // Before the page paints, so it does not flash light in 護眼模式.
+  (function () {
+    var t = null; try { t = localStorage.getItem('ui_theme'); } catch (e) {}
+    if (!t) t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'eye' : 'light';
+    document.documentElement.setAttribute('data-theme', t);
+  })();
+  function setEyeMode(on) {
+    var t = on ? 'eye' : 'light';
+    document.documentElement.setAttribute('data-theme', t);
+    try { localStorage.setItem('ui_theme', t); } catch (e) {}
+  }
+</script>
+<style>
+  /* Light clinic look, the same colours as the launcher window and the how-to video. */
+  :root{
+    --bg:#f1f5f9; --card:#fff; --border:#e2e8f0; --text:#1e293b; --muted:#64748b; --accent:#2b7bb9; --accent-soft:#e7f1fa;
+    --good:#1e8a5f; --good-bg:#e3f5ec; --warn:#a16207; --warn-bg:#fef3c7; --bad:#c0292e; --bad-bg:#fde8e8;
+    --cell:#fff; --cell-off:#f1f5f9; --ghost:#a3aebd; --shadow:0 1px 2px rgba(15,23,42,.05), 0 2px 8px rgba(15,23,42,.05);
+    --head-a:#1e3a4c; --head-b:#2b7bb9; --soft:#f8fafc; --tabs-bg:#e2e8f0; --pd-line:#d5dde7; --sticky-bg:var(--bg);
+  }
+  /* 護眼模式 (the switch at the top right): dim, warm, lower contrast. Remembered on this PC. */
+  :root[data-theme="eye"]{
+    --bg:#1a1d21; --card:#23272d; --border:#353b43; --text:#d8d3c6; --muted:#9a9487; --accent:#8bb8dc; --accent-soft:#2a3540;
+    --good:#7cc49a; --good-bg:#1f3328; --warn:#e0b45a; --warn-bg:#3a3020; --bad:#e08a84; --bad-bg:#3d2424;
+    --cell:#2a2f36; --cell-off:#1f2328; --ghost:#6f6a60; --shadow:none;
+    --head-a:#20262c; --head-b:#2d3a46; --soft:#262b31; --tabs-bg:#2a2f36; --pd-line:#3d444d; color-scheme:dark;
+  }
+  .eyeSwitch{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:#d6e6f2;cursor:pointer;user-select:none}
+  .eyeSwitch input{display:none}
+  .eyeSwitch .sl{width:38px;height:22px;border-radius:999px;background:rgba(255,255,255,.3);position:relative;transition:background .2s}
+  .eyeSwitch .sl::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:left .2s}
+  .eyeSwitch input:checked + .sl{background:#c9a35c}
+  .eyeSwitch input:checked + .sl::after{left:19px}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:"Microsoft JhengHei UI","Microsoft JhengHei","PingFang TC",sans-serif;font-size:14px;line-height:1.5}
+  header{display:flex;flex-wrap:wrap;gap:14px;align-items:center;padding:10px 18px;background:linear-gradient(90deg,var(--head-a),var(--head-b));color:#fff;position:sticky;top:0;z-index:20;box-shadow:0 2px 8px rgba(15,23,42,.15)}
+  header h1{font-size:18px;margin:0;letter-spacing:.5px}
+  .pt{display:flex;gap:14px;flex-wrap:wrap;color:#cfe2f3;font-size:13px;align-items:baseline}
+  .pt b{color:#fff;font-size:16px}
+  header #saveState{color:#cfe2f3}
+  header #saveState.bad{color:#fff;background:var(--bad);padding:2px 8px;border-radius:6px}
+  header button{background:rgba(255,255,255,.14) !important;border-color:rgba(255,255,255,.45) !important;color:#fff !important;font-weight:700}
+  header button:hover{background:rgba(255,255,255,.26) !important}
+  .tag{font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.18);color:#fff}
+  main{display:grid;grid-template-columns:minmax(0,1fr);gap:0 14px;padding:0 16px 60px;max-width:1500px;margin:0 auto}
+  .pano{position:sticky;top:52px;z-index:10;background:var(--bg);padding-top:10px}
+  .panoCard{padding:8px 12px;margin-bottom:10px}
+  .panoHead{display:flex;gap:12px;align-items:center;margin-bottom:6px;flex-wrap:wrap}
+  .panoSize{margin-left:auto;font-size:12px;color:var(--muted)}
+  .panoSize button{font:inherit;padding:2px 9px;margin-left:3px;border-radius:6px;border:1px solid var(--border);background:var(--card);color:var(--text);cursor:pointer}
+  main > section{padding-top:4px}
+  .hide{display:none !important}
+  header .right{margin-left:auto;display:flex;gap:10px;align-items:center}
+  header button, .listBar button, .listBar select, .listBar input{font:inherit;padding:7px 13px;border-radius:9px;border:1px solid var(--border);background:var(--card);color:var(--text)}
+  .listBar button{cursor:pointer;font-weight:700;color:var(--accent)}
+  .listBar button:hover{background:var(--accent-soft)}
+  header button{cursor:pointer}
+  #saveState{font-size:12px;color:var(--muted)}
+  #saveState.bad{color:var(--bad);font-weight:700}
+  .banner{max-width:1468px;margin:12px auto 0;padding:11px 16px;border-radius:12px;font-weight:600}
+  .banner.bad{background:var(--bad-bg);color:var(--bad)}
+  .banner.ok{background:var(--good-bg);color:var(--good)}
+  #listView{padding:18px 18px 60px;max-width:1400px;margin:0 auto}
+  .listBar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:14px;background:var(--card);border:1px solid var(--border);border-radius:14px;padding:12px 14px;box-shadow:var(--shadow)}
+  table.courses{width:100%;border-collapse:separate;border-spacing:0;background:var(--card);border:1px solid var(--border);border-radius:14px;overflow:hidden;box-shadow:var(--shadow)}
+  table.courses th{text-align:left;font-size:12px;color:var(--muted);font-weight:700;padding:10px 14px;border-bottom:1px solid var(--border);background:var(--soft)}
+  table.courses td{padding:11px 14px;border-bottom:1px solid var(--border);vertical-align:top}
+  table.courses tr:last-child td{border-bottom:0}
+  table.courses tr.row{cursor:pointer}
+  table.courses tr.row:hover td{background:var(--accent-soft)}
+  .chip{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;margin:2px 4px 2px 0;background:var(--cell-off);color:var(--muted)}
+  .chip.ok{background:var(--good-bg);color:var(--good)}
+  .chip.part{background:var(--warn-bg);color:var(--warn)}
+  .panoBox.has{cursor:zoom-in;background:#0b0f14;border:0}
+  #zoom{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:50;overflow:auto;cursor:zoom-out;display:flex;align-items:center;justify-content:center}
+  #zoom img{max-width:100%;max-height:100%}
+  #zoom.full{display:block}
+  #zoom.full img{max-width:none;max-height:none}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px 16px;margin-bottom:12px;box-shadow:var(--shadow)}
+  .tabs{display:inline-flex;gap:4px;flex-wrap:wrap;margin-bottom:12px;background:var(--tabs-bg);padding:4px;border-radius:12px}
+  .tabs button{font:inherit;font-weight:600;padding:7px 16px;border-radius:9px;border:0;background:transparent;color:var(--muted);cursor:pointer}
+  .tabs button:hover{color:var(--text)}
+  .tabs button.on{background:var(--card);color:var(--accent);font-weight:700;box-shadow:0 1px 3px rgba(15,23,42,.12)}
+  .meta{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:10px;font-size:13px}
+  .meta input{font:inherit;padding:5px 9px;border-radius:8px;border:1px solid var(--border);background:var(--cell);color:var(--text)}
+  .hint{color:var(--muted);font-size:12px}
+  .archWrap{overflow-x:auto;padding-bottom:4px}
+  table.arch{border-collapse:collapse;margin:0 auto 14px}
+  table.arch th{font-size:11px;font-weight:600;color:var(--muted);padding:0 8px 0 0;text-align:right;white-space:nowrap}
+  table.arch td{padding:0;text-align:center}
+  td.tooth{padding:3px 0}
+  td.gap{width:10px}
+  .toothBtn{font:inherit;font-weight:700;width:58px;padding:3px 0;border-radius:8px;border:1px solid var(--border);background:var(--soft);color:var(--text);cursor:pointer}
+  .toothBtn:hover{border-color:var(--accent);color:var(--accent)}
+  .toothBtn.missing{background:var(--cell-off);color:var(--muted);text-decoration:line-through}
+  .toothBtn.implant{background:var(--good-bg);color:var(--good)}
+  .trio{display:inline-flex;gap:1px;margin:1px 1px}
+  input.pd{width:18px;height:26px;padding:0;text-align:center;font:600 13px/1 "Segoe UI",sans-serif;border:1px solid var(--pd-line);border-radius:4px;background:var(--cell);color:var(--text);caret-color:transparent}
+  input.pd::placeholder{color:var(--ghost);font-weight:400}
+  input.pd:focus{outline:2px solid var(--accent);outline-offset:0;z-index:2;position:relative}
+  input.pd.v4{background:var(--warn-bg);color:var(--warn)}
+  input.pd.v5{background:var(--bad-bg);color:var(--bad)}
+  input.pd.better{box-shadow:inset 0 -3px 0 var(--good)}
+  input.pd:disabled{background:var(--cell-off);border-color:transparent}
+  button.pl{width:18px;height:24px;padding:0;border:1px solid var(--border);border-radius:3px;background:var(--cell);cursor:pointer}
+  button.pl.on{background:var(--bad);border-color:var(--bad)}
+  button.pl:focus{outline:2px solid var(--accent)}
+  button.pl:disabled{background:var(--cell-off);border-color:transparent;cursor:default}
+  button.mini{font:600 11px/1 "Segoe UI",sans-serif;width:60px;height:22px;padding:0;border:1px dashed var(--border);border-radius:5px;background:transparent;color:var(--muted);cursor:pointer}
+  button.mini.set{border-style:solid;color:var(--text);background:var(--warn-bg)}
+  button.mini:disabled{visibility:hidden}
+  .warn{font-size:13px;font-weight:600;padding:8px 12px;border-radius:10px;margin-bottom:8px;background:var(--bad-bg);color:var(--bad);border-left:4px solid var(--bad)}
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+  .stat{border:1px solid var(--border);border-radius:12px;padding:10px 12px;background:var(--soft)}
+  .stat .n{font-size:24px;font-weight:800;color:var(--accent)}
+  .stat .l{font-size:12px;color:var(--muted)}
+  .stat.ok{background:var(--good-bg);border-color:transparent}.stat.ok .n{color:var(--good)}
+  .stat.no{background:var(--bad-bg);border-color:transparent}.stat.no .n{color:var(--bad)}
+  .bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .bar button{font:inherit;font-weight:600;padding:8px 14px;border-radius:10px;border:1px solid var(--border);background:var(--card);color:var(--text);cursor:pointer}
+  .bar button.primary{background:var(--good);border-color:var(--good);color:#fff;font-weight:700;padding:10px 20px;font-size:15px;box-shadow:0 2px 6px rgba(30,138,95,.3)}
+  .panoBox{height:var(--panoH, 34vh);border:1px dashed var(--border);border-radius:10px;display:flex;align-items:center;justify-content:center;color:var(--muted);text-align:center;padding:4px;background:var(--cell-off);overflow:hidden}
+  .panoBox img{max-width:100%;max-height:100%;object-fit:contain}
+  canvas.out{width:100%;border:1px solid var(--border);border-radius:6px;background:#fff;margin-bottom:10px}
+  .legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:6px}
+  .sw{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-2px;margin-right:4px;border:1px solid var(--border)}
+</style>
+</head>
+<body>
+<header>
+  <h1>牙周病統合治療填表</h1>
+  <span class="tag" id="fileTag">單機示範：資料只存在這台電腦的瀏覽器</span>
+  <button id="backBtn" class="hide" onclick="showList()">← 病患清單</button>
+  <div class="pt" id="ptBar">
+    <span><b id="ptName"></b></span><span>病歷號 <b id="ptChart"></b></span><span id="ptMore"></span>
+  </div>
+  <div class="right"><span id="saveState"></span>
+    <label class="eyeSwitch" title="畫面調暗、降低對比，長時間看比較不累"><input type="checkbox" id="eyeToggle" onchange="setEyeMode(this.checked)"><span class="sl"></span>護眼模式</label>
+    <script>document.getElementById('eyeToggle').checked = document.documentElement.getAttribute('data-theme') === 'eye';</script></div>
+</header>
+<div id="banner" class="banner hide"></div>
+
+<section id="listView" class="hide">
+  <div class="listBar">
+    <label>醫師 <select id="docSel" onchange="rememberDoctor();drawList()"></select></label>
+    <label><input type="checkbox" id="onlyOpen" checked onchange="drawList()"> 只顯示還沒完成的</label>
+    <input id="findBox" placeholder="找姓名或病歷號" oninput="drawList()" size="16">
+    <button onclick="loadCourses(true)">重新讀取</button>
+    <span style="margin-left:auto">清單上沒有？<input id="newPid" placeholder="病歷號" size="10" onkeydown="if(event.key==='Enter')openNew()"> <button onclick="openNew()">用病歷號開表</button></span>
+    <span class="hint" id="listHint"></span>
+  </div>
+  <table class="courses"><thead><tr><th>病患</th><th>療程（Cooper 的就診）</th><th>填表進度</th><th>醫師</th></tr></thead><tbody id="courseRows"></tbody></table>
+</section>
+
+<div id="zoom" class="hide" onclick="zoomClick(event)"><img id="zoomImg" alt=""></div>
+
+<main id="formView">
+  <!-- The panoramic film stays on top while the chart below scrolls, so the
+       dentist can read the bone level and type the depths side by side. -->
+  <div class="pano">
+    <div class="card panoCard">
+      <div class="panoHead"><b>環口片</b><span class="hint" id="panoNote"></span>
+        <span class="panoSize">大小 <button onclick="setPanoSize('s')">小</button><button onclick="setPanoSize('m')">中</button><button onclick="setPanoSize('l')">大</button></span></div>
+      <div class="panoBox" id="panoBox">從病患清單開啟時，這裡會顯示這位病患的環口片<br>（直接從 EzDent-i 取出，點一下放大）</div>
+    </div>
+  </div>
+  <section>
+    <div class="tabs" id="tabs"></div>
+    <div id="panel"></div>
+    <div class="card">
+      <div id="warnBox"></div>
+      <div class="stats" id="stats"></div>
+    </div>
+  </section>
+
+  <aside>
+    <div>
+      <div class="card">
+        <div style="font-weight:700;margin-bottom:6px">操作方式</div>
+        <div class="hint">
+          ・囊袋：直接按數字鍵，游標自動跳下一格；方向鍵移動，Backspace 清除並退一格。10mm 以上按 Shift+數字（Shift+0＝10、Shift+1＝11…）。<br>
+          ・點牙位號碼切換：正常 → 缺牙 → 植牙。缺牙和植牙不列入齒數計算。<br>
+          ・牙菌斑：點一下切換有／無，或按 1／0 連續輸入。<br>
+          ・術後那一頁，格子裡淡色的數字是術前的值；底部綠線表示該部位改善 2mm 以上。<br>
+          ・資料會自動儲存（從病患清單開啟時存在診所的共用資料夾，換電腦也接得上）。<br>
+          ・全部填好後，到「④ 預覽輸出表單」按「完成」；下次執行健保附件工具時，這兩張表會出現在審核頁面，確認後上傳到 Cooper。
+        </div>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<script>/*__PERIO_API__*/</script>
+<script>
+const UPPER =[18,17,16,15,14,13,12,11,21,22,23,24,25,26,27,28];
+const LOWER = [48,47,46,45,44,43,42,41,31,32,33,34,35,36,37,38];
+const ALL = UPPER.concat(LOWER);
+// Which side label each probing row carries, in the order a clinician charts them.
+const ARCHES = [
+  { teeth: UPPER, rows: [ {side:'b', label:'頰側 Buccal'}, 'tooth', {side:'l', label:'顎側 Palatal'} ] },
+  { teeth: LOWER, rows: [ {side:'l', label:'舌側 Lingual'}, 'tooth', {side:'b', label:'頰側 Buccal'} ] },
+];
+// Furcation sites exist on molars (and upper first premolars), as on the official chart.
+function furcSites(t){
+  const n = t % 10, upper = t < 30;
+  if (n >= 6) return upper ? ['D','B','M'] : ['B','L'];
+  if (upper && n === 4) return ['D','M'];
+  return [];
+}
+const GRADES = ['', 'I', 'II', 'III'];
+const STORAGE_PREFIX = 'perio_form_v1_';
+
+// ---- state ----
+const demo = { name:'示範病患', chart:'000000000', id:'A123456789', sex:'女', age:62 };
+// Served by perio_server.ps1 (the clinic's way): PERIO_API is set and charts
+// live in the shared folder. Opened as a plain file: a stand-alone demo that
+// keeps its one chart in this browser.
+const API = typeof PERIO_API !== 'undefined' ? PERIO_API : null;
+let S = API ? blank() : (load() || blank());
+let tab = 'pre', plaqueIdx = 0, showMore = false;
+let course = null, baseSavedAt = '', finishedAt = null, saveTimer = null, saveBlocked = false;
+let dirty = false, saving = null;    // unsaved changes; the save request in flight (one at a time)
+
+function blankExam(){ return { date:'', doctor:'', pd:{}, mob:{}, furc:{} }; }
+function blank(){
+  return { patient: demo, teeth:{}, exam:{ pre: blankExam(), post: blankExam() },
+           plaque:[ {date:'',doctor:'',sites:{}}, {date:'',doctor:'',sites:{}}, {date:'',doctor:'',sites:{}} ] };
+}
+function load(){ try { return JSON.parse(localStorage.getItem(STORAGE_PREFIX + demo.chart)); } catch(e){ return null; } }
+function save(){
+  if (!API || !course) { try { localStorage.setItem(STORAGE_PREFIX + S.patient.chart, JSON.stringify(S)); } catch(e){} return; }
+  // Clinic mode: until the server has it, keep the change in this browser too,
+  // so a dropped network or a restarted server does not lose it.
+  dirty = true; writeLocal();
+  if (saveBlocked) return;
+  clearTimeout(saveTimer); setSaveState('有變更，稍後自動儲存…'); saveTimer = setTimeout(saveNow, 800);
+}
+// A saved chart with every part present, whatever an older or partial save left out.
+function normalize(st){
+  st = st || {};
+  st.teeth = st.teeth || {};
+  st.exam = st.exam || {};
+  for (const ex of ['pre', 'post']) st.exam[ex] = Object.assign(blankExam(), st.exam[ex] || {});
+  st.plaque = Array.isArray(st.plaque) ? st.plaque : [];
+  for (let k = 0; k < 3; k++) st.plaque[k] = Object.assign({ date: '', doctor: '', sites: {} }, st.plaque[k] || {});
+  return st;
+}
+// The chart without the patient's name and ID number (those come from Cooper each time).
+function stateText(){ const { patient, ...rest } = S; return JSON.stringify(rest); }
+function writeLocal(){ try { localStorage.setItem(STORAGE_PREFIX + course.key, JSON.stringify({ base: baseSavedAt, at: new Date().toISOString(), state: JSON.parse(stateText()) })); } catch(e){} }
+function dropLocal(key){ try { localStorage.removeItem(STORAGE_PREFIX + key); } catch(e){} }
+const status = t => S.teeth[t] || 'ok';
+const present = t => status(t) === 'ok';
+function pdOf(ex, t, side){ const e = S.exam[ex].pd[t]; return (e && e[side]) || [null,null,null]; }
+function setPd(ex, t, side, i, v){ const e = S.exam[ex].pd[t] || (S.exam[ex].pd[t] = {b:[null,null,null], l:[null,null,null]}); e[side][i] = v; }
+function plOf(k, t, side){ const e = S.plaque[k].sites[t]; return (e && e[side]) || [null,null,null]; }
+function setPl(k, t, side, i, v){ const e = S.plaque[k].sites[t] || (S.plaque[k].sites[t] = {b:[null,null,null], l:[null,null,null]}); e[side][i] = v; }
+
+// ---- numbers the official note asks for ----
+function calc(){
+  const teeth = ALL.filter(present);
+  const maxPre = t => Math.max(0, ...['b','l'].flatMap(s => pdOf('pre', t, s)).map(v => v || 0));
+  const deep = teeth.filter(t => maxPre(t) >= 5);
+  const improved = deep.filter(t => ['b','l'].some(s => pdOf('pre', t, s).some((v, i) => { const a = pdOf('post', t, s)[i]; return v != null && a != null && v - a >= 2; })));
+  const filled = ex => teeth.reduce((n, t) => n + ['b','l'].flatMap(s => pdOf(ex, t, s)).filter(v => v != null).length, 0);
+  const rate = deep.length ? Math.round(1000 * improved.length / deep.length) / 10 : null;
+  return { total: teeth.length, deep: deep.length, improved: improved.length, rate, sites: teeth.length * 6, preFilled: filled('pre'), postFilled: filled('post') };
+}
+function plaqueScore(k){
+  const teeth = ALL.filter(present);
+  let marked = 0, recorded = 0;
+  for (const t of teeth) for (const s of ['b','l']) for (const v of plOf(k, t, s)) { if (v != null) recorded++; if (v === 1) marked++; }
+  return { total: teeth.length * 6, recorded, marked, score: recorded ? Math.round(1000 * marked / (teeth.length * 6)) / 10 : null };
+}
+
+// ---- rendering ----
+function esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;'); }
+function cls(v){ return v >= 5 ? 'v5' : (v === 4 ? 'v4' : ''); }
+
+function renderTabs(){
+  const defs = [['pre','① 術前囊袋'],['post','② 術後囊袋'],['plaque','③ 牙菌斑'],['out','④ 預覽輸出表單']];
+  document.getElementById('tabs').innerHTML = defs.map(([k, l]) => `<button class="${tab===k?'on':''}" onclick="go('${k}')">${l}</button>`).join('');
+}
+// What the chart fails, in words -- shown above the figures all the time and
+// popped up when the dentist goes to produce the sheets.
+function warnings(){
+  const c = calc(), w = [];
+  if (c.preFilled > 0) {
+    if (c.total < 16) w.push(`治療前總齒數只有 ${c.total} 顆，收案條件要 16 顆以上。`);
+    if (c.deep < 6) w.push(`治療前囊袋 5mm 以上的牙齒只有 ${c.deep} 顆，收案條件要 6 顆以上。`);
+    if (c.preFilled < c.sites) w.push(`術前還有 ${c.sites - c.preFilled} 個部位沒填。`);
+  }
+  if (c.postFilled > 0) {
+    if (c.rate != null && c.rate < 70) w.push(`術後改善率 ${c.rate}%（${c.improved}／${c.deep} 顆），第三階段要 70% 以上。`);
+    if (c.postFilled < c.sites) w.push(`術後還有 ${c.sites - c.postFilled} 個部位沒填。`);
+  }
+  return w;
+}
+function go(k){
+  tab = k; draw();
+  if (k === 'out') { const w = warnings(); if (w.length) setTimeout(() => alert('請注意，這份紀錄目前有以下狀況：\n\n・' + w.join('\n・')), 50); }
+}
+
+function toothCell(t){
+  const st = status(t);
+  const label = st === 'missing' ? `${t} 缺` : (st === 'implant' ? `${t} 植` : t);
+  return `<button class="toothBtn ${st}" title="點一下切換：正常／缺牙／植牙" onclick="cycleTooth(${t})">${label}</button>`;
+}
+function cycleTooth(t){
+  const next = { ok:'missing', missing:'implant', implant:'ok' }[status(t)];
+  if (next === 'ok') delete S.teeth[t]; else S.teeth[t] = next;
+  save(); draw();
+}
+
+function probingRow(ex, teeth, side){
+  return teeth.map((t, ti) => {
+    const vals = pdOf(ex, t, side), pre = ex === 'post' ? pdOf('pre', t, side) : [null,null,null];
+    const cells = [0,1,2].map(i => {
+      const v = vals[i];
+      const better = ex === 'post' && v != null && pre[i] != null && pre[i] - v >= 2;
+      return `<input class="pd ${v != null ? cls(v) : ''} ${better ? 'better' : ''}" value="${v == null ? '' : v}" placeholder="${pre[i] == null ? '' : pre[i]}" ${present(t) ? '' : 'disabled'} data-t="${t}" data-s="${side}" data-i="${i}" inputmode="numeric" autocomplete="off">`;
+    }).join('');
+    return (ti === 8 ? '<td class="gap"></td>' : '') + `<td><span class="trio">${cells}</span></td>`;
+  }).join('');
+}
+function mobilityRow(ex, teeth){
+  return teeth.map((t, ti) => {
+    const g = S.exam[ex].mob[t] || 0;
+    return (ti === 8 ? '<td class="gap"></td>' : '') + `<td><button class="mini ${g ? 'set' : ''}" ${present(t) ? '' : 'disabled'} onclick="cycleMob('${ex}',${t})">${g ? '動搖 ' + GRADES[g] : '—'}</button></td>`;
+  }).join('');
+}
+function furcRow(ex, teeth){
+  return teeth.map((t, ti) => {
+    const sites = furcSites(t), f = S.exam[ex].furc[t] || {};
+    const txt = sites.filter(s => f[s]).map(s => s + GRADES[f[s]]).join(' ');
+    const btn = sites.length ? `<button class="mini ${txt ? 'set' : ''}" ${present(t) ? '' : 'disabled'} title="依序設定 ${sites.join('、')} 的根叉等級" onclick="editFurc('${ex}',${t})">${txt || '根叉'}</button>` : '';
+    return (ti === 8 ? '<td class="gap"></td>' : '') + `<td>${btn}</td>`;
+  }).join('');
+}
+function cycleMob(ex, t){ const g = ((S.exam[ex].mob[t] || 0) + 1) % 4; if (g) S.exam[ex].mob[t] = g; else delete S.exam[ex].mob[t]; save(); draw(); }
+function editFurc(ex, t){
+  const sites = furcSites(t), f = Object.assign({}, S.exam[ex].furc[t] || {});
+  for (const s of sites) {
+    const a = prompt(`${t} 的 ${s} 側根叉等級（0＝無，1～3）`, f[s] || 0);
+    if (a === null) return;
+    const g = Math.max(0, Math.min(3, parseInt(a, 10) || 0));
+    if (g) f[s] = g; else delete f[s];
+  }
+  if (Object.keys(f).length) S.exam[ex].furc[t] = f; else delete S.exam[ex].furc[t];
+  save(); draw();
+}
+
+function examPanel(ex){
+  const e = S.exam[ex];
+  let html = `<div class="card"><div class="meta">
+      <label>${ex === 'pre' ? '術前' : '術後'}檢查日期 <input type="date" value="${esc(e.date)}" onchange="S.exam['${ex}'].date=this.value;save()"></label>
+      <label>醫師 <input value="${esc(e.doctor)}" size="8" onchange="S.exam['${ex}'].doctor=this.value;save()"></label>
+      <label style="margin-left:auto"><input type="checkbox" ${showMore ? 'checked' : ''} onchange="showMore=this.checked;draw()"> 顯示動搖度、根叉</label>
+    </div><div class="archWrap">`;
+  for (const arch of ARCHES) {
+    html += '<table class="arch">';
+    const more = which => showMore ? `<tr><th>${which === 'mob' ? '動搖度' : '根叉'}</th>${which === 'mob' ? mobilityRow(ex, arch.teeth) : furcRow(ex, arch.teeth)}</tr>` : '';
+    if (arch.teeth === UPPER) html += more('mob') + more('furc');
+    for (const r of arch.rows) {
+      if (r === 'tooth') html += `<tr><th>牙位</th>${arch.teeth.map((t, ti) => (ti === 8 ? '<td class="gap"></td>' : '') + `<td class="tooth">${toothCell(t)}</td>`).join('')}</tr>`;
+      else html += `<tr><th>${r.label}</th>${probingRow(ex, arch.teeth, r.side)}</tr>`;
+    }
+    if (arch.teeth === LOWER) html += more('furc') + more('mob');
+    html += '</table>';
+  }
+  html += `</div><div class="legend"><span><span class="sw" style="background:var(--warn-bg)"></span>4mm</span><span><span class="sw" style="background:var(--bad-bg)"></span>5mm 以上</span>${ex === 'post' ? '<span><span class="sw" style="box-shadow:inset 0 -3px 0 var(--good)"></span>比術前改善 2mm 以上</span>' : ''}</div></div>`;
+  return html;
+}
+
+function plaquePanel(){
+  const p = S.plaque[plaqueIdx], sc = plaqueScore(plaqueIdx);
+  let html = `<div class="card"><div class="tabs">${[0,1,2].map(k => `<button class="${k===plaqueIdx?'on':''}" onclick="plaqueIdx=${k};draw()">第 ${k+1} 次${S.plaque[k].date ? '（' + esc(S.plaque[k].date) + '）' : ''}</button>`).join('')}</div>
+    <div class="meta">
+      <label>執行日期 <input type="date" value="${esc(p.date)}" onchange="S.plaque[${plaqueIdx}].date=this.value;save();draw()"></label>
+      <label>醫師 <input value="${esc(p.doctor)}" size="8" onchange="S.plaque[${plaqueIdx}].doctor=this.value;save()"></label>
+      <span class="bar" style="margin-left:auto"><button onclick="fillPlaque(1)">全部標成有</button><button onclick="fillPlaque(0)">全部標成無</button><button onclick="fillPlaque(null)">清空</button></span>
+    </div><div class="archWrap">`;
+  for (const arch of ARCHES) {
+    html += '<table class="arch">';
+    for (const r of arch.rows) {
+      if (r === 'tooth') { html += `<tr><th>牙位</th>${arch.teeth.map((t, ti) => (ti === 8 ? '<td class="gap"></td>' : '') + `<td class="tooth">${toothCell(t)}</td>`).join('')}</tr>`; continue; }
+      html += `<tr><th>${r.label}</th>` + arch.teeth.map((t, ti) => {
+        const vals = plOf(plaqueIdx, t, r.side);
+        const cells = [0,1,2].map(i => `<button class="pl ${vals[i] === 1 ? 'on' : ''}" ${present(t) ? '' : 'disabled'} data-t="${t}" data-s="${r.side}" data-i="${i}" title="${vals[i] == null ? '未記錄' : (vals[i] ? '有牙菌斑' : '無')}">${vals[i] === 0 ? '·' : ''}</button>`).join('');
+        return (ti === 8 ? '<td class="gap"></td>' : '') + `<td><span class="trio">${cells}</span></td>`;
+      }).join('') + '</tr>';
+    }
+    html += '</table>';
+  }
+  html += `</div><div class="legend"><span><span class="sw" style="background:var(--bad)"></span>有牙菌斑</span><span>已記錄 ${sc.recorded} / ${sc.total} 個部位</span><span>牙菌斑指數 <b style="color:var(--text)">${sc.score == null ? '—' : sc.score + '%'}</b></span></div></div>`;
+  return html;
+}
+function fillPlaque(v){
+  for (const t of ALL.filter(present)) for (const s of ['b','l']) for (const i of [0,1,2]) setPl(plaqueIdx, t, s, i, v);
+  save(); draw();
+}
+
+function renderStats(){
+  const c = calc();
+  const enrol = c.total >= 16 && c.deep >= 6, stage3 = c.rate != null && c.rate >= 70;
+  document.getElementById('warnBox').innerHTML = warnings().map(t => `<div class="warn">⚠ ${esc(t)}</div>`).join('');
+  const box = (n, l, k) => `<div class="stat ${k || ''}"><div class="n">${n}</div><div class="l">${l}</div></div>`;
+  document.getElementById('stats').innerHTML =
+    box(c.total, '治療前總齒數（扣掉缺牙、植牙）') +
+    box(c.deep, '治療前囊袋 ≥5mm 齒數') +
+    box(enrol ? '符合' : '未達', '收案條件：總齒數 ≥16 且 ≥5mm 齒數 ≥6', c.preFilled ? (enrol ? 'ok' : 'no') : '') +
+    box(c.improved, '治療後至少一個部位改善 2mm 齒數') +
+    box(c.rate == null ? '—' : c.rate + '%', '改善率（第三階段需 ≥70%）', c.postFilled ? (stage3 ? 'ok' : 'no') : '') +
+    box(`${c.preFilled} / ${c.postFilled}`, `術前／術後已填部位數（各 ${c.sites} 個）`);
+}
+
+function draw(){
+  renderTabs();
+  const p = S.patient;
+  document.getElementById('ptName').textContent = p.name;
+  document.getElementById('ptChart').textContent = p.chart;
+  document.getElementById('ptMore').textContent = `${p.sex}　${p.age} 歲`;
+  const panel = document.getElementById('panel');
+  if (tab === 'pre' || tab === 'post') panel.innerHTML = examPanel(tab);
+  else if (tab === 'plaque') panel.innerHTML = plaquePanel();
+  else { panel.innerHTML = outPanel(); drawSheets(); }
+  renderStats();
+}
+
+// ---- keyboard entry for probing depths ----
+function focusables(){ return [...document.querySelectorAll('#panel input.pd:not(:disabled), #panel button.pl:not(:disabled)')]; }
+function move(el, d){ const list = focusables(), i = list.indexOf(el) + d; if (list[i]) list[i].focus(); }
+document.addEventListener('keydown', ev => {
+  const el = ev.target;
+  if (el.classList && el.classList.contains('pd')) {
+    const t = +el.dataset.t, s = el.dataset.s, i = +el.dataset.i;
+    // ev.key is the digit unless Shift is held (then it is a symbol), so fall back to the physical key.
+    const code = ev.code || '';
+    const digit = /^[0-9]$/.test(ev.key) ? +ev.key : (code.startsWith('Digit') ? +code.slice(5) : (code.startsWith('Numpad') && code.length === 7 ? +code.slice(6) : null));
+    if (digit != null && !isNaN(digit) && !ev.ctrlKey && !ev.altKey) {
+      ev.preventDefault();
+      const v = ev.shiftKey ? 10 + digit : digit;
+      setPd(tab, t, s, i, v); save();
+      const idx = focusables().indexOf(el);
+      draw();
+      const list = focusables(); (list[idx + 1] || list[idx]).focus();
+    } else if (ev.key === 'Backspace' || ev.key === 'Delete') {
+      ev.preventDefault();
+      setPd(tab, t, s, i, null); save();
+      const idx = focusables().indexOf(el); draw();
+      const list = focusables(); (list[ev.key === 'Backspace' ? Math.max(0, idx - 1) : idx]).focus();
+    } else if (ev.key === 'ArrowRight') { ev.preventDefault(); move(el, 1); }
+    else if (ev.key === 'ArrowLeft') { ev.preventDefault(); move(el, -1); }
+    else if (ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey) { ev.preventDefault(); }
+  } else if (el.classList && el.classList.contains('pl')) {
+    if (ev.key === '1' || ev.key === '0') {
+      ev.preventDefault();
+      setPl(plaqueIdx, +el.dataset.t, el.dataset.s, +el.dataset.i, +ev.key); save();
+      const idx = focusables().indexOf(el); draw();
+      const list = focusables(); (list[idx + 1] || list[idx]).focus();
+    } else if (ev.key === 'ArrowRight') { ev.preventDefault(); move(el, 1); }
+    else if (ev.key === 'ArrowLeft') { ev.preventDefault(); move(el, -1); }
+  }
+});
+document.addEventListener('click', ev => {
+  const el = ev.target;
+  if (el.classList && el.classList.contains('pl') && !el.disabled) {
+    const t = +el.dataset.t, s = el.dataset.s, i = +el.dataset.i, cur = plOf(plaqueIdx, t, s)[i];
+    setPl(plaqueIdx, t, s, i, cur === 1 ? 0 : 1); save();
+    const idx = focusables().indexOf(el); draw(); focusables()[idx].focus();
+  }
+});
+
+// ---- output: the sheets that would be attached, drawn in the official layout ----
+function outPanel(){
+  return `<div class="card"><div class="hint" style="margin-bottom:8px">這是填好後要附到病歷的兩張圖，版面照官方「牙周病檢查紀錄表（版本B）」和「牙菌斑控制紀錄表」排，方便審查醫師閱讀。${API && course ? '確認沒問題後按最下面的「完成」：圖會存起來，下次執行健保附件工具時出現在這個療程 91022C／91023C 那次就診的審核頁面，確認後上傳到 Cooper。' : ''}</div>
+    <canvas class="out" id="sheet1" width="1600" height="2140"></canvas>
+    <canvas class="out" id="sheet2" width="1600" height="2140"></canvas>
+    <div class="bar">${API && course ? '<button class="primary" onclick="finish()">完成，交給健保附件工具上傳</button>' : ''}<button onclick="dl('sheet1','牙周病檢查紀錄表')">下載第 1 張</button><button onclick="dl('sheet2','牙菌斑控制紀錄表')">下載第 2 張</button></div></div>`;
+}
+function dl(id, name){ const a = document.createElement('a'); a.href = document.getElementById(id).toDataURL('image/jpeg', 0.92); a.download = `${S.patient.name}_${name}.jpg`; a.click(); }
+function rocDate(iso){ if (!iso) return ''; const [y, m, d] = iso.split('-'); return `${+y - 1911}.${m}.${d}`; }
+
+function drawSheets(){
+  const c = calc();
+  // sheet 1: periodontal chart, pre and post
+  let g = document.getElementById('sheet1').getContext('2d');
+  const W = 1600, M = 60, LBL = 190, CW = (W - 2 * M - LBL) / 48;
+  const box = (x, y, w, h, fill) => { if (fill) { g.fillStyle = fill; g.fillRect(x, y, w, h); } g.strokeStyle = '#222'; g.lineWidth = 1; g.strokeRect(x + .5, y + .5, w, h); };
+  const text = (s, x, y, size, opt) => { opt = opt || {}; g.font = `${opt.bold ? 'bold ' : ''}${size}px "Microsoft JhengHei", sans-serif`; g.fillStyle = opt.color || '#111'; g.textAlign = opt.align || 'center'; g.textBaseline = 'middle'; g.fillText(s, x, y); };
+  const head = (ctx, title, sub, fields) => {
+    g = ctx; g.fillStyle = '#fff'; g.fillRect(0, 0, W, 2140);
+    text(title, W / 2, 70, 44, {bold:true}); text(sub, W / 2, 122, 24);
+    let y = 160; const fw = (W - 2 * M) / 4;
+    fields.forEach((row, r) => row.forEach((f, i) => { box(M + i * fw, y + r * 50, fw * .42, 50, '#eee'); text(f[0], M + i * fw + fw * .21, y + r * 50 + 25, 18); box(M + i * fw + fw * .42, y + r * 50, fw * .58, 50); text(f[1], M + i * fw + fw * .71, y + r * 50 + 25, 20, {color: f[2] || '#111'}); }));
+    return y + fields.length * 50 + 24;
+  };
+  const cellRow = (y, h, label, teeth, values, opt) => {   // 48 site cells
+    opt = opt || {};
+    box(M, y, LBL, h, '#ddd'); text(label, M + LBL / 2, y + h / 2, 17, {bold:true});
+    teeth.forEach((t, ti) => {
+      const x0 = M + LBL + ti * 3 * CW, st = status(t);
+      if (st !== 'ok') { box(x0, y, 3 * CW, h, '#f1f1f1'); if (st === 'implant') text('植牙', x0 + 1.5 * CW, y + h / 2, 16); else { g.beginPath(); g.moveTo(x0, y); g.lineTo(x0 + 3 * CW, y + h); g.moveTo(x0 + 3 * CW, y); g.lineTo(x0, y + h); g.stroke(); } return; }
+      [0,1,2].forEach(i => { box(x0 + i * CW, y, CW, h); const v = values(t)[i]; if (v != null) text(String(v), x0 + i * CW + CW / 2, y + h / 2, 20, {bold: opt.bold && opt.bold(v), color: opt.color ? opt.color(v) : '#111'}); });
+      g.lineWidth = 2; g.strokeRect(x0 + .5, y + .5, 3 * CW, h); g.lineWidth = 1;
+    });
+    return y + h;
+  };
+  const toothRow = (y, h, label, teeth, values) => {       // 16 tooth-wide cells
+    box(M, y, LBL, h, '#ddd'); text(label, M + LBL / 2, y + h / 2, 17, {bold:true});
+    teeth.forEach((t, ti) => { const x0 = M + LBL + ti * 3 * CW; box(x0, y, 3 * CW, h, label === 'Tooth' ? '#f3f3f3' : null); const s = values(t); if (s) text(s, x0 + 1.5 * CW, y + h / 2, label === 'Tooth' ? 19 : 16, {bold: label === 'Tooth'}); });
+    return y + h;
+  };
+  const furcText = (ex, t) => { const f = S.exam[ex].furc[t] || {}; return furcSites(t).filter(s => f[s]).map(s => s + GRADES[f[s]]).join(' '); };
+  const deepC = v => v >= 5 ? '#b00020' : '#111';
+  const examBlock = (y, ex, title) => {
+    box(M, y, W - 2 * M, 44, '#444'); text(title, W / 2, y + 22, 24, {bold:true, color:'#fff'}); y += 44;
+    y = toothRow(y, 36, 'Mobility', UPPER, t => GRADES[S.exam[ex].mob[t] || 0]);
+    y = toothRow(y, 36, 'Furcation', UPPER, t => furcText(ex, t));
+    y = cellRow(y, 46, 'Buccal PD', UPPER, t => pdOf(ex, t, 'b'), {color: deepC, bold: v => v >= 5});
+    y = toothRow(y, 38, 'Tooth', UPPER, t => String(t));
+    y = cellRow(y, 46, 'Palatal PD', UPPER, t => pdOf(ex, t, 'l'), {color: deepC, bold: v => v >= 5}) + 12;
+    y = cellRow(y, 46, 'Lingual PD', LOWER, t => pdOf(ex, t, 'l'), {color: deepC, bold: v => v >= 5});
+    y = toothRow(y, 38, 'Tooth', LOWER, t => String(t));
+    y = cellRow(y, 46, 'Buccal PD', LOWER, t => pdOf(ex, t, 'b'), {color: deepC, bold: v => v >= 5});
+    y = toothRow(y, 36, 'Furcation', LOWER, t => furcText(ex, t));
+    y = toothRow(y, 36, 'Mobility', LOWER, t => GRADES[S.exam[ex].mob[t] || 0]);
+    return y + 30;
+  };
+  const p = S.patient;
+  let y = head(g, '牙周病檢查紀錄表（版本B）', 'Periodontal Chart（術前、術後分開填寫）', [
+    [['患者姓名', p.name], ['身分證字號', p.id], ['術前日期', rocDate(S.exam.pre.date)], ['術前醫師', S.exam.pre.doctor, '#b00020']],
+    [['性別', p.sex], ['年齡', String(p.age)], ['術後日期', rocDate(S.exam.post.date)], ['術後醫師', S.exam.post.doctor, '#b00020']] ]);
+  y = examBlock(y, 'pre', '術前');
+  y = examBlock(y, 'post', '術後');
+  box(M, y, W - 2 * M, 110);
+  text(`治療前總齒數  ${c.total}　；治療前囊袋 ≧5mm 齒數  ${c.deep}`, M + 30, y + 34, 24, {align:'left'});
+  text(`治療後至少一部位改善 2mm 齒數  ${c.improved}　；改善率  ${c.rate == null ? '—' : c.rate} %`, M + 30, y + 78, 24, {align:'left'});
+
+  // sheet 2: plaque control record, up to three dates
+  const ctx2 = document.getElementById('sheet2').getContext('2d');
+  y = head(ctx2, '牙菌斑控制紀錄表', 'Plaque Control Record（至少術前、術後各執行一次）', [
+    [['患者姓名', p.name], ['身分證字號', p.id], ['性別', p.sex], ['年齡', String(p.age)]] ]);
+  const mark = v => v === 1 ? '1' : (v === 0 ? '0' : null);
+  S.plaque.forEach((rec, k) => {
+    const sc = plaqueScore(k), third = (W - 2 * M) / 3;
+    [['醫師姓名', rec.doctor, '#b00020'], ['執行日期', rocDate(rec.date)], ['Plaque Score（牙菌斑指數）', sc.score == null ? '' : sc.score + ' %']].forEach((f, i) => {
+      box(M + i * third, y, third * .5, 50, '#eee'); text(f[0], M + i * third + third * .25, y + 25, 17); box(M + i * third + third * .5, y, third * .5, 50); text(f[1], M + i * third + third * .75, y + 25, 22, {color: f[2] || '#111'}); });
+    y += 58;
+    const pv = side => t => plOf(k, t, side).map(mark);
+    y = cellRow(y, 44, 'Buccal', UPPER, pv('b'));
+    y = toothRow(y, 38, 'Tooth', UPPER, t => String(t));
+    y = cellRow(y, 44, 'Palatal', UPPER, pv('l')) + 10;
+    y = cellRow(y, 44, 'Lingual', LOWER, pv('l'));
+    y = toothRow(y, 38, 'Tooth', LOWER, t => String(t));
+    y = cellRow(y, 44, 'Buccal', LOWER, pv('b')) + 44;
+  });
+}
+
+// ---- clinic mode: patient list, saving to the shared folder, pano, finishing ----
+let courses = [];
+function api(path, opt){
+  opt = opt || {};
+  const h = { 'Content-Type': 'application/json' };
+  if (opt.body) h['X-Perio-Token'] = API.token;
+  return fetch(path, { method: opt.body ? 'POST' : 'GET', headers: h, body: opt.body ? JSON.stringify(opt.body) : undefined })
+    .then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) { const e = new Error(j.error || ('HTTP ' + r.status)); e.status = r.status; throw e; } return j; });
+}
+function setSaveState(t, bad){ const e = document.getElementById('saveState'); e.textContent = t; e.className = bad ? 'bad' : ''; }
+function banner(html, kind){ const b = document.getElementById('banner'); if (!html) { b.className = 'banner hide'; b.innerHTML = ''; return; } b.className = 'banner ' + (kind || 'bad'); b.innerHTML = html; }
+const lastDate = c => c.visits.length ? c.visits[c.visits.length - 1].date : '';
+const shortTime = iso => iso ? iso.replace('T', ' ').slice(0, 16).replace(/-/g, '/') : '';
+
+function showList(){
+  if (saveTimer) { clearTimeout(saveTimer); saveNow(); }
+  course = null;
+  for (const id of ['formView', 'backBtn', 'ptBar']) document.getElementById(id).classList.add('hide');
+  document.getElementById('listView').classList.remove('hide');
+  setSaveState(''); banner('');
+  if (courses.length) loadCourses(false);
+}
+async function loadCourses(fresh){
+  const hint = document.getElementById('listHint');
+  hint.textContent = '讀取中…';
+  try {
+    const j = await api('/api/courses' + (fresh ? '?fresh=1' : ''));
+    courses = j.courses || [];
+    hint.textContent = `最近的療程 ${courses.length} 個。填表內容存在 ${j.store}` + (j.storeLocal ? '（連不到共用資料夾，暫存在這台電腦）' : '');
+    const docs = [...new Set(courses.map(c => c.doctor || '（未填醫師）'))].sort();
+    const sel = document.getElementById('docSel');
+    let keep = sel.value; if (!keep) { try { keep = localStorage.getItem('perio_doctor') || ''; } catch(e){} }
+    sel.innerHTML = '<option value="">全部醫師</option>' + docs.map(d => `<option ${d === keep ? 'selected' : ''}>${esc(d)}</option>`).join('');
+    drawList();
+  } catch (e) { hint.textContent = '讀不到病患清單：' + e.message; }
+}
+function rememberDoctor(){ try { localStorage.setItem('perio_doctor', document.getElementById('docSel').value); } catch(e){} }
+function statusChips(c){
+  const s = c.status, sm = s && s.summary;
+  const chip = (t, k) => `<span class="chip ${k || ''}">${t}</span>`;
+  if (!s) return chip('還沒開始');
+  if (s.broken) return chip('存檔讀不懂', 'part');
+  let h = s.finishedAt ? chip('已完成 ' + shortTime(s.finishedAt).slice(0, 10), 'ok') : '';
+  if (sm) {
+    const part = (n, all) => n >= all && all ? 'ok' : (n ? 'part' : '');
+    h += chip(`術前 ${sm.preFilled}/${sm.sites}`, part(sm.preFilled, sm.sites)) + chip(`術後 ${sm.postFilled}/${sm.sites}`, part(sm.postFilled, sm.sites)) + chip(`牙菌斑 ${sm.plaqueDone} 次`, sm.plaqueDone >= 2 ? 'ok' : (sm.plaqueDone ? 'part' : ''));
+  }
+  return h;
+}
+function drawList(){
+  const doc = document.getElementById('docSel').value, only = document.getElementById('onlyOpen').checked, find = document.getElementById('findBox').value.trim();
+  const rows = courses.filter(c => (!doc || (c.doctor || '（未填醫師）') === doc) && (!only || !(c.status && c.status.finishedAt)) && (!find || c.name.includes(find) || c.pid.includes(find)))
+    .sort((a, b) => lastDate(b).localeCompare(lastDate(a)));
+  document.getElementById('courseRows').innerHTML = rows.map(c =>
+    `<tr class="row" onclick="openCourse('${c.key}')"><td><b>${esc(c.name)}</b><br><span class="hint">${esc(c.pid)}　${esc(c.sex)} ${c.age == null ? '' : c.age + ' 歲'}</span></td>` +
+    `<td>${c.visits.map(v => `<span class="chip">${v.codes.join('+')} ${v.date}</span>`).join('')}</td><td>${statusChips(c)}</td><td>${esc(c.doctor)}</td></tr>`).join('')
+    || '<tr><td colspan="4" class="hint">沒有符合的療程。</td></tr>';
+}
+const isoOf = disp => disp ? disp.replace(/\//g, '-') : '';
+// A new chart starts with the dates and dentist Cooper already knows.
+function prefill(){
+  const v1 = course.visits[0], v3 = course.visits.find(v => v.codes.includes('91023C')), dr = course.doctor || '';
+  const first = v1 ? isoOf(v1.date) : new Date().toISOString().slice(0, 10);    // opened by chart number: today
+  S.exam.pre.date = first; S.exam.pre.doctor = dr;
+  S.plaque[0].date = first;
+  S.plaque.forEach(p => { p.doctor = dr; });
+  if (v3) { S.exam.post.date = isoOf(v3.date); S.exam.post.doctor = dr; }
+}
+async function openCourse(key){
+  try {
+    if (saving) await saving.catch(() => {});
+    const j = await api('/api/record?key=' + encodeURIComponent(key));
+    course = j.course;
+    const rec = j.record;
+    baseSavedAt = rec ? rec.savedAt : ''; finishedAt = rec ? rec.finishedAt : null; saveBlocked = false; dirty = false;
+    // Changes this browser kept but the server never got (network, restarted server).
+    let local = null; try { local = JSON.parse(localStorage.getItem(STORAGE_PREFIX + key)); } catch(e){}
+    let note = '', kind = 'ok';
+    if (local && local.state && local.base === baseSavedAt) { S = normalize(local.state); dirty = true; note = '已還原這台電腦上還沒存到的內容，會自動儲存。'; }
+    else {
+      if (local) { dropLocal(key); kind = 'bad'; note = '這台電腦有一份還沒存到的舊內容，但別台電腦之後改過這份表，所以沒有套用。'; }
+      S = rec && rec.state ? normalize(rec.state) : blank();
+      if (!rec) prefill();
+    }
+    S.patient = { name: course.name, chart: course.pid, id: course.idNo || '', sex: course.sex, age: course.age };
+    tab = 'pre'; plaqueIdx = 0;
+    document.getElementById('listView').classList.add('hide');
+    for (const id of ['formView', 'backBtn', 'ptBar']) document.getElementById(id).classList.remove('hide');
+    const fin = finishedAt ? `這份表已在 ${shortTime(finishedAt)} 按過「完成」。之後再修改的話，記得到「④ 預覽輸出表單」重新按一次完成，附件工具才會用新的內容。` : '';
+    banner([note, fin].filter(Boolean).join('<br>'), kind);
+    setSaveState(baseSavedAt ? '上次儲存 ' + shortTime(baseSavedAt) : '還沒儲存過');
+    draw(); loadPano(); window.scrollTo(0, 0);
+    if (dirty) saveTimer = setTimeout(saveNow, 300);
+  } catch (e) { alert('打不開這位病患的表：' + e.message); }
+}
+// A patient whose perio code is not in Cooper yet (charted during the first visit).
+function openNew(){
+  const raw = document.getElementById('newPid').value.replace(/\D/g, '');
+  if (!raw) { alert('請輸入病歷號'); return; }
+  const pid = raw.padStart(9, '0');
+  const open = courses.find(c => c.pid === pid && !(c.status && c.status.finishedAt));
+  if (open) { openCourse(open.key); return; }
+  const d = new Date(), roc = String(d.getFullYear() - 1911).padStart(3, '0') + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+  openCourse(pid + '_' + roc);
+}
+function summaryOf(){
+  const c = calc();
+  const plaque = [0, 1, 2].map(k => { const p = plaqueScore(k); return { date: S.plaque[k].date, recorded: p.recorded, score: p.score }; });
+  return { preFilled: c.preFilled, postFilled: c.postFilled, sites: c.sites, total: c.total, deep: c.deep, improved: c.improved, rate: c.rate,
+           plaqueDone: plaque.filter(p => p.recorded > 0).length, plaque, preDate: S.exam.pre.date, postDate: S.exam.post.date, doctor: S.exam.pre.doctor || S.exam.post.doctor };
+}
+function failSave(e, key){
+  dirty = true;
+  if (e.status === 409) { saveBlocked = true; banner(esc(e.message) + ` <button onclick="openCourse('${key}')">重新載入</button>（你這次改的內容會不見）`); setSaveState('沒有儲存', true); }
+  else if (e.status === 403) { saveBlocked = true; banner('填表程式重新啟動過，這個頁面已經失效。請按 F5 重新整理；還沒存到的內容留在這台電腦，重新打開這位病患時會自動還原。'); setSaveState('沒有儲存', true); }
+  else { setSaveState('儲存失敗：' + e.message + '（內容先留在這台電腦，下次修改時會再試）', true); }
+}
+async function saveNow(){
+  saveTimer = null;
+  if (!API || !course || saveBlocked || !dirty) return;
+  // One request at a time: a second one would carry an out-of-date baseSavedAt
+  // and be mistaken for another PC's change.
+  if (saving) { await saving.catch(() => {}); return saveNow(); }
+  const key = course.key;
+  dirty = false;
+  setSaveState('儲存中…');
+  saving = api('/api/record?key=' + encodeURIComponent(key), { body: { stateText: stateText(), summary: summaryOf(), baseSavedAt } });
+  try {
+    const j = await saving;
+    if (course && course.key === key) {
+      baseSavedAt = j.savedAt; setSaveState('已儲存 ' + j.savedAt.slice(11, 16));
+      if (dirty) writeLocal(); else dropLocal(key);
+    }
+  } catch (e) { if (course && course.key === key) failSave(e, key); }
+  finally { saving = null; }
+}
+window.addEventListener('beforeunload', ev => { if (dirty || saving || saveTimer) { ev.preventDefault(); ev.returnValue = ''; } });
+
+let panoUrl = '';
+async function loadPano(){
+  const box = document.getElementById('panoBox'), note = document.getElementById('panoNote'), key = course.key;
+  box.classList.remove('has'); box.onclick = null; box.textContent = '正在從 EzDent-i 取環口片…'; note.textContent = '';
+  if (panoUrl) { URL.revokeObjectURL(panoUrl); panoUrl = ''; }
+  try {
+    const r = await fetch('/api/pano?key=' + encodeURIComponent(key) + '&t=' + API.token);
+    if (!course || course.key !== key) return;
+    if (!r.ok) { const j = await r.json().catch(() => ({})); box.textContent = j.error || '取不到環口片'; return; }
+    const d = r.headers.get('X-Pano-Date') || '';
+    panoUrl = URL.createObjectURL(await r.blob());
+    box.innerHTML = `<img src="${panoUrl}" alt="環口片">`; box.classList.add('has');
+    box.onclick = () => openZoom(panoUrl);
+    if (d) {
+      const shown = `${d.slice(0, 4)}/${d.slice(4, 6)}/${d.slice(6)}`;
+      const first = course.visits.length ? course.visits[0].date : '';
+      note.textContent = `拍攝日期 ${shown}` + (first && shown !== first ? `（不是第一階段 ${first} 當天拍的，是最接近的一張）` : '') + '。點圖片放大，放大後再點一下看原尺寸。';
+    }
+  } catch (e) { box.textContent = '取不到環口片：' + e.message; }
+}
+// How much of the screen the film takes above the chart; remembered on this PC.
+const PANO_SIZES = { s: '22vh', m: '34vh', l: '48vh' };
+function setPanoSize(k){ document.documentElement.style.setProperty('--panoH', PANO_SIZES[k] || PANO_SIZES.m); try { localStorage.setItem('perio_pano_size', k); } catch(e){} }
+try { const k = localStorage.getItem('perio_pano_size'); if (k) setPanoSize(k); } catch(e){}
+function openZoom(src){ document.getElementById('zoomImg').src = src; document.getElementById('zoom').className = ''; }
+function zoomClick(ev){ const z = document.getElementById('zoom'); if (ev.target.tagName === 'IMG' && !z.classList.contains('full')) { z.classList.add('full'); return; } z.className = 'hide'; }
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape') document.getElementById('zoom').className = 'hide'; });
+
+async function finish(){
+  const w = warnings();
+  if (w.length && !confirm('這份紀錄目前有以下狀況：\n\n・' + w.join('\n・') + '\n\n還是要完成嗎？')) return;
+  drawSheets();
+  const sheets = { perio_chart: document.getElementById('sheet1').toDataURL('image/jpeg', 0.92), plaque_record: document.getElementById('sheet2').toDataURL('image/jpeg', 0.92) };
+  if (saveBlocked) { alert('這份表現在不能儲存，請先看頁面上方的說明。'); return; }
+  clearTimeout(saveTimer); saveTimer = null;
+  if (saving) await saving.catch(() => {});
+  const key = course.key;
+  setSaveState('儲存中…');
+  saving = api('/api/finish?key=' + encodeURIComponent(key), { body: { stateText: stateText(), summary: summaryOf(), baseSavedAt, sheets } });
+  try {
+    const j = await saving;
+    baseSavedAt = j.savedAt; finishedAt = j.finishedAt; dirty = false; dropLocal(key);
+    setSaveState('已儲存 ' + j.savedAt.slice(11, 16));
+    banner('已完成。下次執行健保附件工具時，這兩張表會出現在這個療程 91022C／91023C 那次就診的審核頁面（就算那次就診不在處理的日期範圍內也會列出），確認後上傳到 Cooper。', 'ok');
+    window.scrollTo(0, 0);
+  } catch (e) { failSave(e, key); if (!saveBlocked) alert('沒有完成：' + e.message); }
+  finally { saving = null; }
+}
+
+if (API) { document.getElementById('fileTag').classList.add('hide'); document.getElementById('ptBar').classList.add('hide'); document.getElementById('formView').classList.add('hide'); document.getElementById('listView').classList.remove('hide'); loadCourses(false); }
+else draw();
+</script>
+</body>
+</html>

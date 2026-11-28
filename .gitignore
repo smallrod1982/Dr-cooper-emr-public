@@ -1,0 +1,41 @@
+# Bundled binary, too large for GitHub (>100MB). See README for setup.
+tools/ffmpeg.exe
+
+# Runtime output -- contains real patient data, never commit.
+xray_staging/
+*.csv
+*.jpg
+*.jpeg
+cooper_import_log.txt
+review_tool.html
+待確認清單_*.md
+
+# Copies of Cooper's E_rc13 table taken before each direct write -- patient data.
+cooper_backup/
+# Last verified Cooper version / table layout on this PC (machine state).
+cooper_fingerprint.json
+
+# Database password files -- never commit. See README for per-PC setup.
+pgpass.conf
+*.pgpass
+ezdent_password.txt*
+
+# Claude Code session metadata
+.claude/
+
+# Per-PC choices (auto-upload on/off, which AI service and model).
+attachment_settings.json
+
+# What the AI read off each camera photo (patient names, chart numbers).
+photo_cache.json
+
+film_cache.json
+
+video/work/
+video/*.mp4
+
+# Local fallback of the perio form charts (patient data), see site_config.ps1 perioFormsPath.
+perio_forms/
+
+# Which real films the how-to video uses (file names carry part of the chart number).
+video/*.local.json

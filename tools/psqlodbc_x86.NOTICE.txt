@@ -1,0 +1,20 @@
+psqlodbc_x86.msi
+  psqlODBC 18.00.0007 (PostgreSQL ODBC driver), 32-bit Windows installer,
+  unmodified, by the PostgreSQL Global Development Group.
+
+Source (release REL-18_00_0007, published 2026-11-25; downloaded 2026-11-27):
+  https://github.com/postgresql-interfaces/psqlodbc/releases/download/REL-18_00_0007/psqlodbc_x86.msi
+  Source code: https://github.com/postgresql-interfaces/psqlodbc
+
+Size:   4091904 bytes
+SHA-256 (matches the digest published by GitHub for the release asset):
+  3da354f2a210c0bc03600cf4df28ac58a0bd10091e673cb920801818740338e3
+The MSI has no Authenticode signature, so this hash is how to check it.
+
+License: GNU Library General Public License, version 2
+  https://ftp.postgresql.org/pub/odbc/license
+  The installer also carries other components (libpq, OpenSSL libraries,
+  Microsoft Visual C++ runtime) under their own licenses.
+
+When updating: replace the MSI, this file, and the hash in
+setup_ezdent_login.ps1.

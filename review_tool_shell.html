@@ -1,0 +1,627 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>X光/照片附件審核工具</title>
+<script>
+  // Before the page paints, so it does not flash light in 護眼模式.
+  (function () {
+    var t = null; try { t = localStorage.getItem('ui_theme'); } catch (e) {}
+    if (!t) t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'eye' : 'light';
+    document.documentElement.setAttribute('data-theme', t);
+  })();
+  function setEyeMode(on) {
+    var t = on ? 'eye' : 'light';
+    document.documentElement.setAttribute('data-theme', t);
+    try { localStorage.setItem('ui_theme', t); } catch (e) {}
+  }
+</script>
+<style>
+  /* Light by default; 護眼模式 (the switch in the toolbar) is a dim, warm dark
+     theme. The choice is remembered on this PC (localStorage "ui_theme"). */
+  :root{
+    --bg:#f5f6f8; --card:#ffffff; --border:#e2e4e8; --text:#1d2129; --muted:#6b7280;
+    --good:#1a7f37; --good-bg:#e6f6ea; --warn:#9a6700; --warn-bg:#fff3d6;
+    --bad:#c0292e; --bad-bg:#fde8e8; --accent:#2563eb;
+  }
+  :root[data-theme="eye"]{ --bg:#1a1d21; --card:#23272d; --border:#353b43; --text:#d8d3c6; --muted:#9a9487;
+    --good:#7cc49a; --good-bg:#1f3328; --warn:#e0b45a; --warn-bg:#3a3020;
+    --bad:#e08a84; --bad-bg:#3d2424; --accent:#8bb8dc; color-scheme:dark; }
+  .eyeSwitch{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--muted);cursor:pointer;user-select:none;margin-right:auto}
+  .eyeSwitch input{display:none}
+  .eyeSwitch .sl{width:38px;height:22px;border-radius:999px;background:var(--border);position:relative;transition:background .2s}
+  .eyeSwitch .sl::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:left .2s}
+  .eyeSwitch input:checked + .sl{background:#c9a35c}
+  .eyeSwitch input:checked + .sl::after{left:19px}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;line-height:1.55;padding:20px 16px 60px}
+  .wrap{max-width:1280px;margin:0 auto}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{color:var(--muted);font-size:13px;margin-bottom:20px}
+  h2{font-size:15px;margin:28px 0 10px;display:flex;align-items:center;gap:8px}
+  .count{font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--border);color:var(--muted)}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin-bottom:10px}
+  .name{font-weight:700;font-size:15px}
+  .pid{color:var(--muted);font-size:12px;margin-left:6px}
+  .meta{font-size:13px;color:var(--muted);margin-top:4px}
+  .badge{display:inline-block;font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px}
+  .b-high{color:var(--good);background:var(--good-bg)}
+  .b-mid{color:var(--warn);background:var(--warn-bg)}
+  .b-low{color:var(--bad);background:var(--bad-bg)}
+  .b-manual{color:var(--accent);background:var(--border)}
+  .actions{display:flex;gap:6px;margin-top:8px}
+  button{font-size:13px;padding:6px 12px;border-radius:7px;border:1px solid var(--border);background:var(--card);color:var(--text);cursor:pointer}
+  button.ok{border-color:var(--good);color:var(--good)}
+  button.ok.active{background:var(--good);color:#fff}
+  button.no{border-color:var(--bad);color:var(--bad)}
+  button.no.active{background:var(--bad);color:#fff}
+  button:disabled{opacity:.5;cursor:default}
+  select{font-size:13px;padding:5px 8px;border-radius:7px;border:1px solid var(--border);background:var(--card);color:var(--text)}
+  .status-line{font-size:12px;margin-top:8px;color:var(--muted)}
+  .missing-card .name{color:var(--bad)}
+  .toolbar{position:sticky;top:0;background:var(--bg);padding:10px 0;margin-bottom:4px;display:flex;justify-content:flex-end;align-items:center;gap:8px;z-index:5}
+  .toolbar #uploadBtn{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600}
+  .upload-msg{font-size:13px;color:var(--muted)}
+  #settingsBox summary, #historyBox summary{cursor:pointer;font-size:13px;font-weight:600}
+  .set-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;font-size:13px}
+  .set-row select{max-width:320px}
+  .notice{font-size:13px;padding:8px 12px;border-radius:8px;margin-bottom:6px}
+  .n-ok{color:var(--good);background:var(--good-bg)}
+  .n-warn{color:var(--warn);background:var(--warn-bg)}
+  .n-bad{color:var(--bad);background:var(--bad-bg);font-weight:600}
+  .up-ok{color:var(--good);font-weight:600}
+  .up-fail{color:var(--bad);font-weight:600}
+  .up-wait{color:var(--muted)}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  td,th{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}
+  .empty{color:var(--muted);font-size:13px;padding:8px 0}
+
+  /* one card per visit, its candidate images side by side */
+  .vhead{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+  .pick{display:inline-flex;gap:6px;align-items:center;white-space:nowrap}
+  .strip{display:flex;flex-wrap:wrap;gap:12px}
+  .tile{width:232px;border:2px solid var(--border);border-radius:9px;padding:8px;background:var(--card)}
+  .tile.t-yes{border-color:var(--good)}
+  .tile.t-no{border-color:var(--bad);opacity:.55}
+  .tile.t-done{border-color:var(--good);background:var(--good-bg)}
+  .timg{position:relative;height:172px;background:#0e0f12;border-radius:6px;display:flex;align-items:center;justify-content:center;cursor:zoom-in;overflow:hidden}
+  .timg img{max-width:100%;max-height:100%;object-fit:contain;display:block}
+  .timg .mark{position:absolute;top:6px;right:6px;font-size:12px;font-weight:700;padding:1px 8px;border-radius:999px;color:#fff}
+  .mark.m-yes{background:#1a7f37}.mark.m-no{background:#c0292e}
+  .noimg{color:#9aa0ab;font-size:12px}
+  .tcode{font-size:13px;font-weight:600;margin-top:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .tvia{font-size:12px;color:var(--muted);margin-top:3px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  .tstate{font-size:12px;margin-top:4px}
+
+  /* full-screen viewer */
+  .viewer{display:none;position:fixed;inset:0;background:#0b0c0f;color:#eceef1;z-index:50;flex-direction:column}
+  .viewer.show{display:flex}
+  .vbar{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 14px;font-size:14px;border-bottom:1px solid #2a2d35}
+  .vbar .vtitle b{font-size:16px}
+  .vbar .vpos{color:#9aa0ab;font-size:13px;margin-left:10px}
+  .vmain{flex:1;min-height:0;display:flex;align-items:stretch}
+  .vnav{width:64px;border:none;border-radius:0;background:transparent;color:#eceef1;font-size:40px}
+  .vnav:hover{background:#1e2128}
+  .vimgwrap{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:zoom-in}
+  .vimgwrap img{max-width:100%;max-height:100%;object-fit:contain}
+  .vimgwrap.zoom{display:block;overflow:auto;cursor:zoom-out}
+  .vimgwrap.zoom img{max-width:none;max-height:none}
+  .vside{width:300px;flex-shrink:0;padding:12px 14px;border-left:1px solid #2a2d35;overflow:auto;font-size:13px}
+  .vside .lbl{color:#9aa0ab;font-size:12px;margin-top:10px}
+  .vside .vbtns{display:flex;flex-direction:column;gap:8px;margin-top:14px}
+  .vside .vbtns button{font-size:15px;padding:10px;background:#1e2128;color:#eceef1;border-color:#3a3e48}
+  .vside .vbtns button.ok{border-color:#4ade80;color:#4ade80}
+  .vside .vbtns button.ok.active{background:#1a7f37;color:#fff}
+  .vside .vbtns button.no{border-color:#f87171;color:#f87171}
+  .vside .vbtns button.no.active{background:#c0292e;color:#fff}
+  .vside .keys{color:#9aa0ab;font-size:12px;margin-top:14px;line-height:1.8}
+  .vside kbd{border:1px solid #3a3e48;border-radius:4px;padding:0 5px;font-family:inherit;font-size:11px}
+  .vstrip{display:flex;gap:8px;padding:8px 14px;border-top:1px solid #2a2d35;overflow-x:auto;align-items:center}
+  .vstrip .lbl{color:#9aa0ab;font-size:12px;white-space:nowrap}
+  .vthumb{position:relative;height:74px;min-width:74px;border:2px solid #3a3e48;border-radius:6px;overflow:hidden;cursor:pointer;background:#0e0f12;flex-shrink:0;display:flex;align-items:center;justify-content:center}
+  .vthumb img{height:100%;display:block}
+  .vthumb.cur{border-color:#60a5fa}
+  .vthumb.t-yes{box-shadow:inset 0 -5px 0 #1a7f37}
+  .vthumb.t-no{box-shadow:inset 0 -5px 0 #c0292e;opacity:.6}
+
+  .hrow{display:flex;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px}
+  .hrow img{height:56px;width:76px;object-fit:cover;border-radius:5px;cursor:zoom-in;background:#0e0f12}
+  .hrow .hinfo{flex:1;min-width:0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>X光 / 照片附件審核工具</h1>
+  <div class="sub">本機小工具 &mdash; 頁面只在這台電腦上，不會傳到外面。同一次就診的圖排在一起；點任何一張圖進入大圖檢視，用鍵盤 ← → 換張、Enter 確認、N 標示有誤。全部看完後按右上角「上傳已確認的項目到 Cooper」，程式會先備份再寫入，傳完在最下面列出還缺 X 光片或照片的就診。</div>
+
+  <div class="toolbar">
+    <label class="eyeSwitch" title="畫面調暗、降低對比，長時間看比較不累"><input type="checkbox" id="eyeToggle" onchange="setEyeMode(this.checked)"><span class="sl"></span>護眼模式</label>
+    <script>document.getElementById('eyeToggle').checked = document.documentElement.getAttribute('data-theme') === 'eye';</script>
+    <span id="uploadMsg" class="upload-msg"></span>
+    <button id="reviewBtn">▶ 從第一張還沒看的開始看大圖</button>
+    <button id="uploadBtn">上傳已確認的項目到 Cooper</button>
+  </div>
+
+  <details id="settingsBox" class="card" style="display:none">
+    <summary>設定：用哪一家 AI 辨識照片和 X 光片 <span id="setCurrent" class="upload-msg"></span></summary>
+    <div class="set-row">
+      <label>辨識服務 <select id="setProvider"></select></label>
+      <span id="setKeyState" class="upload-msg"></span>
+      <button id="setKeyBtn">輸入／更換 API key</button>
+    </div>
+    <div class="set-row">
+      <label>模型 <select id="setModel"></select></label>
+      <button id="setModelsBtn">載入模型清單</button>
+      <button id="setTestBtn">測試這個模型</button>
+      <button id="setSaveBtn" class="ok">儲存</button>
+    </div>
+    <div id="setMsg" class="status-line"></div>
+    <div class="status-line">API key 是在這台電腦跳出的視窗輸入，存在 Windows 認證管理員，不會經過這個頁面。換模型後建議先按「測試這個模型」確認它能看圖。</div>
+  </details>
+
+  <div id="notices"></div>
+
+  <div id="uploadedSection" style="display:none">
+    <h2>這次已上傳到 Cooper，請掃過一遍，有錯按「撤回」 <span class="count" id="cnt-uploaded"></span></h2>
+    <div id="uploadedList"></div>
+  </div>
+
+  <h2>需要人工確認 <span class="count" id="cnt-match"></span></h2>
+  <div id="matchList"></div>
+
+  <h2>完全找不到資料,需人工調查 <span class="count" id="cnt-missing"></span></h2>
+  <div id="missingList"></div>
+
+  <h2>需再確認規則/代碼 <span class="count" id="cnt-check"></span></h2>
+  <div id="checkList"></div>
+
+  <div id="gapSection" style="display:none">
+    <h2>上傳後仍缺 X 光片或照片的就診 <span class="count" id="cnt-gap"></span></h2>
+    <div class="card"><table id="gapTable"><thead></thead><tbody></tbody></table><div class="empty" id="gapEmpty">這段日期需要附圖的就診都已齊全</div></div>
+  </div>
+
+  <details id="historyBox" class="card" style="display:none;margin-top:28px">
+    <summary>之前由程式上傳的圖（最近 30 天） <span class="count" id="cnt-history"></span>　事後發現有錯，可以在這裡撤回</summary>
+    <div class="status-line">只列出這個程式寫進 Cooper 的圖；助理自己在 Cooper 附的不在這裡。已經送過健保上傳的不能撤回。</div>
+    <div id="historyList"></div>
+  </details>
+</div>
+
+<div class="viewer" id="viewer">
+  <div class="vbar">
+    <div class="vtitle"><b id="vName"></b><span class="vpos" id="vMeta"></span></div>
+    <div><span class="vpos" id="vPos"></span> <button id="vClose">關閉（Esc）</button></div>
+  </div>
+  <div class="vmain">
+    <button class="vnav" id="vPrev" title="上一張（←）">‹</button>
+    <div class="vimgwrap" id="vWrap"><img id="vImg" src="" alt=""></div>
+    <button class="vnav" id="vNext" title="下一張（→）">›</button>
+    <div class="vside">
+      <div id="vCode" style="font-size:15px;font-weight:700"></div>
+      <div class="lbl">配對依據</div><div id="vVia"></div>
+      <div class="lbl">說明</div><div id="vStatus"></div>
+      <div class="lbl">來源檔案</div><div id="vSource" style="word-break:break-all"></div>
+      <div id="vUp" style="margin-top:10px"></div>
+      <div class="vbtns" id="vBtns"></div>
+      <div class="keys" id="vKeys"></div>
+    </div>
+  </div>
+  <div class="vstrip" id="vStrip"></div>
+</div>
+
+<script>
+/*__DATA__*/
+/*__TOKEN__*/
+
+// Decisions are remembered per item id AND source file: the same id can point
+// at a different candidate photo on a later run, and an old "confirmed" must
+// not carry over to it.
+const STORAGE_KEY = "xray_review_decisions_v2";
+function loadDecisions(){ try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {}; } catch(e){ return {}; } }
+function saveDecisions(d){ try { localStorage.setItem(STORAGE_KEY, JSON.stringify(d)); } catch(e){} }
+let decisions = loadDecisions();
+const HAS_SERVER = (typeof REVIEW_TOKEN !== "undefined");
+let uploadState = {};   // id -> { state: "ok" | "fail" | "running" | "undone", message }
+let extras = [];        // files a person picked by hand, sent by the local program
+let historyRows = [];   // images earlier runs uploaded
+let seenManual = {};
+function esc(s){ return String(s == null ? "" : s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+
+function allItems(){ return DATA.matches.concat(extras); }
+function findItem(id){ return allItems().find(x => x.id === id); }
+function dkey(id){ const m = findItem(id); return id + "|" + (m ? m.source : ""); }
+// Item ids start with <病歷號 9 碼>_<民國日期 7 碼>_<就診次數 3 碼>.
+function visitKey(id){ return id.slice(0, 21); }
+function visitParts(id){ return { pid: id.slice(0, 9), visitNo: parseInt(id.slice(18, 21), 10) }; }
+const isUp = m => uploadState[m.id] && uploadState[m.id].state === "ok";
+function pendingItems(){ return sortByVisit(allItems().filter(m => !isUp(m))); }
+function uploadedItems(){ return sortByVisit(allItems().filter(isUp)); }
+// Keeps the original order but pulls every image of one visit together.
+function sortByVisit(items){
+  const order = new Map();
+  for (const it of items){ const k = visitKey(it.id); if (!order.has(k)) order.set(k, []); order.get(k).push(it); }
+  return [].concat(...order.values());
+}
+function groupByVisit(items){
+  const map = new Map();
+  for (const it of items){ const k = visitKey(it.id); if (!map.has(k)) map.set(k, []); map.get(k).push(it); }
+  return [...map.values()];
+}
+
+function confBadge(item){
+  if (item.manual) return '<span class="badge b-manual">人工選的</span>';
+  const c = item.confidence;
+  if (c === "high") return '<span class="badge b-high">信心：高</span>';
+  if (c === "mid" || c === "medium") return '<span class="badge b-mid">信心：中</span>';
+  return '<span class="badge b-low">信心：低</span>';
+}
+function upStateHtml(id){
+  const up = uploadState[id];
+  if (!up) return "";
+  if (up.state === "ok") return `<div class="tstate up-ok">✅ ${up.auto ? "程式自動上傳" : "已寫入 Cooper"}${up.message ? "：" + esc(up.message) : ""}</div>`;
+  if (up.state === "fail") return `<div class="tstate up-fail">❌ 沒有寫入：${esc(up.message)}</div>`;
+  if (up.state === "undone") return `<div class="tstate up-wait">↩ ${esc(up.message)}</div>`;
+  if (up.state === "running") return `<div class="tstate up-wait">處理中…</div>`;
+  return "";
+}
+function decisionClass(id){
+  if (isUp({id})) return "t-done";
+  const d = decisions[dkey(id)];
+  return d === "confirmed" ? "t-yes" : (d === "rejected" ? "t-no" : "");
+}
+
+function tileHtml(item, listName){
+  const id = item.id, d = decisions[dkey(id)], done = isUp(item);
+  const img = item.photo ? `<img src="${item.photo}" alt="">` : `<div class="noimg">無照片（已清除暫存）</div>`;
+  const mark = done ? "" : (d === "confirmed" ? '<span class="mark m-yes">已確認</span>' : (d === "rejected" ? '<span class="mark m-no">有誤</span>' : ""));
+  const actions = done
+    ? `<button class="no" onclick="undo('${id}')">↩ 撤回這一張</button>`
+    : `<button class="ok ${d==='confirmed'?'active':''}" onclick="decide('${id}','confirmed')">✓ 確認</button>
+       <button class="no ${d==='rejected'?'active':''}" onclick="decide('${id}','rejected')">✕ 有誤</button>`;
+  return `
+  <div class="tile ${decisionClass(id)}" data-id="${id}">
+    <div class="timg" title="點圖看大圖" onclick="openViewer('${id}','${listName}')">${img}${mark}</div>
+    <div class="tcode">${esc(item.code)} ${confBadge(item)}</div>
+    <div class="tvia" title="${esc(item.via)}　${esc(item.status)}">${esc(item.via)}${item.status ? "　" + esc(item.status) : ""}</div>
+    ${upStateHtml(id)}
+    <div class="actions">${actions}</div>
+  </div>`;
+}
+
+function pickHtml(pid, visitNo){
+  if (!HAS_SERVER) return "";
+  return `<span class="pick"><select><option value="film">X 光片</option><option value="photo">口內照片</option><option value="doc">記錄表</option></select><button onclick="pickFile('${esc(pid)}',${parseInt(visitNo,10)},this)">＋ 自己選檔案</button></span>`;
+}
+
+function visitCardHtml(items, listName){
+  const first = items[0], vp = visitParts(first.id);
+  const notSeen = items.filter(i => !decisions[dkey(i.id)]).length;
+  const countText = listName === "pending" ? `${items.length} 張` + (notSeen ? `，${notSeen} 張還沒看` : "，都看過了") : `${items.length} 張`;
+  return `
+  <div class="card">
+    <div class="vhead">
+      <div><span class="name">${esc(first.name)}</span><span class="pid">${vp.pid}　第 ${vp.visitNo} 次　${esc(first.visitDate)}</span> <span class="count">${countText}</span></div>
+      ${listName === "pending" ? pickHtml(vp.pid, vp.visitNo) : ""}
+    </div>
+    <div class="strip">${items.map(i => tileHtml(i, listName)).join("")}</div>
+  </div>`;
+}
+
+function renderMissing(item){
+  return `
+  <div class="card missing-card">
+    <div><span class="name">${esc(item.name)}</span><span class="pid">${esc(item.id)}　${esc(item.visitDate)}</span></div>
+    <div class="meta">觸發代碼：${esc(item.code)}</div>
+    <div class="meta">${esc(item.note)}</div>
+  </div>`;
+}
+function renderCheck(item){
+  return `
+  <div class="card missing-card">
+    <div><span class="name">${esc(item.name)}</span><span class="pid">${esc(item.id)}　${esc(item.visitDate)}</span></div>
+    <div class="meta">當次代碼：${esc(item.code)}</div>
+    <div class="meta">${esc(item.note)}</div>
+  </div>`;
+}
+
+function draw(){
+  const uploaded = uploadedItems(), pending = pendingItems();
+  document.getElementById('uploadedSection').style.display = uploaded.length ? '' : 'none';
+  document.getElementById('uploadedList').innerHTML = groupByVisit(uploaded).map(g => visitCardHtml(g, 'uploaded')).join('');
+  document.getElementById('cnt-uploaded').textContent = uploaded.length + ' 張';
+  document.getElementById('matchList').innerHTML = pending.length
+    ? groupByVisit(pending).map(g => visitCardHtml(g, 'pending')).join('') : '<div class="empty">目前沒有待確認項目</div>';
+  document.getElementById('missingList').innerHTML = DATA.missing.length
+    ? DATA.missing.map(renderMissing).join('') : '<div class="empty">目前沒有找不到資料的項目</div>';
+  document.getElementById('checkList').innerHTML = DATA.check.length
+    ? DATA.check.map(renderCheck).join('') : '<div class="empty">目前沒有需複查的項目</div>';
+  const notSeen = pending.filter(i => !decisions[dkey(i.id)]).length;
+  document.getElementById('cnt-match').textContent = `${groupByVisit(pending).length} 次就診、${pending.length} 張` + (notSeen ? `，還有 ${notSeen} 張沒看` : '');
+  document.getElementById('cnt-missing').textContent = DATA.missing.length;
+  document.getElementById('cnt-check').textContent = DATA.check.length;
+  document.getElementById('reviewBtn').style.display = pending.length ? '' : 'none';
+}
+
+function decide(id, val){
+  const key = dkey(id);
+  if (decisions[key] === val){ delete decisions[key]; } else { decisions[key] = val; }
+  saveDecisions(decisions);
+  draw();
+}
+
+// ---- full-screen viewer ----
+const viewerEl = document.getElementById('viewer'), vWrap = document.getElementById('vWrap'), vImg = document.getElementById('vImg');
+let viewer = { mode: 'pending', ids: [], idx: 0 };
+function historyAsItem(h){ return { id: h.id, name: h.name, visitDate: h.visitDate, code: '', via: `之前由程式上傳：${h.file}`, status: `${h.time} 上傳` + (h.fdi ? `，牙位 ${h.fdi}` : ''), source: h.file, photo: h.photo, history: true, pid: h.pid, visitNo: h.visitNo }; }
+function viewerItem(id){ if (viewer.mode === 'history'){ const h = historyRows.find(x => x.id === id); return h ? historyAsItem(h) : null; } return findItem(id); }
+function viewerVisitKey(item){ return item.history ? (item.pid + '|' + item.visitNo) : visitKey(item.id); }
+function openViewer(id, mode){
+  viewer.mode = mode;
+  viewer.ids = (mode === 'history' ? historyRows : (mode === 'uploaded' ? uploadedItems() : pendingItems())).map(x => x.id);
+  viewer.idx = Math.max(0, viewer.ids.indexOf(id));
+  viewerEl.classList.add('show');
+  renderViewer();
+}
+function closeViewer(){ viewerEl.classList.remove('show'); vWrap.classList.remove('zoom'); }
+function renderViewer(){
+  if (!viewer.ids.length){ closeViewer(); return; }
+  if (viewer.idx >= viewer.ids.length) viewer.idx = viewer.ids.length - 1;
+  const id = viewer.ids[viewer.idx], item = viewerItem(id);
+  if (!item){ closeViewer(); return; }
+  vWrap.classList.remove('zoom');
+  const vp = item.history ? { pid: item.pid, visitNo: item.visitNo } : visitParts(id);
+  document.getElementById('vName').textContent = item.name;
+  document.getElementById('vMeta').textContent = `${vp.pid}　第 ${vp.visitNo} 次　${item.visitDate}`;
+  document.getElementById('vPos').textContent = `第 ${viewer.idx + 1} 張，共 ${viewer.ids.length} 張`;
+  document.getElementById('vCode').innerHTML = (item.code ? '掛在 ' + esc(item.code) + ' ' : '') + (item.history ? '' : confBadge(item));
+  document.getElementById('vVia').textContent = item.via || '';
+  document.getElementById('vStatus').textContent = item.status || '';
+  document.getElementById('vSource').textContent = item.source || '';
+  document.getElementById('vUp').innerHTML = upStateHtml(id);
+  // Thumbnail first, then the file itself once it has loaded.
+  vImg.src = item.photo || '';
+  if (HAS_SERVER){
+    const full = new Image(), want = id;
+    full.onload = () => { if (viewer.ids[viewer.idx] === want && viewerEl.classList.contains('show')) vImg.src = full.src; };
+    full.src = `/image?id=${encodeURIComponent(id)}&t=${REVIEW_TOKEN}`;
+  }
+  const btns = document.getElementById('vBtns'), keys = document.getElementById('vKeys');
+  if (viewer.mode === 'pending'){
+    const d = decisions[dkey(id)];
+    btns.innerHTML = `<button class="ok ${d==='confirmed'?'active':''}" onclick="viewerDecide('confirmed')">✓ 確認（Enter）</button>
+                      <button class="no ${d==='rejected'?'active':''}" onclick="viewerDecide('rejected')">✕ 配對有誤（N）</button>`;
+    const left = pendingItems().filter(i => !decisions[dkey(i.id)]).length;
+    keys.innerHTML = `<kbd>←</kbd> <kbd>→</kbd> 換張　<kbd>Enter</kbd> 確認　<kbd>N</kbd> 有誤<br><kbd>Z</kbd> 或點圖：原尺寸　<kbd>Esc</kbd> 關閉<br>` + (left ? `還有 ${left} 張沒看` : '<b>全部看過了，按 Esc 回去上傳</b>');
+  } else {
+    btns.innerHTML = '';
+    keys.innerHTML = `<kbd>←</kbd> <kbd>→</kbd> 換張　<kbd>Z</kbd> 或點圖：原尺寸　<kbd>Esc</kbd> 關閉`;
+  }
+  // Every image of the same visit, to compare without leaving.
+  const vk = viewerVisitKey(item);
+  const same = viewer.ids.map((x, i) => ({ item: viewerItem(x), i })).filter(o => o.item && viewerVisitKey(o.item) === vk);
+  document.getElementById('vStrip').innerHTML = `<span class="lbl">這次就診的 ${same.length} 張：</span>` + same.map(o =>
+    `<div class="vthumb ${o.i === viewer.idx ? 'cur' : ''} ${viewer.mode === 'pending' ? decisionClass(o.item.id) : ''}" onclick="viewerGo(${o.i})">${o.item.photo ? `<img src="${o.item.photo}" alt="">` : ''}</div>`).join('');
+}
+function viewerGo(i){ viewer.idx = Math.min(Math.max(0, i), viewer.ids.length - 1); renderViewer(); }
+function viewerStep(n){ viewerGo(viewer.idx + n); }
+function viewerDecide(val){
+  if (viewer.mode !== 'pending') return;
+  const id = viewer.ids[viewer.idx];
+  decisions[dkey(id)] = val;
+  saveDecisions(decisions);
+  draw();
+  // On to the next image nobody has looked at yet (wrapping round once).
+  const n = viewer.ids.length;
+  for (let k = 1; k <= n; k++){ const j = (viewer.idx + k) % n; if (!decisions[dkey(viewer.ids[j])]){ viewer.idx = j; break; } }
+  renderViewer();
+}
+document.getElementById('vClose').addEventListener('click', closeViewer);
+document.getElementById('vPrev').addEventListener('click', () => viewerStep(-1));
+document.getElementById('vNext').addEventListener('click', () => viewerStep(1));
+vWrap.addEventListener('click', () => vWrap.classList.toggle('zoom'));
+document.addEventListener('keydown', ev => {
+  if (!viewerEl.classList.contains('show')) return;
+  const k = ev.key;
+  if (k === 'Escape') closeViewer();
+  else if (k === 'ArrowRight') viewerStep(1);
+  else if (k === 'ArrowLeft') viewerStep(-1);
+  else if (k === 'Enter' || k === 'y' || k === 'Y') viewerDecide('confirmed');
+  else if (k === 'n' || k === 'N' || k === 'Delete') viewerDecide('rejected');
+  else if (k === 'z' || k === 'Z') vWrap.classList.toggle('zoom');
+  else return;
+  ev.preventDefault();
+});
+document.getElementById('reviewBtn').addEventListener('click', () => {
+  const p = pendingItems(); if (!p.length) return;
+  const first = p.find(i => !decisions[dkey(i.id)]) || p[0];
+  openViewer(first.id, 'pending');
+});
+
+// ---- talking to the local program ----
+const uploadBtn = document.getElementById('uploadBtn');
+const uploadMsg = document.getElementById('uploadMsg');
+const OFFLINE = '連不到本機程式（執行視窗可能已關閉）';
+function post(path, body){ return fetch(path, { method:'POST', headers:{ 'Content-Type':'application/json', 'X-Review-Token': REVIEW_TOKEN }, body: JSON.stringify(body) }); }
+
+function confirmedIds(){
+  return allItems().filter(m => decisions[dkey(m.id)] === "confirmed" && !isUp(m)).map(m => m.id);
+}
+
+function renderGaps(rows){
+  document.getElementById('gapSection').style.display = '';
+  document.getElementById('cnt-gap').textContent = rows.length;
+  const table = document.getElementById('gapTable');
+  const empty = document.getElementById('gapEmpty');
+  if (!rows.length){ table.style.display = 'none'; empty.style.display = 'block'; return; }
+  table.style.display = ''; empty.style.display = 'none';
+  const cols = Object.keys(rows[0]);
+  const sig = JSON.stringify(rows);
+  if (table.dataset.sig === sig) return;      // unchanged: keep what the person chose in the dropdowns
+  table.dataset.sig = sig;
+  table.querySelector('thead').innerHTML = '<tr>' + cols.map(c => `<th>${esc(c)}</th>`).join('') + '<th>程式找不到時</th></tr>';
+  table.querySelector('tbody').innerHTML = rows.map(r => '<tr>' + cols.map(c => `<td>${esc(r[c])}</td>`).join('') + `<td>${pickHtml(r['病歷號'], r['次數'])}</td></tr>`).join('');
+}
+
+function renderHistory(){
+  const box = document.getElementById('historyBox');
+  box.style.display = historyRows.length ? '' : 'none';
+  document.getElementById('cnt-history').textContent = historyRows.length + ' 張';
+  document.getElementById('historyList').innerHTML = historyRows.map(h => `
+    <div class="hrow">
+      ${h.photo ? `<img src="${h.photo}" alt="" title="點圖看大圖" onclick="openViewer('${h.id}','history')">` : '<div style="width:76px"></div>'}
+      <div class="hinfo"><span class="name">${esc(h.name)}</span><span class="pid">${esc(h.pid)}　第 ${esc(h.visitNo)} 次　${esc(h.visitDate)}</span>
+        <div class="meta">${esc(h.file)}${h.fdi ? '　牙位 ' + esc(h.fdi) : ''}　${esc(h.time)} 上傳</div></div>
+      ${h.locked ? '<span class="upload-msg">已送健保，不能撤回</span>' : `<button class="no" onclick="undoHistory('${h.id}')">↩ 撤回</button>`}
+    </div>`).join('');
+}
+
+let dynVersion = -1;
+async function loadDynamic(){
+  try {
+    const d = await (await fetch('/dynamic', {cache:'no-store'})).json();
+    extras = d.extra || []; historyRows = d.history || [];
+    // A file a person picked starts out confirmed: they chose it on purpose.
+    for (const e of extras){ if (!seenManual[e.id]){ seenManual[e.id] = 1; if (!decisions[dkey(e.id)]) decisions[dkey(e.id)] = 'confirmed'; } }
+    saveDecisions(decisions);
+    draw(); renderHistory();
+  } catch(e) {}
+}
+
+let polling = false;
+let lastItemsSig = "[]";
+async function pollStatus(){
+  try {
+    const r = await fetch('/status', {cache:'no-store'});
+    const s = await r.json();
+    if (s.dynVersion !== dynVersion){ dynVersion = s.dynVersion; await loadDynamic(); }
+    const sig = JSON.stringify(s.items);
+    if (sig !== lastItemsSig) {   // redraw only on change: the cards carry embedded photos
+      lastItemsSig = sig;
+      uploadState = {};
+      for (const it of s.items) uploadState[it.id] = { state: it.state, message: it.message, auto: !!it.auto };
+      draw();
+      if (viewerEl.classList.contains('show')) closeViewer();
+    }
+    document.getElementById('notices').innerHTML = (s.notices || []).map(n => `<div class="notice n-${esc(n.level)}">${esc(n.text)}</div>`).join('');
+    const busy = (s.phase === 'queued' || s.phase === 'running');
+    uploadBtn.disabled = busy || s.pickBusy;
+    if (busy) uploadMsg.textContent = '處理中，請稍候…';
+    else if (s.pickBusy) uploadMsg.textContent = s.pickMessage || '請在這台電腦跳出的視窗選檔案…';
+    else {
+      const ok = s.items.filter(i => i.state === 'ok').length, fail = s.items.filter(i => i.state === 'fail').length;
+      const parts = [];
+      if (s.pickMessage) parts.push(s.pickMessage);
+      if (s.message) parts.push(s.message);
+      if (s.items.length) parts.push(`這次已寫入 ${ok} 項` + (fail ? `，${fail} 項沒有寫入（見各項說明）` : ''));
+      uploadMsg.textContent = parts.join('　');
+      renderGaps(s.missing);
+    }
+    if (busy || s.pickBusy) { setTimeout(pollStatus, 1000); } else { polling = false; }
+  } catch(e) {
+    uploadMsg.textContent = OFFLINE;
+    polling = false;
+  }
+}
+function startPolling(){ if (!polling){ polling = true; pollStatus(); } }
+
+uploadBtn.addEventListener('click', async ()=>{
+  const ids = confirmedIds();
+  if (!ids.length){ uploadMsg.textContent = '還沒有已確認、尚未上傳的項目'; return; }
+  const notSeen = pendingItems().filter(i => !decisions[dkey(i.id)]).length;
+  if (!confirm(`要把 ${ids.length} 個已確認的項目寫入 Cooper 嗎？\n寫入前會自動備份圖檔資料表。` + (notSeen ? `\n\n（還有 ${notSeen} 張沒看過，這次不會上傳。）` : ''))) return;
+  uploadBtn.disabled = true;
+  try {
+    const r = await post('/upload', { ids });
+    const j = await r.json();
+    if (!r.ok){ uploadMsg.textContent = j.error || '上傳要求被拒絕'; uploadBtn.disabled = false; return; }
+    startPolling();
+  } catch(e) {
+    uploadMsg.textContent = OFFLINE;
+    uploadBtn.disabled = false;
+  }
+});
+
+async function sendUndo(id){
+  try {
+    const r = await post('/undo', { ids: [id] });
+    const j = await r.json();
+    if (!r.ok){ uploadMsg.textContent = j.error || '撤回要求被拒絕'; return; }
+    startPolling();
+  } catch(e) { uploadMsg.textContent = OFFLINE; }
+}
+async function undo(id){
+  const m = findItem(id);
+  if (!confirm(`要把「${m ? m.name : id}」這一張從 Cooper 撤回嗎？`)) return;
+  decisions[dkey(id)] = "rejected";   // so it is not uploaded again by the next upload click
+  saveDecisions(decisions);
+  sendUndo(id);
+}
+async function undoHistory(id){
+  const h = historyRows.find(x => x.id === id);
+  if (!h || !confirm(`要把「${h.name}」${h.visitDate} 的 ${h.file} 從 Cooper 撤回嗎？\n撤回前會自動備份圖檔資料表。`)) return;
+  if (viewerEl.classList.contains('show')) closeViewer();
+  sendUndo(id);
+}
+
+// The file is chosen in a window on this computer; the page only says for which visit.
+async function pickFile(pid, visitNo, btn){
+  const kind = btn.previousElementSibling.value;
+  try {
+    const r = await post('/pick', { pid, visitNo, kind });
+    if (!r.ok){ const j = await r.json(); uploadMsg.textContent = j.error || '要求被拒絕'; return; }
+    uploadMsg.textContent = '請在這台電腦跳出的視窗選檔案…';
+    startPolling();
+  } catch(e) { uploadMsg.textContent = OFFLINE; }
+}
+
+// ---- settings panel ----
+let settingsInfo = null, settingsPolling = false;
+const setProvider = document.getElementById('setProvider'), setModel = document.getElementById('setModel');
+function renderSettings(){
+  const s = settingsInfo; if (!s || !s.current) return;
+  document.getElementById('settingsBox').style.display = '';
+  if (!setProvider.options.length) {
+    setProvider.innerHTML = s.providers.map(p => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join('');
+    setProvider.value = s.current.provider;
+  }
+  const pid = setProvider.value, prov = s.providers.find(p => p.id === pid);
+  const cur = s.providers.find(p => p.id === s.current.provider);
+  document.getElementById('setCurrent').textContent = `（目前：${cur ? cur.label : s.current.provider} ${s.current.model || '預設模型'}）`;
+  document.getElementById('setKeyState').textContent = prov && prov.hasKey ? '已有 API key' : '還沒有 API key';
+  const list = (s.models && s.models[pid]) || [];
+  const keep = setModel.dataset.provider === pid ? setModel.value : (pid === s.current.provider ? s.current.model : '');
+  const opts = list.slice();
+  if (keep && !opts.includes(keep)) opts.unshift(keep);
+  setModel.innerHTML = (pid === 'claude' ? '<option value="">（預設模型）</option>' : (opts.length ? '' : '<option value="">（請先載入模型清單）</option>')) + opts.map(m => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+  setModel.value = keep || setModel.options[0].value;
+  setModel.dataset.provider = pid;
+  const msg = document.getElementById('setMsg');
+  msg.textContent = s.message || '';
+  msg.className = 'status-line ' + (s.busy ? 'up-wait' : (s.messageOk ? 'up-ok' : 'up-fail'));
+  for (const id of ['setKeyBtn','setModelsBtn','setTestBtn','setSaveBtn']) document.getElementById(id).disabled = !!s.busy;
+}
+async function loadSettings(){
+  try { settingsInfo = await (await fetch('/settings', {cache:'no-store'})).json(); renderSettings(); } catch(e) {}
+}
+async function settingsAction(action){
+  try {
+    await post('/settings', { action, provider: setProvider.value, model: setModel.value });
+  } catch(e) { document.getElementById('setMsg').textContent = OFFLINE; return; }
+  if (settingsPolling) return;
+  settingsPolling = true;
+  let idle = 0;
+  const tick = async () => { await loadSettings(); idle = (settingsInfo && settingsInfo.busy) ? 0 : idle + 1; if (idle < 4) setTimeout(tick, 800); else settingsPolling = false; };
+  setTimeout(tick, 400);
+}
+setProvider.addEventListener('change', renderSettings);
+document.getElementById('setKeyBtn').addEventListener('click', () => settingsAction('setkey'));
+document.getElementById('setModelsBtn').addEventListener('click', () => settingsAction('models'));
+document.getElementById('setTestBtn').addEventListener('click', () => settingsAction('test'));
+document.getElementById('setSaveBtn').addEventListener('click', () => settingsAction('save'));
+
+draw();
+if (HAS_SERVER) { startPolling(); loadSettings(); }
+else { uploadBtn.disabled = true; uploadMsg.textContent = '這是離線檢視：要上傳請用 run_attachment_review.ps1 開啟的頁面'; }
+</script>
+</body>
+</html>

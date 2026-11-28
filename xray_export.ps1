@@ -1,0 +1,372 @@
+﻿param(
+    [Parameter(Mandatory)][datetime]$StartDate,
+    [Parameter(Mandatory)][datetime]$EndDate,
+    [string]$StagingRoot = "$PSScriptRoot\xray_staging",
+    # Also go through visits that already have enough attachments in Cooper --
+    # for checking what the rules would find for past visits. Exports to the
+    # staging folder only, like any run.
+    [switch]$IncludeComplete
+)
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+. "$PSScriptRoot\site_config.ps1"
+Assert-CooperReachable
+. "$PSScriptRoot\dbflib.ps1"
+. "$PSScriptRoot\fastdbf.ps1"
+. "$PSScriptRoot\dimaxis_sql_export.ps1"
+. "$PSScriptRoot\ezdent_pano_sql.ps1"
+. "$PSScriptRoot\periapical_read.ps1"
+
+# Periapical/panoramic export now goes straight through Dimaxis's SOLID
+# database via SQL (dimaxis_sql_export.ps1) -- Dimaxis itself no longer
+# needs to be open. Connect-DimaxisSolidDb pulls the saved credential from
+# Windows Credential Manager, or pops a GUI prompt once if it's missing.
+$dimaxisConn = Connect-DimaxisSolidDb
+Write-Host "已連線至 Dimaxis 資料庫"
+
+# EzDent-i is only the panoramic fallback, so failing to reach it must not stop
+# the Dimaxis export. -NoPrompt: never block a batch run on a password popup.
+$ezConn = $null
+try {
+    $ezConn = Connect-EzDentPanoDb -NoPrompt
+    Write-Host "已連線至 EzDent-i 資料庫（環口片備援）"
+} catch {
+    Write-Warning "連不上 EzDent-i，本次不查環口片：$($_.Exception.Message)"
+}
+
+# NHI proof rules told by the clinic: code lists live in nhi_rules.ps1.
+. "$PSScriptRoot\nhi_rules.ps1"
+
+$rocStart = ConvertTo-RocDateString $StartDate
+$rocEnd   = ConvertTo-RocDateString $EndDate
+Write-Host "range: $rocStart ~ $rocEnd"
+
+function Roc7-ToYmd([string]$roc) {
+    $roc = $roc.Trim()
+    if ($roc.Length -ne 7) { return $null }
+    $y = [int]$roc.Substring(0,3) + 1911
+    return ("{0:D4}{1}" -f $y, $roc.Substring(3,4))
+}
+
+function Key($pid_, $visitNo) { "$($pid_.Trim())|$([int]$visitNo)" }
+
+$visitRows = [FastDbf]::Scan((Join-Path $script:Site.CooperRoot 'operate.DBF'), @('病歷編號','就診次數','就診日期','醫師代號','健保診察碼'), '就診日期', $rocStart, $rocEnd, $null, $null)
+Write-Host "operate rows: $($visitRows.Count)"
+$visitKeys = [System.Collections.Generic.HashSet[string]]::new()
+$visitByKey = @{}
+foreach ($row in $visitRows) { $k = Key $row[0] $row[1]; [void]$visitKeys.Add($k); $visitByKey[$k] = [pscustomobject]@{ 病歷編號=$row[0]; 就診次數=$row[1]; 就診日期=$row[2]; 醫師代號=$row[3] } }
+
+$opRows = [FastDbf]::Scan((Join-Path $script:Site.CooperRoot 'op_opasm.DBF'), @('病歷編號','就診次數','處置代號','位置代號'), $null, $null, $null, @('病歷編號','就診次數'), $visitKeys)
+Write-Host "op_opasm rows: $($opRows.Count)"
+
+$rules = Read-Dbf -Path (Join-Path $script:Site.CooperRoot 'OPERASMC.DBF')
+$needsXrayCode = @{}
+foreach ($r in $rules) { $needsXrayCode[$r.醫令編號.Trim()] = ($r.'內含Ｘ光' -eq 'Y') -or ($r.'檢附Ｘ光' -eq 'Y') }
+$needXrayVisitKeys = [System.Collections.Generic.HashSet[string]]::new()
+$codesByKey = @{}
+# 根管治療相關代碼記錄的位置代號（見下方「90015C/90001C 家族」小節）用來
+# 跟 AI 視覺判讀出來的牙位做比對——同一筆就診可能有好幾個代碼，只取第一
+# 個有值的（同一療程理當是同一顆牙，簡化處理，沒有逐一核對每個代碼是否
+# 一致）。
+$rootCanalRelatedCodes = $periapicalOnlyCodes
+$positionByKey = @{}
+foreach ($o in $opRows) {
+    $code = $o[2].Trim()
+    $k = Key $o[0] $o[1]
+    if (-not $codesByKey.ContainsKey($k)) { $codesByKey[$k] = New-Object System.Collections.Generic.List[string] }
+    $codesByKey[$k].Add($code)
+    # Cooper's own flag, or a code the clinic's rules ask a film for (Cooper's
+    # table does not list 92092C, 91016C or the perio codes at all).
+    if (($needsXrayCode.ContainsKey($code) -and $needsXrayCode[$code]) -or $code -in $filmRuleCodes) { [void]$needXrayVisitKeys.Add($k) }
+    if (-not $positionByKey.ContainsKey($k) -and $code -in $rootCanalRelatedCodes) {
+        $pos = $o[3].ToString().Trim()
+        if ($pos) { $positionByKey[$k] = $pos }
+    }
+}
+# 00315C is an examination-fee code: Cooper keeps it on the visit itself
+# (operate.DBF 健保診察碼), not among the treatment lines, so it has to be
+# picked up from there.
+foreach ($row in $visitRows) {
+    $examCode = $row[4].Trim()
+    if ($examCode -in $sameDayPanoCodes) {
+        $k = Key $row[0] $row[1]
+        if (-not $codesByKey.ContainsKey($k)) { $codesByKey[$k] = New-Object System.Collections.Generic.List[string] }
+        $codesByKey[$k].Add($examCode)
+        [void]$needXrayVisitKeys.Add($k)
+    }
+}
+Write-Host "needXray keys: $($needXrayVisitKeys.Count)"
+
+$rcRows = [FastDbf]::Scan((Join-Path $script:Site.CooperRoot 'e2_data\E_rc13.DBF'), @('病歷編號','就診次數'), $null, $null, $null, @('病歷編號','就診次數'), $needXrayVisitKeys)
+Write-Host "E_rc13 rows: $($rcRows.Count)"
+# A visit is done only when it has as many attachments as its codes call for
+# (nhi_rules.ps1), not merely "at least one" -- otherwise a visit that needs a
+# film AND a photo drops out of sight as soon as either is attached.
+$attachCount = @{}
+foreach ($r in $rcRows) { $k = Key $r[0] $r[1]; $attachCount[$k] = 1 + [int]$attachCount[$k] }
+
+$missingKeys = $needXrayVisitKeys | Where-Object { $IncludeComplete -or [int]$attachCount[$_] -lt (Get-RequiredEvidence -Codes @($codesByKey[$_])).Total }
+$missingVisits = foreach ($k in $missingKeys) { $visitByKey[$k] }
+Write-Host "missing visits: $(($missingVisits | Measure-Object).Count)"
+
+if (-not $missingVisits -or ($missingVisits | Measure-Object).Count -eq 0) {
+    Write-Host "沒有需要處理的項目。"
+    $dimaxisConn.Close()
+    if ($ezConn -is [System.Data.Odbc.OdbcConnection]) { $ezConn.Close() }
+    return @()
+}
+
+$patientIds = $missingVisits | Select-Object -ExpandProperty 病歷編號 -Unique
+$idsL = [System.Collections.Generic.HashSet[string]]::new([string[]]($patientIds | ForEach-Object { $_.Trim() }))
+$patientRows = [FastDbf]::Scan((Join-Path $script:Site.CooperRoot 'PATIENT.DBF'), @('病歷編號','病患姓名','出生日期'), $null, $null, $null, @('病歷編號'), $idsL)
+Write-Host "patient rows: $($patientRows.Count)"
+$patientById = @{}
+foreach ($row in $patientRows) { $patientById[$row[0].Trim()] = [pscustomobject]@{ 病歷編號=$row[0]; 病患姓名=$row[1]; 出生日期=$row[2] } }
+
+$StagingRoot = "$PSScriptRoot\xray_staging"
+if (-not (Test-Path $StagingRoot)) { New-Item -ItemType Directory -Path $StagingRoot -Force | Out-Null }
+$summary = New-Object System.Collections.Generic.List[object]
+$i2 = 0
+foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
+    $i2++
+    $pid_ = $v.病歷編號.Trim()
+    $pt = $patientById[$pid_]
+    $name = if ($pt) { $pt.病患姓名.Trim() } else { $pid_ }
+    $dob  = if ($pt) { $pt.出生日期.Trim() } else { '' }
+    $visitDate = $v.就診日期.Trim()
+    $visitNo = [int]$v.就診次數
+    $rocYear = $visitDate.Substring(0,3)
+    $folderName = "{0}_{1}_{2}_{3:D3}" -f $name, $dob, $pid_, $visitNo
+    $outDir = Join-Path $StagingRoot (Join-Path $rocYear (Join-Path $visitDate $folderName))
+    $namePrefix = "{0}_{1}" -f $pid_.Substring(5), $visitDate.Substring(3,4)
+    Write-Host ("  [{0}/{1}] {2} 就診{3}次{4} ..." -f $i2, $missingVisits.Count, $pid_, $visitDate, $visitNo) -NoNewline
+    $visitYmd = Roc7-ToYmd $visitDate
+    $files = @(Export-VisitXraysSql -Conn $dimaxisConn -PatientID $pid_ -VisitDateYmd $visitYmd -OutDir $outDir -NamePrefix $namePrefix)
+    $codes = @($codesByKey[(Key $v.病歷編號 $v.就診次數)])
+    $notes = @()
+
+    # Nothing in Dimaxis + extraction code: any EzDent-i panoramic film counts.
+    if ($files.Count -eq 0 -and @($codes | Where-Object { $_ -in $panoOkCodes }).Count -gt 0) {
+        if (-not $ezConn) {
+            $notes += 'EzDent-i 未連線，環口片未查'
+        } else {
+            try {
+                $pano = @(Export-VisitPanoSql -Conn $ezConn -PatientID $pid_ -VisitDateYmd $visitYmd -OutDir $outDir -NamePrefix $namePrefix -AllowOlder)
+                if ($pano.Count -gt 0) {
+                    $files += $pano
+                    $takenOn = @($pano | ForEach-Object { if ($_ -match '_PAN_(\d{8})_E\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
+                    $notes += "EzDent-i 環口片（拍攝日 $($takenOn -join '、')）"
+                }
+            } catch {
+                $notes += "EzDent-i 查詢失敗：$($_.Exception.Message)"
+            }
+        }
+    }
+
+    # 00315C：申報本身就含當天拍的環口片，所以要附「當天」的環口片（不能
+    # 用舊片）。牙周病統合治療三個階段都要治療前全口 X 光：滿 31 歲附環口
+    # 片即可（可用就診日之前的舊片），未滿 31 歲要全口根尖片（Dimaxis 當天
+    # 的根尖片上面已經匯出，這裡只加註提醒）。
+    $wantSameDayPano = @($codes | Where-Object { $_ -in $sameDayPanoCodes }).Count -gt 0
+    $wantPerioXray = @($codes | Where-Object { $_ -in $perioXrayCodes }).Count -gt 0
+    # 91008C（齒齦下刮除術－局部）：環口片，可用舊片，沒有年齡限制。
+    $wantPanoRequired = @($codes | Where-Object { $_ -in $panoRequiredCodes }).Count -gt 0
+
+    # 牙周病統合治療（診所 2026-11-28）：有 14 張根尖片的片套（Dimaxis 的
+    # 「14 Image FMX」）就附整套，沒有才附環口片。片套要在這次就診當天或之前
+    # $perioFmxMaxAgeDays 天內拍的（太舊的不算治療前 X 光）。
+    $hasFmx = $false
+    if ($wantPerioXray) {
+        try {
+            $fmx = Get-DimaxisFmxSet -Conn $dimaxisConn -PatientID $pid_ -OnOrBeforeYmd $visitYmd -MaxAgeDays $perioFmxMaxAgeDays
+            if ($fmx) {
+                $fmxFiles = @(Export-DimaxisImageRows -Conn $dimaxisConn -PatientID $pid_ -Rows $fmx.Rows -OutDir $outDir -NamePrefix $namePrefix)
+                foreach ($f in $fmxFiles) { if ($files -notcontains $f) { $files += $f } }    # taken today: already exported above
+                $hasFmx = $fmxFiles.Count -gt 0
+                $expected = $(if ($fmx.Template -match '^\s*(\d+)') { [int]$Matches[1] } else { 0 })
+                $shown = '{0}/{1}/{2}' -f $fmx.Date.Substring(0, 4), $fmx.Date.Substring(4, 2), $fmx.Date.Substring(6, 2)
+                $notes += "Dimaxis 全口根尖片片套「$($fmx.Template)」（拍攝日 $shown，$($fmxFiles.Count) 張）" + $(if ($expected -gt 0 -and $fmxFiles.Count -lt $expected) { "：片套只有 $($fmxFiles.Count)/$expected 張，請確認" } else { '' })
+            }
+        } catch {
+            $notes += "Dimaxis 片套查詢失敗：$($_.Exception.Message)"
+        }
+    }
+
+    $hasPano = @($files | Where-Object { $_ -match '_PAN_' }).Count -gt 0
+    if (-not $hasPano -and ($wantSameDayPano -or ($wantPerioXray -and -not $hasFmx) -or $wantPanoRequired)) {
+        $age = $null
+        if ($dob -match '^\d{7}$') {
+            try {
+                $birth = [datetime]::ParseExact(('{0:D4}{1}' -f ([int]$dob.Substring(0, 3) + 1911), $dob.Substring(3, 4)), 'yyyyMMdd', [Globalization.CultureInfo]::InvariantCulture)
+                $visitDay = [datetime]::ParseExact($visitYmd, 'yyyyMMdd', [Globalization.CultureInfo]::InvariantCulture)
+                $age = $visitDay.Year - $birth.Year; if ($visitDay -lt $birth.AddYears($age)) { $age-- }
+            } catch {}
+        }
+        $perioNeedsPeriapicals = $wantPerioXray -and -not $wantSameDayPano -and -not $wantPanoRequired -and ($null -ne $age) -and $age -lt $perioPanoMinAge
+        if ($perioNeedsPeriapicals) {
+            $notes += "牙周病統合治療：病患 $age 歲（未滿 $perioPanoMinAge 歲），治療前 X 光要全口根尖片，不能只附環口片"
+        } elseif (-not $ezConn) {
+            $notes += 'EzDent-i 未連線，環口片未查'
+        } else {
+            try {
+                $pano = @(Export-VisitPanoSql -Conn $ezConn -PatientID $pid_ -VisitDateYmd $visitYmd -OutDir $outDir -NamePrefix $namePrefix -AllowOlder:(-not $wantSameDayPano))
+                if ($pano.Count -gt 0) {
+                    $files += $pano
+                    $takenOn = @($pano | ForEach-Object { if ($_ -match '_PAN_(\d{8})_E\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
+                    $notes += "EzDent-i 環口片（拍攝日 $($takenOn -join '、')）"
+                } elseif ($wantSameDayPano) {
+                    $notes += '00315C 需要當天的環口片，EzDent-i 找不到當天拍的'
+                } elseif ($wantPerioXray) {
+                    $notes += '牙周病統合治療需要治療前環口片，EzDent-i 找不到'
+                } else {
+                    $notes += "$(@($codes | Where-Object { $_ -in $panoRequiredCodes }) -join '、') 需要環口片，EzDent-i 找不到"
+                }
+            } catch {
+                $notes += "EzDent-i 查詢失敗：$($_.Exception.Message)"
+            }
+        }
+    }
+
+    # 90015C/90001C 家族（根管治療）的術前/術後規則：90015C 單獨申報要術
+    # 前片、完成代碼單獨申報要術後片、兩者同一次申報兩張都要。哪個方向都
+    # 一樣是找「這筆就診當天」的根尖片（Export-VisitXraysSql 本來就是精確
+    # 比對就診當天日期），所以單獨申報的情況不用額外處理；只有「同一次申
+    # 報兩者都有」時才需要額外檢查是不是真的匯出到 2 張——但匯出的檔案當
+    # 天日期一樣、無法單靠日期分辨哪張是術前哪張是術後，这需要人工確認
+    # （未來若要自動判斷，見 README「給『AI 視覺判讀』功能的備註」）。
+    # 90015C 的術前片另外多一條規則：根尖片真的找不到時，可以用舊的環口
+    # 片頂替（見下方 $preOpPanoFiles）。
+    $periapicalFiles = @($files | Where-Object { $_ -match '_INTRA_' })
+    $hasPreOpCode = $codes -contains $rootCanalPreOpCode
+    $hasPostOpCode = @($codes | Where-Object { $_ -in $rootCanalPostOpCodes }).Count -gt 0
+    $needsBothDirections = $hasPreOpCode -and $hasPostOpCode
+    $needsPeriapicalOnly = @($codes | Where-Object { $_ -in $periapicalOnlyCodes }).Count -gt 0
+
+    # 90015C 的術前片：根尖片找不到時，也可以用舊的環口片頂替（使用者
+    # 2026-11-27 新增的規則）。只適用於術前這一張——90001C 家族的術後片
+    # 一定要根尖片，環口片不能頂替，所以只在完全沒有根尖片時才查環口片。
+    $preOpPanoFiles = @()
+    if ($hasPreOpCode -and $periapicalFiles.Count -eq 0) {
+        if (-not $ezConn) {
+            $notes += '90015C術前片：EzDent-i 未連線，環口片未查'
+        } else {
+            try {
+                $preOpPanoFiles = @(Export-VisitPanoSql -Conn $ezConn -PatientID $pid_ -VisitDateYmd $visitYmd -OutDir $outDir -NamePrefix $namePrefix -AllowOlder)
+                if ($preOpPanoFiles.Count -gt 0) {
+                    $files += $preOpPanoFiles
+                    $takenOn = @($preOpPanoFiles | ForEach-Object { if ($_ -match '_PAN_(\d{8})_E\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
+                    $notes += "90015C術前片改用EzDent-i環口片（拍攝日 $($takenOn -join '、')）"
+                }
+            } catch {
+                $notes += "90015C術前片：EzDent-i查詢失敗：$($_.Exception.Message)"
+            }
+        }
+    }
+
+    # 難症特別處理（90091C~97C，2026-11-27 使用者確認診所有在用）：跟
+    # 90001C 家族一樣，通常是同一天跟完成代碼一起申報，所以沿用同一套
+    # 「同次申報」判斷——90095C~97C 比較嚴格，需要術前+術中(插針)+術後
+    # 三張；90091C~94C 等同於一般的術前+術後兩張。
+    $hasDifficult2 = @($codes | Where-Object { $_ -in $difficultCase2FilmCodes }).Count -gt 0
+    $hasDifficult3 = @($codes | Where-Object { $_ -in $difficultCase3FilmCodes }).Count -gt 0
+
+    $requiredStages = $null
+    if ($hasDifficult3) { $requiredStages = @('pre', 'intra', 'post') }
+    elseif ($needsBothDirections -or $hasDifficult2) { $requiredStages = @('pre', 'post') }
+
+    $expectedTooth = $positionByKey[(Key $v.病歷編號 $v.就診次數)]
+
+    $needsPeriapical = $false
+    if ($requiredStages) {
+        # 需要 2 張以上根尖片的情況（同次申報術前+術後，或難症特別處理）：
+        # 環口片只能頂替 90015C 的術前那一張，其餘方向一定要根尖片。張數不
+        # 夠時直接標記，不用花 API 叫 AI 判讀；張數夠的話，用
+        # Get-PeriapicalFilmReading 實際判讀每張是術前/術中/術後，而不是只
+        # 看數字夠不夠（見 periapical_read.ps1、README「給『AI 視覺判讀』
+        # 功能的備註」），同時核對 Cooper 病歷記載的牙位（位置代號）。
+        if ($periapicalFiles.Count -eq 0) {
+            $needsPeriapical = $true
+            $note = "需 $($requiredStages.Count) 張根尖片（$(($requiredStages | ForEach-Object { @{pre='術前';intra='術中插針';post='術後'}[$_] }) -join '+')），目前 0 張"
+            if ($preOpPanoFiles.Count -gt 0) { $note += "；90015C術前已用環口片頂替，但其餘方向仍需根尖片" }
+            $notes += $note
+        } elseif ($periapicalFiles.Count -lt $requiredStages.Count) {
+            $needsPeriapical = $true
+            $notes += "需 $($requiredStages.Count) 張根尖片，目前只匯出到 $($periapicalFiles.Count) 張，一定不齊全（未呼叫 AI 判讀，張數已經不夠）"
+        } else {
+            $coverage = Test-PeriapicalStageCoverage -FilePaths $periapicalFiles -RequiredStages $requiredStages -ExpectedToothNumber $expectedTooth
+            $needsPeriapical = -not $coverage.Satisfied
+            $notes += $coverage.Note
+        }
+    } elseif ($needsPeriapicalOnly -and $periapicalFiles.Count -eq 0 -and $preOpPanoFiles.Count -eq 0) {
+        $needsPeriapical = $true
+        $missingCodes = (@($codes | Where-Object { $_ -in $periapicalOnlyCodes }) -join '、')
+        $notes += "$missingCodes 缺根尖片"
+    }
+
+    # 90007C／90008C／92030C（去除牙冠、去除釘柱、前齒根尖切除，診所
+    # 2026-11-28）：術前、術後各一張，根尖片或環口片都可以。當天的片不到兩
+    # 張時，補查 EzDent-i 的環口片（通常是之前拍的，當術前片）。哪張是術
+    # 前、哪張是術後不叫 AI 判讀（periapical_read.ps1 是針對根管充填寫
+    # 的），在備註提醒人工確認。
+    $prePostCodes = @($codes | Where-Object { $_ -in $prePostFilmCodes } | Select-Object -Unique)
+    if ($prePostCodes.Count -gt 0) {
+        if ($files.Count -lt 2 -and @($files | Where-Object { $_ -match '_PAN_' }).Count -eq 0) {
+            if (-not $ezConn) {
+                $notes += 'EzDent-i 未連線，環口片未查'
+            } else {
+                try {
+                    $pano = @(Export-VisitPanoSql -Conn $ezConn -PatientID $pid_ -VisitDateYmd $visitYmd -OutDir $outDir -NamePrefix $namePrefix -AllowOlder)
+                    if ($pano.Count -gt 0) {
+                        $files += $pano
+                        $takenOn = @($pano | ForEach-Object { if ($_ -match '_PAN_(\d{8})_E\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
+                        $notes += "EzDent-i 環口片（拍攝日 $($takenOn -join '、')）"
+                    }
+                } catch {
+                    $notes += "EzDent-i 查詢失敗：$($_.Exception.Message)"
+                }
+            }
+        }
+        $label = $prePostCodes -join '、'
+        if ($files.Count -ge 2) {
+            $notes += "$label 需術前、術後各一張：找到 $($files.Count) 張，請確認術前、術後都有"
+        } else {
+            $needsPeriapical = $true
+            $notes += "$label 需術前、術後各一張，目前只找到 $($files.Count) 張"
+        }
+    }
+
+    Write-Host (" exported={0} {1}" -f $files.Count, ($notes -join '；'))
+    $summary.Add([pscustomobject]@{
+        病歷編號 = $pid_; 病患姓名 = $name; 就診日期 = $visitDate; 就診次數 = $visitNo
+        醫師代號 = $v.醫師代號; 匯出張數 = $files.Count; 缺根尖片 = $needsPeriapical; 備註 = ($notes -join '；')
+        資料夾 = $outDir; 檔案 = ($files -join ';')
+    })
+}
+$csvPath = Join-Path $StagingRoot "review_$rocStart`_$rocEnd.csv"
+$summary | Export-Csv -Path $csvPath -NoTypeInformation -Encoding UTF8
+$notFound = @($summary | Where-Object { $_.匯出張數 -eq 0 })
+Write-Host "`n=== 完成 ==="
+Write-Host ("總就診數: {0}" -f $summary.Count)
+Write-Host ("成功匯出至少1張: {0}" -f ($summary | Where-Object { $_.匯出張數 -gt 0 } | Measure-Object).Count)
+Write-Host ("完全沒匯出到(需人工確認): {0}" -f $notFound.Count)
+if ($notFound.Count -gt 0) {
+    Write-Host "`n!!! 以下就診找不到對應X光片，請人工確認 !!!"
+    foreach ($nf in ($notFound | Sort-Object 就診日期, 病歷編號)) {
+        Write-Host ("  - {0} (病歷編號 {1}) 就診日期 {2} 第{3}次" -f $nf.病患姓名, $nf.病歷編號, $nf.就診日期, $nf.就診次數)
+    }
+}
+# Visits with no file at all are already listed above; these have some film,
+# just not the periapical evidence their code(s) require (34001C/34002C, or
+# the 90015C/90001C 家族 missing-direction/missing-count case -- see 備註).
+$partial = @($summary | Where-Object { $_.缺根尖片 -and $_.匯出張數 -gt 0 })
+if ($partial.Count -gt 0) {
+    Write-Host "`n!!! 以下就診有匯出影像，但根尖片證明仍不齊全（詳見備註）!!!"
+    foreach ($p in ($partial | Sort-Object 就診日期, 病歷編號)) {
+        Write-Host ("  - {0} (病歷編號 {1}) 就診日期 {2} 第{3}次" -f $p.病患姓名, $p.病歷編號, $p.就診日期, $p.就診次數)
+    }
+}
+Write-Host ("`n暫存資料夾: {0}" -f $StagingRoot)
+Write-Host ("總表: {0}" -f $csvPath)
+$dimaxisConn.Close()
+if ($ezConn -is [System.Data.Odbc.OdbcConnection]) { $ezConn.Close() }
+return $summary
