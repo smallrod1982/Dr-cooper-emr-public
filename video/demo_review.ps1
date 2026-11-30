@@ -9,7 +9,13 @@
 #
 # build_video.ps1 starts it with -NoAutoOpen and photographs the page.
 
-param([int]$Port = 8799, [string]$WorkDir = "$PSScriptRoot\work", [switch]$NoAutoOpen)
+# -PickDir <folder>  「自己選檔案」 opens a real file window in that folder (the
+#                    screen-recorded video, record_video.ps1); without it the
+#                    demo adds a drawn file at once.
+# -ReadyText         the line printed when the page is up (the recorded video's
+#                    stand-in for run_attachment_review.ps1 prints the real one,
+#                    so the launcher reacts to it the same way).
+param([int]$Port = 8799, [string]$WorkDir = "$PSScriptRoot\work", [switch]$NoAutoOpen, [string]$PickDir, [string]$ReadyText = '示範頁面已就緒')
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $root = Split-Path $PSScriptRoot -Parent
@@ -151,12 +157,29 @@ $pano2 = Get-DemoXray '5678_1125_PAN_20260916_E20933.jpg' { New-PanoImage '5678_
 $sheet1 = New-SheetImage '20261020_113402.jpg' '基本資料／接受檢查確認單' '姓名：張淑芬　身分證字號：B2********'
 $sheet2 = New-SheetImage '20261125_170511.jpg' '牙周病檢查記錄表' ''
 $sheet3 = New-SheetImage '20261125_170538.jpg' '牙菌斑控制記錄表' '姓名：張淑芬'
+# P3601C: one doctor's 自我考評表 pages (drawn), attached to each of that doctor's P3601C visits.
+$eval = @(1..3 | ForEach-Object { New-SheetImage ('{0:D2}_自我考評表.jpg' -f $_) "醫師自我考評表（第 $_ 頁）" '醫師：陳醫師' })
 $manual = Get-DemoXray 'IMG_0042.jpg' { New-PeriapicalImage 'IMG_0042.jpg' 'file' }
 $hist1 = Get-DemoXray '9012_1120_INTRA_2.jpg' { New-PeriapicalImage '9012_1120_INTRA_2.jpg' 'filled' }
 $hist2 = Get-DemoXray '8123_1118_PAN_20261118_E21007.jpg' { New-PanoImage '8123_1118_PAN_20261118_E21007.jpg' }
+# -PickDir: a made-up camera folder for the file window -- that day's drawn photos,
+# and the one nobody matched (黃國棟's, whose visit shows "no photo found").
+if ($PickDir) {
+    New-Item -ItemType Directory -Path $PickDir -Force | Out-Null
+    foreach ($f in $photo, $cand1, $cand2, $cand3) { Copy-Item -LiteralPath $f -Destination $PickDir -Force }
+    $keepDir = $imgDir; $imgDir = $PickDir
+    $null = New-IntraoralImage '20261126_164012.jpg' '黃國棟' 5
+    $null = New-IntraoralImage '20261126_164020.jpg' '' 6
+    $imgDir = $keepDir
+}
 # ---- made-up visits ----
+# Where the page says a file came from: a clinic-like path, not this PC's work folder.
+function Get-ShownPath([string]$path) {
+    $leaf = Split-Path $path -Leaf
+    if ($leaf -match '^\d{8}_\d{6}') { "\\ClinicNAS\camera\1F camera\$leaf" } else { "C:\健保附件工具\xray_staging\$leaf" }
+}
 function New-Item2($id, $name, $date, $code, $via, $conf, $path, $status) {
-    [pscustomobject]@{ Id = $id; Name = $name; VisitDate = $date; Code = $code; Via = $via; Confidence = $conf; Source = $path; Status = $status; PhotoPath = $path }
+    [pscustomobject]@{ Id = $id; Name = $name; VisitDate = $date; Code = $code; Via = $via; Confidence = $conf; Source = (Get-ShownPath $path); Status = $status; PhotoPath = $path }
 }
 $items = @(
     (New-Item2 '000012345_1151126_012_x1' '王小明' '2026/11/26' '90015C' 'Dimaxis 根尖片：病歷編號與就診當天日期相符' 'high' $pre 'AI 視覺判讀：術前✓、術後✓'),
@@ -166,12 +189,19 @@ $items = @(
     (New-Item2 '000034567_1151126_003_g1' '林志豪' '2026/11/26' '90012C' '姓名不符，請人工比對（OCR讀到：林志皓）' 'low' $cand1 '辨識備註：健保卡上的姓名第三個字不清楚'),
     (New-Item2 '000034567_1151126_003_g2' '林志豪' '2026/11/26' '90012C' '姓名不符，請人工比對（OCR讀到：(無法辨識)）' 'low' $cand2 '辨識備註：照片裡沒有拍到健保卡'),
     (New-Item2 '000034567_1151126_003_g3' '林志豪' '2026/11/26' '90012C' '姓名不符，請人工比對（OCR讀到：吳佩珊）' 'low' $cand3 '辨識備註：健保卡姓名清楚'),
+    # The same photo (no NHI card in it) offered for a second patient of that day:
+    # confirming it for one marks it 「有誤」 for the other (the page does that).
+    (New-Item2 '000091234_1151126_007_g1' '鄭雅文' '2026/11/26' '90012C' '姓名不符，請人工比對（OCR讀到：(無法辨識)）' 'low' $cand2 '辨識備註：照片裡沒有拍到健保卡'),
     (New-Item2 '000045678_1151125_008_x1' '張淑芬' '2026/11/25' '91023C' '環口片：病歷編號相符（拍攝日見檔名）' 'high' $pano2 'EzDent-i 環口片（拍攝日 20260916）'),
     (New-Item2 '000045678_1151125_008_dconsent1' '張淑芬' '2026/11/25' '91023C' '基本資料／確認單（2026/10/20 拍）：表單上的身分證字號、姓名都跟病歷相符' 'high' $sheet1 '辨識備註：手寫姓名與身分證字號清楚'),
     (New-Item2 '000045678_1151125_008_dchart1' '張淑芬' '2026/11/25' '91023C' '牙周病檢查（囊袋深度）記錄表（2026/11/25 拍）：這張本身讀不到可核對的資料，是跟這位病患的其他表單連續拍的，請人工核對' 'low' $sheet2 '辨識備註：表單上沒有姓名欄'),
     (New-Item2 '000045678_1151125_008_dplaque1' '張淑芬' '2026/11/25' '91023C' '牙菌斑控制記錄表（2026/11/25 拍）：只有手寫姓名跟病歷相符，沒有身分證字號或生日可以再核對，請人工核對' 'mid' $sheet3 '辨識備註：手寫姓名清楚')
 )
-$missing = @([pscustomobject]@{ Id = '000056789_1151126_021'; Name = '黃國棟'; VisitDate = '2026/11/26'; Code = '90012C'; Note = '2026/11/26 相機資料夾沒有任何照片，請確認是否忘記拍照或照片存在別處。' })
+$items += @(1..3 | ForEach-Object { New-Item2 ('000067123_1151126_009_e{0}' -f $_) '周文彬' '2026/11/26' 'P3601C' "「陳醫師」醫師的自我考評表（第 $_／3 張）" 'high' $eval[$_ - 1] 'P3601C 申報：附上看診醫師的自我考評表' })
+$missing = @(
+    [pscustomobject]@{ Id = '000056789_1151126_021'; Name = '黃國棟'; VisitDate = '2026/11/26'; Code = '90012C'; Note = '2026/11/26 相機資料夾沒有任何照片，請確認是否忘記拍照或照片存在別處。' },
+    [pscustomobject]@{ Id = '000078456_1151125_004_e'; Name = '吳建志'; VisitDate = '2026/11/25'; Code = 'P3601C'; Note = '還沒有「林醫師」醫師的自我考評表：請在啟動視窗按「位置設定」→「P3601C 考評表」，選這位醫師、上傳考評表的圖片。' }
+)
 
 $html = New-ReviewToolHtml -Matches $items -Missing $missing -Check @() -OutPath (Join-Path $WorkDir 'demo_review.html') -NoAutoOpen | Select-Object -Last 1
 # Lets build_video.ps1 put the page into a given state from the address (#s=...).
@@ -206,8 +236,31 @@ $onUpload = {
         $it = $nameById[$id]; if (-not $it) { continue }
         for ($k = $st.Items.Count - 1; $k -ge 0; $k--) { if ($st.Items[$k].id -eq $id) { $st.Items.RemoveAt($k) } }
         [void]$st.Items.Add([ordered]@{ id = $id; name = $it.Name; state = 'ok'; message = "【示範，沒有寫入】$((Split-Path $it.PhotoPath -Leaf).ToUpper())，掛在 $($it.Code)"; auto = $false })
+        Write-Host ("上傳 {0}（{1} 第{2}次）{3} ... OK（示範，沒有寫入）" -f $it.Name, $id.Substring(0, 9), [int]$id.Substring(18, 3), (Split-Path $it.PhotoPath -Leaf).ToUpper())
+        Start-Sleep -Milliseconds 120
     }
-    Start-Sleep -Milliseconds 400
+    Start-Sleep -Milliseconds 300
+}
+# 翻轉／旋轉 in the viewer: the same as the real tool, on a copy of the demo image.
+$editDir = Join-Path $imgDir '_edited'
+New-Item -ItemType Directory -Path $editDir -Force | Out-Null
+$script:EditSrc = @{}
+$onEdit = {
+    param($req)
+    $id = [string]$req.id; if (-not $nameById[$id]) { return }
+    if (-not $script:EditSrc[$id]) { $script:EditSrc[$id] = $st.ImagePaths[$id] }
+    $dst = Join-Path $editDir ($id + '.jpg')
+    if ($req.op -eq 'reset') { $st.ImagePaths[$id] = $script:EditSrc[$id]; $edited = $false }
+    else {
+        $flip = @{ cw = 'Rotate90FlipNone'; ccw = 'Rotate270FlipNone'; hflip = 'RotateNoneFlipX'; vflip = 'RotateNoneFlipY' }[[string]$req.op]
+        $bytes = [IO.File]::ReadAllBytes($st.ImagePaths[$id])
+        $ms = New-Object IO.MemoryStream(, $bytes); $img = [Drawing.Image]::FromStream($ms)
+        try { $img.RotateFlip([Drawing.RotateFlipType]$flip); $img.Save($dst, [Drawing.Imaging.ImageFormat]::Jpeg) } finally { $img.Dispose(); $ms.Dispose() }
+        $st.ImagePaths[$id] = $dst; $edited = $true
+    }
+    $prev = $st.Edits[$id]
+    $st.Edits[$id] = [ordered]@{ photo = ('data:image/jpeg;base64,' + (Convert-ImageToReviewThumbnail -ImagePath $st.ImagePaths[$id])); v = 1 + [int]$(if ($prev) { $prev.v }); edited = $edited }
+    $st.DynVersion = 1 + [int]$st.DynVersion
 }
 $onUndo = {
     param($ids)
@@ -218,8 +271,36 @@ $onUndo = {
     }
 }
 $script:Picked = 0
+$visitName = @{}; foreach ($i in $items) { $visitName[$i.Id.Substring(0, 9)] = @{ Name = $i.Name; Date = $i.VisitDate; Roc = $i.Id.Substring(10, 7) } }
+foreach ($m in $missing) { $visitName[$m.Id.Substring(0, 9)] = @{ Name = $m.Name; Date = $m.VisitDate; Roc = $m.Id.Substring(10, 7) } }
+Add-Type -AssemblyName System.Windows.Forms
+$onPickDialog = {
+    param($req)
+    # Like run_attachment_review.ps1's: a real file window on this computer, in front of the browser.
+    $pid_ = ([string]$req.pid).PadLeft(9, '0'); $v = $visitName[$pid_]; $visitNo = [int]$req.visitNo
+    if (-not $v) { $st.PickMessage = '就診資料不正確，沒有加入。'; return }
+    $st.PickMessage = "請在這台電腦跳出的視窗選檔案：$($v.Name) $($v.Date) 的附件（JPG，可以多選）…"
+    $dlg = New-Object System.Windows.Forms.OpenFileDialog
+    $dlg.Title = "選 $($v.Name) $($v.Date) 的附件（X 光片、照片或記錄表）"
+    $dlg.Filter = 'JPG 圖檔 (*.jpg;*.jpeg)|*.jpg;*.jpeg'; $dlg.Multiselect = $true; $dlg.InitialDirectory = $PickDir
+    $owner = New-Object System.Windows.Forms.Form
+    $owner.TopMost = $true; $owner.ShowInTaskbar = $false; $owner.Opacity = 0; $owner.StartPosition = 'CenterScreen'; $owner.Size = New-Object System.Drawing.Size(1, 1)
+    try { $owner.Show(); $owner.Activate(); $ok = $dlg.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK; $files = @($dlg.FileNames) } finally { $owner.Close(); $owner.Dispose(); $dlg.Dispose() }
+    if (-not $ok -or $files.Count -eq 0) { $st.PickMessage = '沒有選檔案。'; return }
+    foreach ($file in $files) {
+        $script:Picked++
+        $id = '{0}_{1}_{2:D3}_m{3}' -f $pid_, $v.Roc, $visitNo, $script:Picked
+        $it = New-Item2 $id $v.Name $v.Date '90012C' '人工選的檔案（當作口內照片，掛在 90012C）' 'high' $file '這張是人工指定的，沒有經過程式比對。'
+        $nameById[$id] = $it; $st.ImagePaths[$id] = $file
+        [void]$st.Extra.Add([ordered]@{ id = $id; name = $v.Name; visitDate = $v.Date; code = '90012C'; via = $it.Via; confidence = 'high'; source = $it.Source; status = $it.Status; manual = $true; photo = ('data:image/jpeg;base64,' + (Convert-ImageToReviewThumbnail -ImagePath $file)) })
+        $st.ValidIds = [string[]]@($st.ValidIds + $id)
+    }
+    $st.DynVersion = 1 + [int]$st.DynVersion
+    $st.PickMessage = "已加入 $($files.Count) 個檔案並標成「確認」，按右上角的上傳才會寫入 Cooper。"
+}
 $onPick = {
     param($req)
+    if ($PickDir) { & $onPickDialog $req; return }
     $script:Picked++
     $id = '000034567_1151126_003_m{0}' -f $script:Picked
     $it = New-Item2 $id '林志豪' '2026/11/26' '90012C' '人工選的檔案（口內照片）' 'high' $photo '這張是人工指定的，沒有經過程式比對。'
@@ -230,6 +311,7 @@ $onPick = {
     $st.DynVersion = 1 + [int]$st.DynVersion
     $st.PickMessage = '已加入 1 個檔案並標成「確認」，按右上角的上傳才會寫入 Cooper。'
 }
-Write-Host "示範頁面已就緒: $($server.Url)"
+$st.Simulate = $true    # the page's 練習模式 bar: nothing here is written anywhere
+Write-Host "$ReadyText $($server.Url)"
 if (-not $NoAutoOpen) { Start-Process $server.Url }
-Wait-ReviewUploads -Server $server -OnUpload $onUpload -OnUndo $onUndo -OnPick $onPick
+Wait-ReviewUploads -Server $server -OnUpload $onUpload -OnUndo $onUndo -OnPick $onPick -OnEdit $onEdit

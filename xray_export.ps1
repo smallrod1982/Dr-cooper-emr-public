@@ -31,7 +31,8 @@ try {
     $ezConn = Connect-EzDentPanoDb -NoPrompt
     Write-Host "已連線至 EzDent-i 資料庫（環口片備援）"
 } catch {
-    Write-Warning "連不上 EzDent-i，本次不查環口片：$($_.Exception.Message)"
+    # [提醒] so the launcher shows it in colour (a plain warning was easy to miss, 2026-11-30).
+    Write-Host "[提醒] 連不上 EzDent-i 環口片資料庫，這次不會找環口片（需要環口片的就診會列為找不到）：$($_.Exception.Message)。按「檢查這台電腦的設定」看原因。"
 }
 
 # NHI proof rules told by the clinic: code lists live in nhi_rules.ps1.
@@ -139,6 +140,8 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
     $folderName = "{0}_{1}_{2}_{3:D3}" -f $name, $dob, $pid_, $visitNo
     $outDir = Join-Path $StagingRoot (Join-Path $rocYear (Join-Path $visitDate $folderName))
     $namePrefix = "{0}_{1}" -f $pid_.Substring(5), $visitDate.Substring(3,4)
+    # For the launcher's progress bar (it sets DRCOOPER_PROGRESS): step, done, total.
+    if ($env:DRCOOPER_PROGRESS) { Write-Host "##progress 1 $($i2 - 1) $($missingVisits.Count) 第 $i2／$($missingVisits.Count) 筆就診" }
     Write-Host ("  [{0}/{1}] {2} 就診{3}次{4} ..." -f $i2, $missingVisits.Count, $pid_, $visitDate, $visitNo) -NoNewline
     $visitYmd = Roc7-ToYmd $visitDate
     $files = @(Export-VisitXraysSql -Conn $dimaxisConn -PatientID $pid_ -VisitDateYmd $visitYmd -OutDir $outDir -NamePrefix $namePrefix)
@@ -156,6 +159,7 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
                     $files += $pano
                     $takenOn = @($pano | ForEach-Object { if ($_ -match '_PAN_(\d{8})_E\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
                     $notes += "EzDent-i 環口片（拍攝日 $($takenOn -join '、')）"
+                    $kindNote = Get-EzDentPanoKindNote $pano; if ($kindNote) { $notes = @($kindNote) + @($notes) }
                 }
             } catch {
                 $notes += "EzDent-i 查詢失敗：$($_.Exception.Message)"
@@ -214,6 +218,7 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
                     $files += $pano
                     $takenOn = @($pano | ForEach-Object { if ($_ -match '_PAN_(\d{8})_E\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
                     $notes += "EzDent-i 環口片（拍攝日 $($takenOn -join '、')）"
+                    $kindNote = Get-EzDentPanoKindNote $pano; if ($kindNote) { $notes = @($kindNote) + @($notes) }
                 } elseif ($wantSameDayPano) {
                     $notes += '00315C 需要當天的環口片，EzDent-i 找不到當天拍的'
                 } elseif ($wantPerioXray) {
@@ -256,6 +261,7 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
                     $files += $preOpPanoFiles
                     $takenOn = @($preOpPanoFiles | ForEach-Object { if ($_ -match '_PAN_(\d{8})_E\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
                     $notes += "90015C術前片改用EzDent-i環口片（拍攝日 $($takenOn -join '、')）"
+                    $kindNote = Get-EzDentPanoKindNote $preOpPanoFiles; if ($kindNote) { $notes = @($kindNote) + @($notes) }
                 }
             } catch {
                 $notes += "90015C術前片：EzDent-i查詢失敗：$($_.Exception.Message)"
@@ -276,6 +282,18 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
 
     $expectedTooth = $positionByKey[(Key $v.病歷編號 $v.就診次數)]
 
+    # When the program cannot tell which of the day's films are the ones the
+    # code asks for, every film of that day is already in $files (Dimaxis is
+    # queried for the whole day) and the review page lists them all; $pickNote
+    # tells the assistant to choose, and such a visit is never uploaded
+    # automatically. $stageByFile carries the AI's per-film reading so each
+    # tile can say what the AI thought it was.
+    $pickNote = ''
+    $stageByFile = @{}
+    $stageName = @{ pre = '術前'; intra = '術中插針'; post = '術後'; unclear = '無法判斷' }
+    $confName = @{ high = '高'; mid = '中'; medium = '中'; low = '低' }
+    $wantText = $(if ($requiredStages) { (($requiredStages | ForEach-Object { $stageName[$_] }) -join '、') + ' 各 1 張' } else { '' })
+
     $needsPeriapical = $false
     if ($requiredStages) {
         # 需要 2 張以上根尖片的情況（同次申報術前+術後，或難症特別處理）：
@@ -292,15 +310,32 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
         } elseif ($periapicalFiles.Count -lt $requiredStages.Count) {
             $needsPeriapical = $true
             $notes += "需 $($requiredStages.Count) 張根尖片，目前只匯出到 $($periapicalFiles.Count) 張，一定不齊全（未呼叫 AI 判讀，張數已經不夠）"
+            $pickNote = "需要$wantText，當天只有 $($periapicalFiles.Count) 張根尖片，全部列出來：請確認要附的，缺的那張要另外找"
         } else {
             $coverage = Test-PeriapicalStageCoverage -FilePaths $periapicalFiles -RequiredStages $requiredStages -ExpectedToothNumber $expectedTooth
             $needsPeriapical = -not $coverage.Satisfied
             $notes += $coverage.Note
+            foreach ($r in @($coverage.Readings)) {
+                if ($r.NoAi) { $stageByFile[$r.File] = '沒有 AI 判讀：請看片子決定是術前還是術後'; continue }
+                $label = "AI 判讀：$($stageName[[string]$r.Stage])（信心$($confName[[string]$r.Confidence])"
+                if ($r.ToothNumber) { $label += "，牙位 $($r.ToothNumber)" }
+                $stageByFile[$r.File] = $label + '）'
+            }
+            if ($coverage.NoAi) {
+                $pickNote = "需要$wantText，沒有使用 AI 判讀，當天的 $($periapicalFiles.Count) 張根尖片全部列出來：請看片子把要附的按「確認」，其他按「有誤」"
+            } elseif (-not $coverage.Satisfied -or $periapicalFiles.Count -gt $requiredStages.Count) {
+                $pickNote = "需要$wantText，AI 沒辦法確定是哪幾張，當天的 $($periapicalFiles.Count) 張根尖片全部列出來：請把要附的按「確認」，其他按「有誤」"
+            }
         }
     } elseif ($needsPeriapicalOnly -and $periapicalFiles.Count -eq 0 -and $preOpPanoFiles.Count -eq 0) {
         $needsPeriapical = $true
         $missingCodes = (@($codes | Where-Object { $_ -in $periapicalOnlyCodes }) -join '、')
         $notes += "$missingCodes 缺根尖片"
+    } elseif (($hasPreOpCode -or $hasPostOpCode) -and $periapicalFiles.Count -gt 1) {
+        # 90015C alone wants the pre-op film, a 90001C-family code alone the
+        # post-op one; with several films that day (working-length films, a
+        # retake) the program does not know which is which.
+        $pickNote = "需要$(if ($hasPreOpCode) { '術前' } else { '術後' })根尖片 1 張，當天有 $($periapicalFiles.Count) 張，全部列出來：請把要附的按「確認」，其他按「有誤」"
     }
 
     # 90007C／90008C／92030C（去除牙冠、去除釘柱、前齒根尖切除，診所
@@ -320,6 +355,7 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
                         $files += $pano
                         $takenOn = @($pano | ForEach-Object { if ($_ -match '_PAN_(\d{8})_E\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
                         $notes += "EzDent-i 環口片（拍攝日 $($takenOn -join '、')）"
+                        $kindNote = Get-EzDentPanoKindNote $pano; if ($kindNote) { $notes = @($kindNote) + @($notes) }
                     }
                 } catch {
                     $notes += "EzDent-i 查詢失敗：$($_.Exception.Message)"
@@ -329,6 +365,7 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
         $label = $prePostCodes -join '、'
         if ($files.Count -ge 2) {
             $notes += "$label 需術前、術後各一張：找到 $($files.Count) 張，請確認術前、術後都有"
+            if ($files.Count -gt 2 -and -not $pickNote) { $pickNote = "需要術前、術後各 1 張，找到 $($files.Count) 張，全部列出來：請把要附的按「確認」，其他按「有誤」" }
         } else {
             $needsPeriapical = $true
             $notes += "$label 需術前、術後各一張，目前只找到 $($files.Count) 張"
@@ -339,6 +376,8 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
     $summary.Add([pscustomobject]@{
         病歷編號 = $pid_; 病患姓名 = $name; 就診日期 = $visitDate; 就診次數 = $visitNo
         醫師代號 = $v.醫師代號; 匯出張數 = $files.Count; 缺根尖片 = $needsPeriapical; 備註 = ($notes -join '；')
+        需挑選 = $pickNote
+        判讀 = (@($stageByFile.Keys | ForEach-Object { "$_=$($stageByFile[$_])" }) -join '|')
         資料夾 = $outDir; 檔案 = ($files -join ';')
     })
 }
@@ -363,6 +402,13 @@ if ($partial.Count -gt 0) {
     Write-Host "`n!!! 以下就診有匯出影像，但根尖片證明仍不齊全（詳見備註）!!!"
     foreach ($p in ($partial | Sort-Object 就診日期, 病歷編號)) {
         Write-Host ("  - {0} (病歷編號 {1}) 就診日期 {2} 第{3}次" -f $p.病患姓名, $p.病歷編號, $p.就診日期, $p.就診次數)
+    }
+}
+$toPick = @($summary | Where-Object { $_.需挑選 })
+if ($toPick.Count -gt 0) {
+    Write-Host "`n以下就診不確定要附哪幾張，當天的片都列在審核頁面，請助理挑選："
+    foreach ($p in ($toPick | Sort-Object 就診日期, 病歷編號)) {
+        Write-Host ("  - {0} (病歷編號 {1}) 就診日期 {2} 第{3}次：{4}" -f $p.病患姓名, $p.病歷編號, $p.就診日期, $p.就診次數, $p.需挑選)
     }
 }
 Write-Host ("`n暫存資料夾: {0}" -f $StagingRoot)

@@ -60,10 +60,13 @@ Claude Code 都會讀專案根目錄的 `AGENTS.md`；Claude Code 另外透過 `
    ```
    Cooper 資料夾裡要有 `operate.DBF`、`op_opasm.DBF`、`PATIENT.DBF`、`OPERASMC.DBF`，
    以及 `e2_data\E_rc13.DBF`（圖檔記錄）。
-3. **磁碟代號要跟 Cooper 自己用的一樣**：用 `dbflib.ps1` 的 `Read-Dbf` 讀
-   `E_rc13.DBF` 最後幾筆的 `FILE_PATH` 欄位（只看路徑開頭，不要印出其他欄位），
-   開頭是什麼（例如 `Y:\COOPER\`），`cooperRoot` 就設成那個。用 UNC 路徑或別的
-   代號，寫進去的圖 Cooper 會找不到。
+3. **程式會自己找 Cooper 的資料夾**（`cooperRoot` 預設 `auto`，見
+   `site_config.ps1` 的 `Find-CooperRoot`）：執行中的 Cooper 在哪個資料夾 →
+   Cooper 捷徑 → 各磁碟的 `COOPER`、`DATA\COOPER`。跑 `check_setup.ps1` 看它找到
+   哪裡、怎麼找到的。**每台電腦的 Cooper 把自己的磁碟代號寫進 `E_rc13.FILE_PATH`**
+   （原始診所有的電腦是 `Y:`、有的是 `Z:`），所以不要要求每台電腦改成同一個代號；
+   用這台電腦的 Cooper 用的那個就對了。找不到或找錯時，才在 `attachment_settings.json`
+   填 `cooperRoot`（或在檢查畫面按「自動安裝缺少的元件」選資料夾）。
 
 ## 3. 找 X 光片的資料庫（需要使用者同意才掃網路）
 
@@ -94,9 +97,11 @@ net view \\192.168.1.200                      # 看有哪些分享資料夾
 
 - **Dimaxis**：需要 32-bit ODBC DSN 指向 SOLID 資料庫，DSN 名稱填進 `dimaxisDsn`。
   資料庫帳密由使用者在跳出的視窗輸入（`save_dimaxis_credential.ps1`）。
-- **EzDent-i**：資料庫主機填進 `ezdentHost`。影像檔在主機的
-  `D:\VATECH\Common\FM\FMData\Files`，其他電腦要能透過 `\\主機\D\...` 讀到（請使用者
-  在主機上設好分享）。需要 32-bit 的 psqlODBC 驅動；密碼請使用者自己放進
+- **EzDent-i**：資料庫主機程式會從這台電腦 EzDent-i 的 `VTDBConfig.ini` 自己讀到
+  （`ezdentHost` 預設 `auto`；沒裝 EzDent-i 的電腦才要填）。影像檔在主機的
+  `...\VATECH\Common\FM\FMData\Files`，資料庫裡沒記位置，程式會在主機的分享資料夾
+  裡找（`ezdentFilesPath` 預設 `auto`）；其他電腦要先用有權限的帳號登入過主機的
+  分享（請使用者在主機上設好分享）。需要 32-bit 的 psqlODBC 驅動；密碼請使用者自己放進
   `ezdent_password.txt` 或用 `setup_ezdent_login.ps1` 跳出的視窗輸入。
 - 細節（資料表、踩過的坑）都在 `README.md` 和各支程式開頭的註解，先讀再動手。
 
@@ -130,16 +135,15 @@ Get-ChildItem '\\NAS名稱\camera\1F camera' -Filter *.jpg | Select-Object -Last
 ## 6. 寫入設定
 
 所有位置都寫在專案資料夾的 `attachment_settings.json`（每台電腦一份，不進 git），
-只寫跟預設不同的項目。預設值在 `site_config.ps1`，是原始診所的，**新診所幾乎每一
-項都要填**：
+只寫跟預設不同的項目。預設值在 `site_config.ps1`：Cooper、EzDent-i 的位置是 `auto`
+（每台電腦自己找，找得到就不用填）；相機、Dimaxis、共用資料夾是原始診所的，
+**新診所要填**：
 
 ```json
 {
   "site": {
-    "cooperRoot": "Y:\\COOPER",
     "cameraFolders": ["\\\\NAS名稱\\camera\\1F camera"],
     "dimaxisDsn": "Dimaxis 的 32-bit DSN 名稱",
-    "ezdentHost": "192.168.x.x",
     "photoCachePath": "\\\\NAS名稱\\共用\\photo_cache.json",
     "perioFormsPath": "\\\\NAS名稱\\共用\\perio_forms"
   }
@@ -157,12 +161,15 @@ Get-ChildItem '\\NAS名稱\camera\1F camera' -Filter *.jpg | Select-Object -Last
 
 ## 8. 安裝需要的元件（每一項都先問）
 
-- `tools\ffmpeg.exe`：到 <https://www.gyan.dev/ffmpeg/builds/> 下載 essentials 版，
-  把 `bin\ffmpeg.exe` 放進 `tools\`。
+- `tools\ffmpeg.exe`：專案附了 `tools\ffmpeg.zip`，「自動安裝缺少的元件」會解出來
+  （沒有 zip 的版本才到 <https://www.gyan.dev/ffmpeg/builds/> 下載 essentials 版）。
+  VFP OLE DB（`tools\vfpoledb.exe`）、psqlODBC（`tools\psqlodbc_x86.msi`）也都附在
+  專案裡；安裝前一樣先跟使用者說明。
 - Microsoft OLE DB Provider for Visual FoxPro（32-bit，寫入 Cooper 需要）。
 - 32-bit psqlODBC（用 EzDent-i 時需要）。
-- 照片辨識的 API key：使用者自己到服務商申請，第一次執行時在跳出的視窗輸入，或在
-  審核頁面的「設定」輸入。
+- 照片辨識的 API key（**選用**）：使用者自己到服務商申請，在審核頁面的「設定」輸入。
+  沒有 key 也能用，AI 那幾步會改成人工比對（見 README「沒有 API key 也能用嗎？」），
+  先跟使用者說明差別，讓他決定要不要申請。
 
 ## 9. 檢查、試跑、上線
 

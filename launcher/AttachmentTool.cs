@@ -1,4 +1,4 @@
-﻿// AttachmentTool.cs -- the window assistants double-click instead of a terminal.
+// AttachmentTool.cs -- the window assistants double-click instead of a terminal.
 // It only starts the PowerShell scripts that sit in the same folder (in the
 // 32-bit PowerShell they need), shows what they are doing, and stops them when
 // the window is closed. All the real work stays in the .ps1 files.
@@ -88,14 +88,27 @@ namespace AttachmentTool
         readonly Button stopButton = new Button();
         readonly Button pageButton = new Button();
         readonly Button checkButton = new Button();
+        readonly Button aiButton = new Button();
+        Process aiProc;
+        readonly Button siteButton = new Button();
+        Process siteProc;
         readonly Button perioButton = new Button();
+        readonly Button installButton = new Button();
+        bool autoFixable;
         // The perio form page runs on its own, next to (or without) a review run.
         Process perioProc;
         bool perioReady;
         readonly Label statusLabel = new Label();
         readonly Label hintLabel = new Label();
         readonly Panel statusStripe = new Panel();
-        readonly TextBox logBox = new TextBox();
+        // Coloured lines (problems red, reminders amber, OK green), so the important ones stand out.
+        readonly RichTextBox logBox = new RichTextBox();
+        readonly Font logBold = new Font("Microsoft JhengHei UI", 9.5f, FontStyle.Bold);
+        // 練習模式 / 正式模式, always in view next to the buttons.
+        readonly Label modeLabel = new Label();
+        // Moves while a script is working and nothing is asked of the person yet.
+        readonly ProgressBar busyBar = new ProgressBar();
+        readonly Card statusCard = new Card();
         Process proc;
         bool pageReady;
         bool stoppedByUser;
@@ -114,9 +127,11 @@ namespace AttachmentTool
         public MainForm()
         {
             Text = "健保附件工具";
+            // The exe's own icon (launcher\app.ico) on the title bar and taskbar too.
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             Font = new Font("Microsoft JhengHei UI", 10f);
             ClientSize = new Size(820, 660);
-            MinimumSize = new Size(780, 600);
+            MinimumSize = new Size(840, 600);    // room for the three header buttons beside the subtitle
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = PageBg;
             DoubleBuffered = true;
@@ -132,7 +147,17 @@ namespace AttachmentTool
             checkButton.Anchor = AnchorStyles.Top | AnchorStyles.Right; checkButton.Location = new Point(ClientSize.Width - 176 - 22, 22);
             StyleButton(checkButton, Color.White, Blue, Color.Empty);
             checkButton.Click += delegate { RunCheck(); };
-            header.Controls.AddRange(new Control[] { title, sub, checkButton });
+            // 「AI 設定」: ai_settings.ps1's window (use AI or not, service, key, model, test).
+            aiButton.Text = "AI 設定"; aiButton.Size = new Size(84, 34);
+            aiButton.Anchor = AnchorStyles.Top | AnchorStyles.Right; aiButton.Location = new Point(checkButton.Left - 84 - 8, 22);
+            StyleButton(aiButton, Color.White, Blue, Color.Empty);
+            aiButton.Click += delegate { OpenAiSettings(); };
+            // 「位置設定」: site_settings.ps1's window (Cooper folder, periapical and pano databases, camera folders).
+            siteButton.Text = "位置設定"; siteButton.Size = new Size(92, 34);
+            siteButton.Anchor = AnchorStyles.Top | AnchorStyles.Right; siteButton.Location = new Point(aiButton.Left - 92 - 8, 22);
+            StyleButton(siteButton, Color.White, Blue, Color.Empty);
+            siteButton.Click += delegate { OpenSiteSettings(); };
+            header.Controls.AddRange(new Control[] { title, sub, siteButton, aiButton, checkButton });
 
             // ---- card 1: the daily run ----
             Card runCard = new Card(); runCard.Location = new Point(20, 94); runCard.Size = new Size(780, 168);
@@ -152,11 +177,16 @@ namespace AttachmentTool
             startButton.Click += delegate { StartRun(); };
             pageButton.Text = "重新開啟審核頁面"; pageButton.Size = new Size(164, 42); pageButton.Location = new Point(264, 114); pageButton.Enabled = false;
             StyleButton(pageButton, Color.White, Blue, Blue);
-            pageButton.Click += delegate { OpenPage(); };
+            // While a run is on: reopen its page. Between runs: pick up the last run's review.
+            pageButton.Click += delegate { if (proc == null) StartResume(); else OpenPage(); };
             stopButton.Text = "停止"; stopButton.Size = new Size(92, 42); stopButton.Location = new Point(438, 114); stopButton.Enabled = false;
             StyleButton(stopButton, Color.White, Bad, Bad);
             stopButton.Click += delegate { StopRun(true); SetStatus("已停止。要再處理請按「開始」。", Muted); };
-            runCard.Controls.AddRange(new Control[] { h1, l1, fromPicker, l2, toPicker, l3, practiceBox, startButton, pageButton, stopButton });
+            modeLabel.Size = new Size(214, 42); modeLabel.Location = new Point(780 - 214 - 18, 114); modeLabel.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            modeLabel.TextAlign = ContentAlignment.MiddleCenter; modeLabel.Font = new Font("Microsoft JhengHei UI", 9.5f, FontStyle.Bold);
+            practiceBox.CheckedChanged += delegate { RefreshMode(); };
+            runCard.Controls.AddRange(new Control[] { h1, l1, fromPicker, l2, toPicker, l3, practiceBox, startButton, pageButton, stopButton, modeLabel });
+            RefreshMode();
 
             // ---- card 2: the perio form page ----
             Card perioCard = new Card(); perioCard.Location = new Point(20, 274); perioCard.Size = new Size(780, 78);
@@ -171,22 +201,28 @@ namespace AttachmentTool
             perioCard.Controls.AddRange(new Control[] { h2, d2, perioButton });
 
             // ---- status ----
-            Card statusCard = new Card(); statusCard.Location = new Point(20, 364); statusCard.Size = new Size(780, 98);
+            statusCard.Location = new Point(20, 364); statusCard.Size = new Size(780, 98);
+            busyBar.Style = ProgressBarStyle.Marquee; busyBar.MarqueeAnimationSpeed = 28; busyBar.Location = new Point(6, 88); busyBar.Size = new Size(774, 10);
+            busyBar.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom; busyBar.Visible = false;
             statusCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             statusStripe.Location = new Point(0, 0); statusStripe.Size = new Size(6, 98); statusStripe.BackColor = Blue;
             statusLabel.Location = new Point(20, 10); statusLabel.Size = new Size(744, 30); statusLabel.Font = new Font(Font.FontFamily, 13f, FontStyle.Bold);
             statusLabel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            hintLabel.Location = new Point(21, 42); hintLabel.Size = new Size(744, 50); hintLabel.ForeColor = Muted;
+            hintLabel.Location = new Point(21, 42); hintLabel.Size = new Size(744, 44); hintLabel.ForeColor = Muted;
             hintLabel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            statusCard.Controls.AddRange(new Control[] { statusStripe, statusLabel, hintLabel });
+            installButton.Text = "自動安裝缺少的元件"; installButton.Size = new Size(190, 40); installButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            installButton.Location = new Point(780 - 190 - 16, 12); installButton.Visible = false;
+            StyleButton(installButton, Color.FromArgb(217, 119, 6), Color.White, Color.Empty);
+            installButton.Click += delegate { RunInstall(); };
+            statusCard.Controls.AddRange(new Control[] { statusStripe, installButton, statusLabel, hintLabel, busyBar });
 
             // ---- messages ----
             Label logTitle = new Label(); logTitle.Text = "執行訊息"; logTitle.AutoSize = true; logTitle.ForeColor = Muted; logTitle.Font = new Font(Font.FontFamily, 9f, FontStyle.Bold);
             logTitle.Location = new Point(22, 472);
             Card logCard = new Card(); logCard.Location = new Point(20, 494); logCard.Size = new Size(780, 148);
             logCard.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            logBox.Multiline = true; logBox.ReadOnly = true; logBox.ScrollBars = ScrollBars.Vertical; logBox.WordWrap = true;
-            logBox.BorderStyle = BorderStyle.None; logBox.Font = new Font("Microsoft JhengHei UI", 9f); logBox.BackColor = Color.White; logBox.ForeColor = Color.FromArgb(51, 65, 85);
+            logBox.Multiline = true; logBox.ReadOnly = true; logBox.ScrollBars = RichTextBoxScrollBars.Vertical; logBox.WordWrap = true; logBox.DetectUrls = false; logBox.TabStop = false;
+            logBox.BorderStyle = BorderStyle.None; logBox.Font = new Font("Microsoft JhengHei UI", 9.5f); logBox.BackColor = Color.White; logBox.ForeColor = Color.FromArgb(51, 65, 85);
             logBox.Location = new Point(12, 10); logBox.Size = new Size(756, 128);
             logBox.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             logCard.Controls.Add(logBox);
@@ -199,9 +235,13 @@ namespace AttachmentTool
             l3.Left = toPicker.Right + 12;
             SetStatus("選好日期後按「開始找片，開啟審核頁面」。", Ink);
             hintLabel.Text = "程式會找出這段日期還缺 X 光片、照片或記錄表的就診，把找到的圖列在審核頁面上讓你確認，確認後才會寫入 Cooper。";
+            RefreshPageButton(false);
             FormClosing += OnClosing;
             ApplyArguments(Environment.GetCommandLineArgs());
+            // Check this PC on every start (a few seconds), unless told to do something else.
+            Shown += delegate { if (proc == null && !skipAutoCheck) RunCheck(); };
         }
+        bool skipAutoCheck;
 
         Label CardTitle(string text, Color accent)
         {
@@ -248,9 +288,10 @@ namespace AttachmentTool
                 }
                 else if (a == "/practice") practiceBox.Checked = true;
                 else if (a == "/start") start = true;
-                else if (a == "/demo" && i + 1 < args.Length) { string state = args[i + 1].ToLowerInvariant(); i++; Shown += delegate { ShowDemo(state); }; }
+                else if (a == "/demo" && i + 1 < args.Length) { string state = args[i + 1].ToLowerInvariant(); i++; skipAutoCheck = true; Shown += delegate { ShowDemo(state); }; }
+                else if (a == "/nocheck") skipAutoCheck = true;
             }
-            if (start) Shown += delegate { StartRun(); };
+            if (start) { skipAutoCheck = true; Shown += delegate { StartRun(); }; }
         }
 
         // /demo ready | check : the window as it looks in that state, with made-up
@@ -260,9 +301,9 @@ namespace AttachmentTool
             fromPicker.Value = fromPicker.MaxDate.AddDays(-6); toPicker.Value = toPicker.MaxDate;
             if (state == "ready")
             {
-                practiceBox.Checked = true; SetRunning(true); pageButton.Enabled = true;
+                practiceBox.Checked = true; SetRunning(true); pageButton.Enabled = true; busyBar.Visible = false;
                 SetStatus("審核頁面已經開啟。這個視窗請保持開著。", Good);
-                hintLabel.Text = "在瀏覽器的審核頁面確認圖片、按上傳。全部做完後，關掉這個視窗就結束。（練習模式：不會寫入 Cooper）";
+                hintLabel.Text = "在瀏覽器的審核頁面確認圖片、按上傳。全部做完後，關掉這個視窗就結束。【練習模式：不會寫入 Cooper】";
                 foreach (string l in new string[] { "=== 找 X 光片 ===", "已連線至 Dimaxis 資料庫", "已連線至 EzDent-i 資料庫（環口片備援）", "", "=== 找 90012C 口內照片 ===", "AI 辨識：這次實際送出 3 張，沿用之前的辨識紀錄 21 張", "", "=== 找記錄表照片（牙周確認單、囊袋記錄表、牙菌斑記錄表）===", "", "待確認項目：11（X 光片 4、口內照片候選 4、記錄表照片 3）", "審核頁面已就緒。逐筆確認後按「上傳已確認的項目到 Cooper」。" }) AppendLog(l);
             }
             else if (state == "check")
@@ -273,16 +314,42 @@ namespace AttachmentTool
             }
         }
 
+        // The status card says how things stand at a glance: a mark in front of
+        // the text and a tint behind it (green = fine, red = needs attention,
+        // blue = working).
         void SetStatus(string text, Color color)
         {
-            statusLabel.Text = text; statusLabel.ForeColor = color == Color.Black ? Ink : color;
+            int c = color.ToArgb();
+            bool good = c == Good.ToArgb(), bad = c == Color.Firebrick.ToArgb() || c == Bad.ToArgb();
+            bool busy = c == Color.FromArgb(37, 99, 235).ToArgb() || c == Color.FromArgb(217, 119, 6).ToArgb();
+            statusLabel.Text = (good ? "✓ " : bad ? "⚠ " : "") + text; statusLabel.ForeColor = color == Color.Black ? Ink : color;
             statusStripe.BackColor = (color == Color.Black || color == Ink) ? Blue : color;
+            statusCard.BackColor = good ? Color.FromArgb(240, 250, 243) : bad ? Color.FromArgb(254, 242, 242) : busy ? Color.FromArgb(239, 246, 255) : Color.White;
+            statusCard.Invalidate();
+        }
+
+        void RefreshMode()
+        {
+            bool p = practiceBox.Checked;
+            modeLabel.Text = p ? "練習模式\n不會寫入 Cooper" : "正式模式\n上傳會寫入 Cooper";
+            modeLabel.BackColor = p ? Color.FromArgb(255, 243, 214) : Color.FromArgb(232, 240, 254);
+            modeLabel.ForeColor = p ? Color.FromArgb(154, 103, 0) : Blue;
+            startButton.Text = p ? "開始找片（練習模式）" : "開始找片，開啟審核頁面";
         }
 
         void AppendLog(string line)
         {
             if (logBox.TextLength > 200000) logBox.Clear();
+            Color c = Color.FromArgb(51, 65, 85); bool bold = false;
+            if (line.Contains("[缺少]") || line.Contains("執行中斷") || line.Contains("還沒準備好")) { c = Bad; bold = true; }
+            else if (line.Contains("[提醒]") || line.Contains("[選用]") || line.Contains("警告") || line.TrimStart().StartsWith("→")) c = Color.FromArgb(180, 83, 9);
+            else if (line.Contains("審核頁面已就緒") || line.Contains("這台電腦可以使用")) { c = Good; bold = true; }
+            else if (line.Contains("[ OK ]")) c = Good;
+            else if (line.StartsWith("===")) { c = Blue; bold = true; }
+            logBox.SelectionStart = logBox.TextLength; logBox.SelectionLength = 0;
+            logBox.SelectionColor = c; logBox.SelectionFont = bold ? logBold : logBox.Font;
             logBox.AppendText(line + Environment.NewLine);
+            logBox.ScrollToCaret();
         }
 
         bool ScriptsPresent()
@@ -348,6 +415,7 @@ namespace AttachmentTool
             psi.RedirectStandardError = true;
             psi.StandardOutputEncoding = Encoding.UTF8;
             psi.StandardErrorEncoding = Encoding.UTF8;
+            psi.EnvironmentVariables["DRCOOPER_PROGRESS"] = "1";    // the scripts then print "##progress <step> <done> <total> <text>" lines
             Process p = new Process();
             p.StartInfo = psi;
             p.EnableRaisingEvents = true;
@@ -388,7 +456,7 @@ namespace AttachmentTool
             if (practiceBox.Checked) args += " -SimulateUpload";
             SetRunning(true);
             SetStatus("準備中…", Color.FromArgb(37, 99, 235));
-            hintLabel.Text = "第一次處理比較久（要連資料庫、辨識照片），請稍候。期間如果跳出要輸入密碼或 API key 的視窗，請照著輸入。";
+            hintLabel.Text = "第一次處理比較久（要連資料庫、辨識照片），請稍候。期間如果跳出要輸入資料庫密碼的視窗，請照著輸入。";
             try { proc = Launch("run_attachment_review.ps1", args); }
             catch (Exception ex) { SetRunning(false); SetStatus("無法啟動：" + ex.Message, Color.Firebrick); }
         }
@@ -396,7 +464,8 @@ namespace AttachmentTool
         void RunCheck()
         {
             if (proc != null || !ScriptsPresent()) return;
-            logBox.Clear(); pageReady = false; stoppedByUser = false; lastError = "";
+            logBox.Clear(); pageReady = false; stoppedByUser = false; lastError = ""; autoFixable = false; noAi = false;
+            installButton.Visible = false; statusLabel.Width = 744; hintLabel.Width = 744;
             SetRunning(true);
             SetStatus("正在檢查這台電腦的設定…", Color.FromArgb(37, 99, 235));
             hintLabel.Text = "逐項檢查能不能連到 Cooper、X 光資料庫、相機資料夾等等，只檢查、不會改任何東西。結果在下面。";
@@ -404,50 +473,183 @@ namespace AttachmentTool
             catch (Exception ex) { SetRunning(false); SetStatus("無法啟動：" + ex.Message, Color.Firebrick); }
         }
 
+        // Downloads/installs what the check marked as fixable; asks first in a dialog of its own.
+        void RunInstall()
+        {
+            if (proc != null || !File.Exists(Path.Combine(baseDir, "install_prereqs.ps1"))) return;
+            logBox.Clear(); stoppedByUser = false; lastError = "";
+            installButton.Visible = false; statusLabel.Width = 744; hintLabel.Width = 744;
+            SetRunning(true);
+            SetStatus("正在自動安裝缺少的元件…", Color.FromArgb(217, 119, 6));
+            hintLabel.Text = "會先跳出視窗列出要做的事；需要系統管理員權限時 Windows 會再問一次。下載可能要幾分鐘。";
+            try { proc = Launch("install_prereqs.ps1", ""); }
+            catch (Exception ex) { SetRunning(false); SetStatus("無法啟動：" + ex.Message, Color.Firebrick); }
+        }
+
         void SetRunning(bool running)
         {
-            startButton.Enabled = !running; checkButton.Enabled = !running; stopButton.Enabled = running;
+            startButton.Enabled = !running; checkButton.Enabled = !running; stopButton.Enabled = running; installButton.Enabled = !running;
             fromPicker.Enabled = !running; toPicker.Enabled = !running; practiceBox.Enabled = !running;
-            if (!running) pageButton.Enabled = false;
+            // Moving stripes until a search run reports real progress (SetProgress).
+            if (running) { busyBar.Style = ProgressBarStyle.Marquee; busyBar.MarqueeAnimationSpeed = 28; }
+            busyBar.Visible = running && !pageReady;
+            RefreshPageButton(running);
+        }
+
+        // review_session.json: what the last run found (run_attachment_review.ps1 -Resume).
+        string SessionFile() { return Path.Combine(baseDir, "review_session.json"); }
+        readonly ToolTip tips = new ToolTip();
+        void RefreshPageButton(bool running)
+        {
+            if (running) { pageButton.Text = "重新開啟審核頁面"; pageButton.Enabled = pageReady; tips.SetToolTip(pageButton, "再打開一次這次的審核頁面"); return; }
+            string info = SessionInfo();
+            pageButton.Text = info == null ? "重新開啟審核頁面" : "繼續上次的審核";
+            pageButton.Enabled = info != null;
+            tips.SetToolTip(pageButton, info == null ? "還沒有找過片" : "不用重新找片，直接打開上次的審核頁面（" + info + "）。已經上傳的不會再出現，按過的確認／有誤會保留。");
+        }
+        // "11/21~11/27，11/28 18:15 找的", or null when there is no last run.
+        string SessionInfo()
+        {
+            try
+            {
+                string f = SessionFile(); if (!File.Exists(f)) return null;
+                string head = File.ReadAllText(f, Encoding.UTF8); if (head.Length > 400) head = head.Substring(0, 400);
+                System.Text.RegularExpressions.Match a = System.Text.RegularExpressions.Regex.Match(head, "\"StartDate\":\\s*\"\\d{4}-(\\d\\d)-(\\d\\d)");
+                System.Text.RegularExpressions.Match b = System.Text.RegularExpressions.Regex.Match(head, "\"EndDate\":\\s*\"\\d{4}-(\\d\\d)-(\\d\\d)");
+                string when = File.GetLastWriteTime(f).ToString("MM/dd HH:mm");
+                if (!a.Success || !b.Success) return when + " 找的";
+                return "就診日期 " + a.Groups[1].Value + "/" + a.Groups[2].Value + "～" + b.Groups[1].Value + "/" + b.Groups[2].Value + "，" + when + " 找的";
+            }
+            catch { return null; }
+        }
+
+        // The AI settings window runs on its own; when it closes, the check runs
+        // again (if nothing else is running) so the status line says where AI stands.
+        void OpenAiSettings()
+        {
+            if (aiProc != null && !aiProc.HasExited) return;
+            string script = Path.Combine(baseDir, "ai_settings.ps1");
+            if (!File.Exists(script) || !File.Exists(PowerShell32)) { ScriptsPresent(); return; }
+            ProcessStartInfo psi = new ProcessStartInfo();
+            psi.FileName = PowerShell32;
+            psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -STA -File \"" + script + "\"";
+            psi.WorkingDirectory = baseDir; psi.UseShellExecute = false; psi.CreateNoWindow = true;
+            try
+            {
+                aiProc = new Process(); aiProc.StartInfo = psi; aiProc.EnableRaisingEvents = true;
+                aiProc.Exited += delegate { Post(delegate { aiButton.Enabled = true; if (proc == null) RunCheck(); }); };
+                aiProc.Start(); aiButton.Enabled = false;
+            }
+            catch (Exception ex) { aiProc = null; MessageBox.Show("打不開 AI 設定：" + ex.Message, "健保附件工具"); }
+        }
+
+        // Same pattern as the AI settings: its own window; the check runs again when it closes.
+        void OpenSiteSettings()
+        {
+            if (siteProc != null && !siteProc.HasExited) return;
+            string script = Path.Combine(baseDir, "site_settings.ps1");
+            if (!File.Exists(script) || !File.Exists(PowerShell32)) { ScriptsPresent(); return; }
+            ProcessStartInfo psi = new ProcessStartInfo();
+            psi.FileName = PowerShell32;
+            psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -STA -File \"" + script + "\"";
+            psi.WorkingDirectory = baseDir; psi.UseShellExecute = false; psi.CreateNoWindow = true;
+            try
+            {
+                siteProc = new Process(); siteProc.StartInfo = psi; siteProc.EnableRaisingEvents = true;
+                siteProc.Exited += delegate { Post(delegate { siteButton.Enabled = true; if (proc == null) RunCheck(); }); };
+                siteProc.Start(); siteButton.Enabled = false;
+            }
+            catch (Exception ex) { siteProc = null; MessageBox.Show("打不開位置設定：" + ex.Message, "健保附件工具"); }
+        }
+
+        void StartResume()
+        {
+            if (proc != null || !ScriptsPresent()) return;
+            string info = SessionInfo(); if (info == null) return;
+            logBox.Clear(); pageReady = false; stoppedByUser = false; lastError = "";
+            string args = "-Resume";
+            if (practiceBox.Checked) args += " -SimulateUpload";
+            SetRunning(true);
+            SetStatus("繼續上次的審核…", Color.FromArgb(37, 99, 235));
+            hintLabel.Text = "不重新找片，只到 Cooper 確認哪些已經上傳過（" + info + "）。" + (practiceBox.Checked ? "（練習模式：不會寫入 Cooper）" : "");
+            try { proc = Launch("run_attachment_review.ps1", args); }
+            catch (Exception ex) { SetRunning(false); SetStatus("無法啟動：" + ex.Message, Color.Firebrick); }
+        }
+
+        // The progress bar of a search run. The four steps share the bar by how
+        // long they usually take; within a step it follows the "##progress" lines
+        // the scripts print (done / total), and it never moves backwards.
+        static readonly int[] StepFrom = { 0, 0, 35, 55, 90 }, StepTo = { 0, 35, 55, 90, 100 };
+        static readonly string[] StepName = { "", "正在找 X 光片", "正在找口內照片", "正在找記錄表照片", "正在產生審核頁面" };
+        bool aiReading;
+        void SetProgress(int step, long done, long total, string detail)
+        {
+            if (step < 1 || step > 4) return;
+            double f = total > 0 ? Math.Max(0.0, Math.Min(1.0, (double)done / total)) : 0;
+            int pct = (int)Math.Round(StepFrom[step] + (StepTo[step] - StepFrom[step]) * f);
+            if (busyBar.Style != ProgressBarStyle.Continuous) { busyBar.Style = ProgressBarStyle.Continuous; busyBar.Minimum = 0; busyBar.Maximum = 100; busyBar.Value = 0; }
+            if (pct < busyBar.Value) pct = busyBar.Value;
+            busyBar.Value = pct;
+            string name = step == 3 && aiReading ? "正在用 AI 辨識新照片" : StepName[step];
+            SetStatus("步驟 " + step + "／4：" + name + "…　" + pct + "%" + (detail.Length > 0 ? "（" + detail + "）" : ""), Color.FromArgb(37, 99, 235));
         }
 
         void OnLine(string line)
         {
+            // Progress lines are for the bar, not for the message box.
+            System.Text.RegularExpressions.Match pm = System.Text.RegularExpressions.Regex.Match(line, @"##progress (\d) (\d+) (\d+) ?(.*)$");
+            if (pm.Success)
+            {
+                SetProgress(int.Parse(pm.Groups[1].Value), long.Parse(pm.Groups[2].Value), long.Parse(pm.Groups[3].Value), pm.Groups[4].Value.Trim());
+                if (pm.Index == 0) return;
+                line = line.Substring(0, pm.Index);
+            }
             AppendLog(line);
             Color busy = Color.FromArgb(37, 99, 235);
-            if (line.Contains("=== 找 X 光片")) SetStatus("正在找 X 光片…", busy);
-            else if (line.Contains("=== 找 90012C")) SetStatus("正在找口內照片…", busy);
-            else if (line.Contains("=== 找記錄表")) SetStatus("正在找記錄表照片…", busy);
-            else if (line.Contains("還沒辨識過")) SetStatus("正在用 AI 辨識新照片，請稍候…", busy);
-            else if (line.Contains("待確認項目")) SetStatus("正在產生審核頁面…", busy);
+            if (line.Contains("=== 找 X 光片")) { aiReading = false; SetProgress(1, 0, 0, ""); }
+            else if (line.Contains("=== 找 90012C")) SetProgress(2, 0, 0, "");
+            else if (line.Contains("=== 找記錄表")) SetProgress(3, 0, 0, "");
+            else if (line.Contains("還沒辨識過") && line.Contains("送去 AI")) { aiReading = true; SetProgress(3, 0, 0, "第一次比較久"); }
+            else if (line.Contains("待確認項目")) SetProgress(4, 0, 0, "");
             else if (line.Contains("自動上傳：")) SetStatus("正在自動上傳…", busy);
             else if (line.Contains("審核頁面已就緒"))
             {
-                pageReady = true; pageButton.Enabled = true;
+                pageReady = true; pageButton.Enabled = true; busyBar.Visible = false;
                 SetStatus("審核頁面已經開啟。這個視窗請保持開著。", Color.FromArgb(26, 127, 55));
                 hintLabel.Text = "在瀏覽器的審核頁面確認圖片、按上傳。全部做完後，關掉這個視窗就結束。"
-                    + (practiceBox.Checked ? "（練習模式：不會寫入 Cooper）" : "");
+                    + (practiceBox.Checked ? "【練習模式：不會寫入 Cooper】" : "【正式模式：按上傳會真的寫入 Cooper】");
                 Activate();
             }
             else if (line.Contains("執行中斷：") || line.Contains("請用 32-bit PowerShell")) lastError = line.Replace("執行中斷：", "");
             else if (line.Contains("有 ") && line.Contains("項還沒準備好")) lastError = line;
+            else if (line.Contains("項可以自動處理")) autoFixable = true;
+            else if (line.Contains("目前沒有 AI 辨識")) noAi = true;
         }
+        // No API key: everything still works, the AI steps become manual checks.
+        bool noAi;
+        const string NoAiHint = "沒有 AI 的 API key 也能用：X 光片照常自動找；口內照片的健保卡姓名、根尖片術前／術後、記錄表照片改在審核頁面人工比對，牙周填表的 AI 初稿不能用。要用 AI，按上方「AI 設定」。";
 
         void OnExited(Process p)
         {
             if (p != proc) return;
             bool wasCheck = p.StartInfo.Arguments.Contains("check_setup.ps1");
+            bool wasInstall = p.StartInfo.Arguments.Contains("install_prereqs.ps1");
             try { p.Dispose(); } catch { }
             proc = null;
             SetRunning(false);
             if (stoppedByUser) return;
+            if (wasInstall) { RunCheck(); return; }    // show where things stand now
             if (wasCheck)
             {
-                if (lastError.Length > 0) { SetStatus("檢查完成：" + lastError.Trim(), Color.Firebrick); hintLabel.Text = "下面標「缺少」的項目，照箭頭後面的說明處理，或把這個畫面拍給管理的人。"; }
+                installButton.Visible = lastError.Length > 0 && autoFixable;
+                statusLabel.Width = installButton.Visible ? installButton.Left - 30 : 744;
+                hintLabel.Width = statusLabel.Width;
+                if (lastError.Length > 0) { SetStatus("檢查完成：" + lastError.Trim(), Color.Firebrick); hintLabel.Text = autoFixable ? "按右邊「自動安裝缺少的元件」，程式會先列出要下載、安裝什麼再問你；其他項目照下面的說明處理。" : "下面標「缺少」的項目，照箭頭後面的說明處理，或把這個畫面拍給管理的人。"; }
+                else if (noAi) { SetStatus("檢查完成：可以使用（沒有 AI 辨識，部分項目要人工比對）。", Color.FromArgb(26, 127, 55)); hintLabel.Text = NoAiHint; }
                 else { SetStatus("檢查完成：這台電腦可以使用。", Color.FromArgb(26, 127, 55)); hintLabel.Text = "可以按「開始找片，開啟審核頁面」。"; }
             }
             else if (lastError.Length > 0) { SetStatus("沒有完成：" + lastError.Trim(), Color.Firebrick); hintLabel.Text = "可以先按「檢查這台電腦的設定」看是哪裡有問題；不知道怎麼處理時，把這個畫面拍給管理的人。"; }
-            else if (pageReady) { SetStatus("已結束。", Color.DimGray); hintLabel.Text = "要再處理請按「開始」。"; }
+            else if (pageReady) { SetStatus("已結束。", Color.DimGray); hintLabel.Text = "還沒審完的，可以按「繼續上次的審核」接著做（不用重新找片）；要找新的日期請按「開始」。"; }
             else { SetStatus("程式意外結束，請看下面最後幾行訊息。", Color.Firebrick); hintLabel.Text = "把這個畫面拍給管理的人。"; }
         }
 

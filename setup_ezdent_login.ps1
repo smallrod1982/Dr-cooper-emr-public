@@ -71,7 +71,7 @@ if ($bits -ne 32) {
 
 # The database host talks through psql.exe and needs no ODBC driver.
 $driverName = "PostgreSQL Unicode"
-if (-not (Test-Path -LiteralPath $script:EzDentLocalFilesRoot)) {
+if (-not (Test-EzDentOnDbHost)) {
     if (Get-OdbcDriver -Name $driverName -Platform '32-bit' -ErrorAction SilentlyContinue) {
         Write-Host "32-bit ODBC 驅動已安裝：$driverName"
     } else {
@@ -100,10 +100,11 @@ if (-not (Test-Path -LiteralPath $script:EzDentLocalFilesRoot)) {
     }
 }
 
-if (Test-Path -LiteralPath $script:EzDentFilesRoot) {
-    Write-Host "影像資料夾可讀取：$($script:EzDentFilesRoot)"
-} else {
-    Write-Warning "讀不到影像資料夾：$($script:EzDentFilesRoot)（請先在檔案總管開啟 \\$hostName\D 並確認權限）。"
+try {
+    $filesRoot = Get-EzDentFilesRoot
+    Write-Host "影像資料夾可讀取：$filesRoot"
+} catch {
+    Write-Warning $_.Exception.Message
 }
 
 try {

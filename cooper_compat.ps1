@@ -123,7 +123,7 @@ function Test-CooperReplay {
             $name = & $get $o '檔名'; $patient = & $get $o '病歷編號'; $visit = [BitConverter]::ToInt32($all, $o + $fld['就診次數'].Offset)
             if ($name -notmatch '\.(JPG|JPEG)$') { continue }
             if ($mine.Contains(('{0}|{1}|{2}' -f $patient, $visit, $name.ToUpper()))) { continue }                 # this tool's own row
-            $file = Join-Path (& $get $o 'FILE_PATH') $name.ToLower()
+            $file = Join-Path (ConvertTo-CooperLocalPath (& $get $o 'FILE_PATH')) $name.ToLower()
             if (-not (Test-Path -LiteralPath $file)) { continue }
             if ($NotBefore -and (Get-Item -LiteralPath $file).CreationTime -lt $NotBefore) { break }               # older rows only get older
             $tries++

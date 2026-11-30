@@ -47,6 +47,8 @@
   header #saveState.bad{color:#fff;background:var(--bad);padding:2px 8px;border-radius:6px}
   header button{background:rgba(255,255,255,.14) !important;border-color:rgba(255,255,255,.45) !important;color:#fff !important;font-weight:700}
   header button:hover{background:rgba(255,255,255,.26) !important}
+  header a.guideLink{color:#fff;text-decoration:none;font-size:13px;font-weight:700;padding:5px 12px;border-radius:9px;border:1px solid rgba(255,255,255,.45);background:rgba(255,255,255,.14)}
+  header a.guideLink:hover{background:rgba(255,255,255,.26)}
   .tag{font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.18);color:#fff}
   main{display:grid;grid-template-columns:minmax(0,1fr);gap:0 14px;padding:0 16px 60px;max-width:1500px;margin:0 auto}
   .pano{position:sticky;top:52px;z-index:10;background:var(--bg);padding-top:10px}
@@ -100,6 +102,7 @@
   .toothBtn:hover{border-color:var(--accent);color:var(--accent)}
   .toothBtn.missing{background:var(--cell-off);color:var(--muted);text-decoration:line-through}
   .toothBtn.implant{background:var(--good-bg);color:var(--good)}
+  .toothBtn.residual,.toothBtn.impacted{background:var(--cell-off);color:#b45309}
   .trio{display:inline-flex;gap:1px;margin:1px 1px}
   input.pd{width:18px;height:26px;padding:0;text-align:center;font:600 13px/1 "Segoe UI",sans-serif;border:1px solid var(--pd-line);border-radius:4px;background:var(--cell);color:var(--text);caret-color:transparent}
   input.pd::placeholder{color:var(--ghost);font-weight:400}
@@ -112,6 +115,25 @@
   button.pl.on{background:var(--bad);border-color:var(--bad)}
   button.pl:focus{outline:2px solid var(--accent)}
   button.pl:disabled{background:var(--cell-off);border-color:transparent;cursor:default}
+  .toothBtn.sel{background:var(--accent);color:#fff}
+  .absent{display:inline-flex;align-items:center;justify-content:center;width:56px;height:24px;margin:1px;border-radius:4px;font-size:12px;font-weight:600;background:var(--cell-off);color:var(--muted)}
+  .absent.pdh{height:26px}
+  .absent.implant{background:var(--good-bg);color:var(--good)}
+  .absent.residual,.absent.impacted{color:#b45309}
+  .aiBox{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:0 0 10px;padding:8px 12px;border:1px dashed var(--accent);border-radius:8px;font-size:13px}
+  .aiBox .aiRes{flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}
+  .aiBox .aiRef{flex-basis:100%;color:#b45309;font-weight:600}
+  .aiBox details{flex-basis:100%;color:var(--muted)}
+  input.pd.draft{border:1.5px dashed var(--accent);font-style:italic;color:var(--muted)}
+  button.pl.draft{outline:2px dashed var(--accent);outline-offset:-2px}
+  .lockBar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;margin:0 0 10px;padding:8px 12px;border-radius:8px;font-size:13px;background:var(--cell-off)}
+  .lockBar.hasDraft{background:var(--warn-bg);color:var(--warn)}
+  .lockBar.locked{background:var(--good-bg);color:var(--good)}
+  .meter{position:relative;flex-basis:100%;height:10px;border-radius:5px;background:var(--cell-off);overflow:hidden}
+  .meter .fill{height:100%;background:var(--warn)}
+  .meter .fill.ok{background:var(--good)}
+  .meter .mark{position:absolute;top:0;bottom:0;width:2px;background:var(--text)}
+  .okText{color:var(--good)} .badText{color:var(--bad)}
   button.mini{font:600 11px/1 "Segoe UI",sans-serif;width:60px;height:22px;padding:0;border:1px dashed var(--border);border-radius:5px;background:transparent;color:var(--muted);cursor:pointer}
   button.mini.set{border-style:solid;color:var(--text);background:var(--warn-bg)}
   button.mini:disabled{visibility:hidden}
@@ -141,6 +163,7 @@
     <span><b id="ptName"></b></span><span>病歷號 <b id="ptChart"></b></span><span id="ptMore"></span>
   </div>
   <div class="right"><span id="saveState"></span>
+    <a class="guideLink" href="docs/perio_guide.html" target="_blank" title="醫師操作教學（另開分頁）">📖 操作教學</a>
     <label class="eyeSwitch" title="畫面調暗、降低對比，長時間看比較不累"><input type="checkbox" id="eyeToggle" onchange="setEyeMode(this.checked)"><span class="sl"></span>護眼模式</label>
     <script>document.getElementById('eyeToggle').checked = document.documentElement.getAttribute('data-theme') === 'eye';</script></div>
 </header>
@@ -152,10 +175,11 @@
     <label><input type="checkbox" id="onlyOpen" checked onchange="drawList()"> 只顯示還沒完成的</label>
     <input id="findBox" placeholder="找姓名或病歷號" oninput="drawList()" size="16">
     <button onclick="loadCourses(true)">重新讀取</button>
+    <button id="batchBtn" class="primary" onclick="batchDraft()" title="勾選的病患一位一位讓 AI 判讀環口片，產生術前囊袋和第 1 次牙菌斑的草稿">🤖 批次 AI 產生草稿</button>
     <span style="margin-left:auto">清單上沒有？<input id="newPid" placeholder="病歷號" size="10" onkeydown="if(event.key==='Enter')openNew()"> <button onclick="openNew()">用病歷號開表</button></span>
     <span class="hint" id="listHint"></span>
   </div>
-  <table class="courses"><thead><tr><th>病患</th><th>療程（Cooper 的就診）</th><th>填表進度</th><th>醫師</th></tr></thead><tbody id="courseRows"></tbody></table>
+  <table class="courses"><thead><tr><th><input type="checkbox" id="selAll" title="全選目前清單" onchange="selectAll(this.checked)"></th><th>病患</th><th>療程（Cooper 的就診）</th><th>填表進度</th><th>醫師</th></tr></thead><tbody id="courseRows"></tbody></table>
 </section>
 
 <div id="zoom" class="hide" onclick="zoomClick(event)"><img id="zoomImg" alt=""></div>
@@ -185,8 +209,10 @@
         <div style="font-weight:700;margin-bottom:6px">操作方式</div>
         <div class="hint">
           ・囊袋：直接按數字鍵，游標自動跳下一格；方向鍵移動，Backspace 清除並退一格。10mm 以上按 Shift+數字（Shift+0＝10、Shift+1＝11…）。<br>
-          ・點牙位號碼切換：正常 → 缺牙 → 植牙。缺牙和植牙不列入齒數計算。<br>
+          ・點牙位號碼切換：正常 → 缺牙 → 植牙 → 殘根 → 阻生齒。後面四種都不填、不列入齒數計算。術前、術後囊袋和三次牙菌斑共用同一份牙位設定，在任何一頁改，其他頁和輸出的表單都會跟著變。<br>
           ・牙菌斑：點一下切換有／無，或按 1／0 連續輸入。<br>
+          ・🤖 草稿：「AI 判讀並產生初稿」（或清單上的批次）讓 AI 看環口片的牙位和骨吸收分級，缺牙、植牙、殘根、阻生齒自動遮起來，空格依固定規則預填；牙菌斑可用快捷鍵或染色照片預填；術後可「一鍵填入基準值」（術前數值）。預填的格子都是草稿（虛線框），依實測改過的格子虛線會消失。<br>
+          ・🔒 每一部分核對完按「醫師確認並鎖定」；還有草稿或沒鎖定的部分時，不能完成、也不能下載表單。<br>
           ・術後那一頁，格子裡淡色的數字是術前的值；底部綠線表示該部位改善 2mm 以上。<br>
           ・資料會自動儲存（從病患清單開啟時存在診所的共用資料夾，換電腦也接得上）。<br>
           ・全部填好後，到「④ 預覽輸出表單」按「完成」；下次執行健保附件工具時，這兩張表會出現在審核頁面，確認後上傳到 Cooper。
@@ -228,9 +254,17 @@ let course = null, baseSavedAt = '', finishedAt = null, saveTimer = null, saveBl
 let dirty = false, saving = null;    // unsaved changes; the save request in flight (one at a time)
 
 function blankExam(){ return { date:'', doctor:'', pd:{}, mob:{}, furc:{} }; }
+// Five parts of a chart, each confirmed and locked by the dentist on its own.
+const SECS = { pre: '術前囊袋', post: '術後囊袋', pl0: '第 1 次牙菌斑', pl1: '第 2 次牙菌斑', pl2: '第 3 次牙菌斑' };
+function blankDraft(){ return { pre: [], post: [], pl0: [], pl1: [], pl2: [] }; }
+function blankLocks(){ return { pre: null, post: null, pl0: null, pl1: null, pl2: null }; }
 function blank(){
   return { patient: demo, teeth:{}, exam:{ pre: blankExam(), post: blankExam() },
-           plaque:[ {date:'',doctor:'',sites:{}}, {date:'',doctor:'',sites:{}}, {date:'',doctor:'',sites:{}} ] };
+           plaque:[ {date:'',doctor:'',sites:{}}, {date:'',doctor:'',sites:{}}, {date:'',doctor:'',sites:{}} ],
+           // draft[part]: cells ("16b0" = tooth 16, buccal, first cell) that were pre-filled
+           // (AI draft, a fill button, the copied baseline) and not yet changed by hand.
+           // locks[part]: { at, doctor, keptDrafts } once the dentist confirmed that part.
+           draft: blankDraft(), locks: blankLocks() };
 }
 function load(){ try { return JSON.parse(localStorage.getItem(STORAGE_PREFIX + demo.chart)); } catch(e){ return null; } }
 function save(){
@@ -249,6 +283,10 @@ function normalize(st){
   for (const ex of ['pre', 'post']) st.exam[ex] = Object.assign(blankExam(), st.exam[ex] || {});
   st.plaque = Array.isArray(st.plaque) ? st.plaque : [];
   for (let k = 0; k < 3; k++) st.plaque[k] = Object.assign({ date: '', doctor: '', sites: {} }, st.plaque[k] || {});
+  st.draft = Object.assign(blankDraft(), st.draft || {});
+  st.locks = Object.assign(blankLocks(), st.locks || {});
+  // Photo-read plaque cells from the first AI version are drafts too.
+  st.plaque.forEach((p, k) => { if (Array.isArray(p.aiCells)) { for (const c of p.aiCells) if (!st.draft['pl' + k].includes(c)) st.draft['pl' + k].push(c); delete p.aiCells; } });
   return st;
 }
 // The chart without the patient's name and ID number (those come from Cooper each time).
@@ -258,9 +296,35 @@ function dropLocal(key){ try { localStorage.removeItem(STORAGE_PREFIX + key); } 
 const status = t => S.teeth[t] || 'ok';
 const present = t => status(t) === 'ok';
 function pdOf(ex, t, side){ const e = S.exam[ex].pd[t]; return (e && e[side]) || [null,null,null]; }
-function setPd(ex, t, side, i, v){ const e = S.exam[ex].pd[t] || (S.exam[ex].pd[t] = {b:[null,null,null], l:[null,null,null]}); e[side][i] = v; }
+// ---- drafts and locks ----
+const plSec = k => 'pl' + k;
+const cellKey = (t, side, i) => `${t}${side}${i}`;
+const isDraft = (sec, t, side, i) => S.draft[sec].includes(cellKey(t, side, i));
+function markDraft(sec, t, side, i, on){
+  const a = S.draft[sec], key = cellKey(t, side, i), j = a.indexOf(key);
+  if (on && j < 0) a.push(key); else if (!on && j >= 0) a.splice(j, 1);
+}
+const locked = sec => !!S.locks[sec];
+const anyLocked = () => Object.keys(SECS).some(locked);
+function secHasData(sec){
+  const data = sec === 'pre' || sec === 'post' ? S.exam[sec].pd : S.plaque[+sec.slice(2)].sites;
+  return Object.values(data).some(e => ['b','l'].some(s => (e[s] || []).some(v => v != null)));
+}
+// What keeps the chart from becoming the NHI sheets (the server checks the same).
+function unconfirmed(){
+  const out = [];
+  for (const sec of Object.keys(SECS)) {
+    if (S.draft[sec].length) out.push(`${SECS[sec]}還有 ${S.draft[sec].length} 格草稿沒確認`);
+    else if (secHasData(sec) && !locked(sec)) out.push(`${SECS[sec]}還沒按「醫師確認並鎖定」`);
+  }
+  return out;
+}
+
+// A value typed or clicked by hand ends the cell's draft state; draft=true marks a pre-filled one.
+function setPd(ex, t, side, i, v, draft){ const e = S.exam[ex].pd[t] || (S.exam[ex].pd[t] = {b:[null,null,null], l:[null,null,null]}); e[side][i] = v; markDraft(ex, t, side, i, !!draft && v != null); }
 function plOf(k, t, side){ const e = S.plaque[k].sites[t]; return (e && e[side]) || [null,null,null]; }
-function setPl(k, t, side, i, v){ const e = S.plaque[k].sites[t] || (S.plaque[k].sites[t] = {b:[null,null,null], l:[null,null,null]}); e[side][i] = v; }
+function setPl(k, t, side, i, v, draft){ setPlRaw(k, t, side, i, v); markDraft(plSec(k), t, side, i, !!draft && v != null); }
+function setPlRaw(k, t, side, i, v){ const e = S.plaque[k].sites[t] || (S.plaque[k].sites[t] = {b:[null,null,null], l:[null,null,null]}); e[side][i] = v; }
 
 // ---- numbers the official note asks for ----
 function calc(){
@@ -307,24 +371,42 @@ function go(k){
   if (k === 'out') { const w = warnings(); if (w.length) setTimeout(() => alert('請注意，這份紀錄目前有以下狀況：\n\n・' + w.join('\n・')), 50); }
 }
 
+// Post-op page: a tooth number selects the tooth for 批次輸入實測值 instead of
+// changing missing/implant (that is set on the pre-op page and shared).
+let postSel = new Set();
 function toothCell(t){
   const st = status(t);
-  const label = st === 'missing' ? `${t} 缺` : (st === 'implant' ? `${t} 植` : t);
-  return `<button class="toothBtn ${st}" title="點一下切換：正常／缺牙／植牙" onclick="cycleTooth(${t})">${label}</button>`;
+  if (tab === 'post' && st === 'ok') {
+    const on = postSel.has(t);
+    return `<button class="toothBtn ok ${on ? 'sel' : ''}" ${locked('post') ? 'disabled' : ''} title="點一下選取／取消，探診後用上方的「批次輸入實測值」一次填這幾顆" onclick="togglePostSel(${t})">${t}</button>`;
+  }
+  const label = TOOTH_TAG[st] ? `${t} ${TOOTH_TAG[st]}` : t;
+  // The tooth list is shared by every part, so it cannot change once any part is locked.
+  const lk = anyLocked();
+  return `<button class="toothBtn ${st}" ${lk ? 'disabled' : ''} title="${lk ? '已有部分鎖定，要改牙位狀態請先解除鎖定' : '點一下切換：正常／缺牙／植牙／殘根／阻生齒'}" onclick="cycleTooth(${t})">${label}</button>`;
 }
 function cycleTooth(t){
-  const next = { ok:'missing', missing:'implant', implant:'ok' }[status(t)];
+  if (anyLocked()) return;
+  const next = { ok:'missing', missing:'implant', implant:'residual', residual:'impacted', impacted:'ok' }[status(t)];
   if (next === 'ok') delete S.teeth[t]; else S.teeth[t] = next;
   save(); draw();
 }
 
+// A missing or implant tooth has no sites to fill: one cell that says so
+// (same tooth settings for the pocket chart and the plaque record).
+function absentCell(t, ti, extra){
+  const st = status(t);
+  return (ti === 8 ? '<td class="gap"></td>' : '') + `<td><span class="absent ${st} ${extra || ''}" title="在牙位號碼上點一下可以改回正常">${statusName(st)}</span></td>`;
+}
 function probingRow(ex, teeth, side){
   return teeth.map((t, ti) => {
-    const vals = pdOf(ex, t, side), pre = ex === 'post' ? pdOf('pre', t, side) : [null,null,null];
+    if (!present(t)) return absentCell(t, ti, 'pdh');
+    const vals = pdOf(ex, t, side), pre = ex === 'post' ? pdOf('pre', t, side) : [null,null,null], lk = locked(ex);
     const cells = [0,1,2].map(i => {
       const v = vals[i];
       const better = ex === 'post' && v != null && pre[i] != null && pre[i] - v >= 2;
-      return `<input class="pd ${v != null ? cls(v) : ''} ${better ? 'better' : ''}" value="${v == null ? '' : v}" placeholder="${pre[i] == null ? '' : pre[i]}" ${present(t) ? '' : 'disabled'} data-t="${t}" data-s="${side}" data-i="${i}" inputmode="numeric" autocomplete="off">`;
+      const dr = v != null && isDraft(ex, t, side, i);
+      return `<input class="pd ${v != null ? cls(v) : ''} ${better ? 'better' : ''} ${dr ? 'draft' : ''}" value="${v == null ? '' : v}" placeholder="${pre[i] == null ? '' : pre[i]}" ${lk ? 'disabled' : ''} ${dr ? 'title="草稿：預填的值，請依實測修改"' : ''} data-t="${t}" data-s="${side}" data-i="${i}" inputmode="numeric" autocomplete="off">`;
     }).join('');
     return (ti === 8 ? '<td class="gap"></td>' : '') + `<td><span class="trio">${cells}</span></td>`;
   }).join('');
@@ -332,14 +414,14 @@ function probingRow(ex, teeth, side){
 function mobilityRow(ex, teeth){
   return teeth.map((t, ti) => {
     const g = S.exam[ex].mob[t] || 0;
-    return (ti === 8 ? '<td class="gap"></td>' : '') + `<td><button class="mini ${g ? 'set' : ''}" ${present(t) ? '' : 'disabled'} onclick="cycleMob('${ex}',${t})">${g ? '動搖 ' + GRADES[g] : '—'}</button></td>`;
+    return (ti === 8 ? '<td class="gap"></td>' : '') + `<td><button class="mini ${g ? 'set' : ''}" ${present(t) && !locked(ex) ? '' : 'disabled'} onclick="cycleMob('${ex}',${t})">${g ? '動搖 ' + GRADES[g] : '—'}</button></td>`;
   }).join('');
 }
 function furcRow(ex, teeth){
   return teeth.map((t, ti) => {
     const sites = furcSites(t), f = S.exam[ex].furc[t] || {};
     const txt = sites.filter(s => f[s]).map(s => s + GRADES[f[s]]).join(' ');
-    const btn = sites.length ? `<button class="mini ${txt ? 'set' : ''}" ${present(t) ? '' : 'disabled'} title="依序設定 ${sites.join('、')} 的根叉等級" onclick="editFurc('${ex}',${t})">${txt || '根叉'}</button>` : '';
+    const btn = sites.length ? `<button class="mini ${txt ? 'set' : ''}" ${present(t) && !locked(ex) ? '' : 'disabled'} title="依序設定 ${sites.join('、')} 的根叉等級" onclick="editFurc('${ex}',${t})">${txt || '根叉'}</button>` : '';
     return (ti === 8 ? '<td class="gap"></td>' : '') + `<td>${btn}</td>`;
   }).join('');
 }
@@ -357,12 +439,12 @@ function editFurc(ex, t){
 }
 
 function examPanel(ex){
-  const e = S.exam[ex];
+  const e = S.exam[ex], lk = locked(ex) ? 'disabled' : '';
   let html = `<div class="card"><div class="meta">
-      <label>${ex === 'pre' ? '術前' : '術後'}檢查日期 <input type="date" value="${esc(e.date)}" onchange="S.exam['${ex}'].date=this.value;save()"></label>
-      <label>醫師 <input value="${esc(e.doctor)}" size="8" onchange="S.exam['${ex}'].doctor=this.value;save()"></label>
+      <label>${ex === 'pre' ? '術前' : '術後'}檢查日期 <input type="date" value="${esc(e.date)}" ${lk} onchange="S.exam['${ex}'].date=this.value;save()"></label>
+      <label>醫師 <input value="${esc(e.doctor)}" size="8" ${lk} onchange="S.exam['${ex}'].doctor=this.value;save()"></label>
       <label style="margin-left:auto"><input type="checkbox" ${showMore ? 'checked' : ''} onchange="showMore=this.checked;draw()"> 顯示動搖度、根叉</label>
-    </div><div class="archWrap">`;
+    </div>${lockBar(ex)}${ex === 'pre' ? aiPanoBox() : postTools()}<div class="archWrap">`;
   for (const arch of ARCHES) {
     html += '<table class="arch">';
     const more = which => showMore ? `<tr><th>${which === 'mob' ? '動搖度' : '根叉'}</th>${which === 'mob' ? mobilityRow(ex, arch.teeth) : furcRow(ex, arch.teeth)}</tr>` : '';
@@ -379,20 +461,24 @@ function examPanel(ex){
 }
 
 function plaquePanel(){
-  const p = S.plaque[plaqueIdx], sc = plaqueScore(plaqueIdx);
-  let html = `<div class="card"><div class="tabs">${[0,1,2].map(k => `<button class="${k===plaqueIdx?'on':''}" onclick="plaqueIdx=${k};draw()">第 ${k+1} 次${S.plaque[k].date ? '（' + esc(S.plaque[k].date) + '）' : ''}</button>`).join('')}</div>
+  const p = S.plaque[plaqueIdx], sc = plaqueScore(plaqueIdx), sec = plSec(plaqueIdx), lk = locked(sec) ? 'disabled' : '';
+  let html = `<div class="card"><div class="tabs">${[0,1,2].map(k => `<button class="${k===plaqueIdx?'on':''}" onclick="plaqueIdx=${k};draw()">第 ${k+1} 次${S.plaque[k].date ? '（' + esc(S.plaque[k].date) + '）' : ''}${locked(plSec(k)) ? ' 🔒' : ''}</button>`).join('')}</div>
     <div class="meta">
-      <label>執行日期 <input type="date" value="${esc(p.date)}" onchange="S.plaque[${plaqueIdx}].date=this.value;save();draw()"></label>
-      <label>醫師 <input value="${esc(p.doctor)}" size="8" onchange="S.plaque[${plaqueIdx}].doctor=this.value;save()"></label>
-      <span class="bar" style="margin-left:auto"><button onclick="fillPlaque(1)">全部標成有</button><button onclick="fillPlaque(0)">全部標成無</button><button onclick="fillPlaque(null)">清空</button></span>
-    </div><div class="archWrap">`;
+      <label>執行日期 <input type="date" value="${esc(p.date)}" ${lk} onchange="S.plaque[${plaqueIdx}].date=this.value;save();draw()"></label>
+      <label>醫師 <input value="${esc(p.doctor)}" size="8" ${lk} onchange="S.plaque[${plaqueIdx}].doctor=this.value;save()"></label>
+      <span class="bar" style="margin-left:auto" title="快捷鍵填的都是草稿（虛線框），要逐格對照染色結果修改">
+        <button ${lk} onclick="fillPlaque(0)">全部設為 0（草稿）</button><button ${lk} onclick="fillPlaque(1)">全部設為 1（草稿）</button>
+        <button ${lk} onclick="fillPlaqueRisk()" title="只填空格：大臼齒、下顎前牙舌側、AI 判讀骨吸收中度以上那一側的鄰接面設為 1，其他設為 0">依風險區預填草稿</button><button ${lk} onclick="fillPlaque(null)">清空</button></span>
+    </div>${lockBar(sec)}${aiPlaqueBox()}<div class="archWrap">`;
   for (const arch of ARCHES) {
     html += '<table class="arch">';
     for (const r of arch.rows) {
       if (r === 'tooth') { html += `<tr><th>牙位</th>${arch.teeth.map((t, ti) => (ti === 8 ? '<td class="gap"></td>' : '') + `<td class="tooth">${toothCell(t)}</td>`).join('')}</tr>`; continue; }
       html += `<tr><th>${r.label}</th>` + arch.teeth.map((t, ti) => {
+        if (!present(t)) return absentCell(t, ti);
         const vals = plOf(plaqueIdx, t, r.side);
-        const cells = [0,1,2].map(i => `<button class="pl ${vals[i] === 1 ? 'on' : ''}" ${present(t) ? '' : 'disabled'} data-t="${t}" data-s="${r.side}" data-i="${i}" title="${vals[i] == null ? '未記錄' : (vals[i] ? '有牙菌斑' : '無')}">${vals[i] === 0 ? '·' : ''}</button>`).join('');
+        const cells = [0,1,2].map(i => { const dr = vals[i] != null && isDraft(sec, t, r.side, i);
+          return `<button class="pl ${vals[i] === 1 ? 'on' : ''} ${dr ? 'draft' : ''}" ${lk} data-t="${t}" data-s="${r.side}" data-i="${i}" title="${vals[i] == null ? '未記錄' : (vals[i] ? '有牙菌斑' : '無')}${dr ? '（草稿）' : ''}">${vals[i] === 0 ? '·' : ''}</button>`; }).join('');
         return (ti === 8 ? '<td class="gap"></td>' : '') + `<td><span class="trio">${cells}</span></td>`;
       }).join('') + '</tr>';
     }
@@ -401,9 +487,32 @@ function plaquePanel(){
   html += `</div><div class="legend"><span><span class="sw" style="background:var(--bad)"></span>有牙菌斑</span><span>已記錄 ${sc.recorded} / ${sc.total} 個部位</span><span>牙菌斑指數 <b style="color:var(--text)">${sc.score == null ? '—' : sc.score + '%'}</b></span></div></div>`;
   return html;
 }
+// Fill buttons: every value they put in is a draft until changed by hand or confirmed.
 function fillPlaque(v){
-  for (const t of ALL.filter(present)) for (const s of ['b','l']) for (const i of [0,1,2]) setPl(plaqueIdx, t, s, i, v);
+  if (locked(plSec(plaqueIdx))) return;
+  for (const t of ALL.filter(present)) for (const s of ['b','l']) for (const i of [0,1,2]) setPl(plaqueIdx, t, s, i, v, v != null);
   save(); draw();
+}
+// Common hiding places, as a starting point for the staining check (empty cells only):
+// molars' proximal sites, the lingual of the lower anteriors, and the proximal
+// side of a tooth where the AI saw moderate or worse bone loss.
+function fillPlaqueRisk(){
+  if (locked(plSec(plaqueIdx))) return;
+  const n = plaqueRiskDraft(plaqueIdx);
+  save(); draw();
+  if (!n) alert('沒有空格可以預填。');
+}
+function plaqueRiskDraft(k){
+  const pano = S.ai && S.ai.pano && S.ai.pano.teeth;
+  let n = 0;
+  for (const t of ALL.filter(present)) for (const s of ['b','l']) for (const i of [0,1,2]) {
+    if (plOf(k, t, s)[i] != null) continue;
+    const prox = i !== 1, mesial = i === (rightSide(t) ? 2 : 0), r = pano ? pano[t] : null;
+    const boneSide = r ? (mesial ? r.bone_loss_mesial : r.bone_loss_distal) : null;
+    const risk = (prox && t % 10 >= 6) || (s === 'l' && [31,32,33,41,42,43].includes(t)) || (prox && (boneSide === 'moderate' || boneSide === 'severe'));
+    setPl(k, t, s, i, risk ? 1 : 0, true); n++;
+  }
+  return n;
 }
 
 function renderStats(){
@@ -412,7 +521,7 @@ function renderStats(){
   document.getElementById('warnBox').innerHTML = warnings().map(t => `<div class="warn">⚠ ${esc(t)}</div>`).join('');
   const box = (n, l, k) => `<div class="stat ${k || ''}"><div class="n">${n}</div><div class="l">${l}</div></div>`;
   document.getElementById('stats').innerHTML =
-    box(c.total, '治療前總齒數（扣掉缺牙、植牙）') +
+    box(c.total, '治療前總齒數（扣掉缺牙、植牙、殘根、阻生齒）') +
     box(c.deep, '治療前囊袋 ≥5mm 齒數') +
     box(enrol ? '符合' : '未達', '收案條件：總齒數 ≥16 且 ≥5mm 齒數 ≥6', c.preFilled ? (enrol ? 'ok' : 'no') : '') +
     box(c.improved, '治療後至少一個部位改善 2mm 齒數') +
@@ -477,14 +586,234 @@ document.addEventListener('click', ev => {
   }
 });
 
+// ---- AI help: two layers ----
+// 1. The server's AI layer (perio_ai.ps1) reports only what the film shows:
+//    per tooth status (natural / missing / implant / residual_root) and the
+//    mesial and distal bone-loss grade. It never gives a depth.
+// 2. This page turns that into an editing draft by fixed local rules:
+//    missing and implant teeth are masked, and empty pre-op cells get a
+//    starting value from the grade. Every such cell is a draft (dashed
+//    outline) until the dentist types over it or confirms and locks the part;
+//    the sheets cannot be produced while a draft or an unlocked part is left.
+//    Pre-filling never overwrites a value someone entered.
+// Starting values per bone-loss grade: [mid site, proximal site] in mm.
+const DRAFT_RULE = { none: [2, 3], mild: [3, 4], moderate: [5, 5], severe: [6, 7] };
+let aiBusy = '', aiAsked = false;
+// Without an API key on this PC the page works as before, only the AI buttons are off.
+let aiInfo = null;
+const noAi = () => !!aiInfo && aiInfo.hasKey === false;
+const NO_AI_TEXT = '這台電腦沒有使用 AI（沒有 API key，或在「AI 設定」關閉了），AI 按鈕不能用；其他功能照常（點牙位號碼標缺牙、植牙、殘根、阻生齒、直接輸入探診數值、快捷按鈕、複製術前底稿）。要用 AI，在健保附件工具視窗按「AI 設定」。';
+// The patient's right side is drawn on the left: there the first cell of a tooth is distal.
+const rightSide = t => [1, 4].includes(Math.floor(t / 10));
+const nowLocal = () => { const d = new Date(), two = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`; };
+function draftDepth(r, t, i){
+  let m = DRAFT_RULE[r.bone_loss_mesial], d = DRAFT_RULE[r.bone_loss_distal];
+  if (!m && !d) return null;
+  m = m || d; d = d || m;
+  if (i === 1) return Math.min(m[0], d[0]);
+  return (i === (rightSide(t) ? 2 : 0) ? m : d)[1];
+}
+const aiStatusOf = r => ({ missing: 'missing', implant: 'implant', residual_root: 'residual', impacted: 'impacted' })[r.status] || 'ok';
+// Applies an AI reading to the chart in S: tooth mask (unless some part is
+// already locked) and draft starting values in the empty pre-op cells
+// (unless the pre-op part is locked). Used by the button and by the batch run.
+function applyPanoDraft(reading){
+  const changed = [];
+  if (!anyLocked()) for (const t of ALL) {
+    const r = reading.teeth[t]; if (!r) continue;
+    const want = aiStatusOf(r);
+    if (want !== status(t)) { changed.push(`${t}${statusName(want)}`); if (want === 'ok') delete S.teeth[t]; else S.teeth[t] = want; }
+  }
+  let filled = 0;
+  if (!locked('pre')) for (const t of ALL.filter(present)) {
+    const r = reading.teeth[t]; if (!r) continue;
+    for (const s of ['b','l']) for (const i of [0,1,2]) {
+      if (pdOf('pre', t, s)[i] != null) continue;
+      const v = draftDepth(r, t, i); if (v == null) continue;
+      setPd('pre', t, s, i, v, true); filled++;
+    }
+  }
+  S.ai = Object.assign(S.ai || {}, { pano: Object.assign({}, reading, { applied: { at: nowLocal(), changed, filled } }) });
+  return { changed, filled };
+}
+// Tooth states (2026-11-30 the clinic added 殘根 and 阻生齒): every state but
+// 正常 is not probed and not counted in 總齒數 (the clinic's choice for both).
+const statusName = s => ({ ok: '正常', missing: '缺牙', implant: '植牙', residual: '殘根', impacted: '阻生齒' })[s];
+const TOOTH_TAG = { missing: '缺', implant: '植', residual: '殘', impacted: '阻' };
+// Shown every time the pano reading is started, and on its result (clinic,
+// 2026-11-29): the AI's teeth and bone-loss grades are only a reference.
+const AI_REF_TEXT = 'AI 判讀的缺牙、植牙、骨吸收只能當參考，實際情況需要醫師根據 X 光片和臨床檢查判斷。';
+// remind: a reminder shown with the question every time, not only the first.
+async function aiConsent(what, remind){
+  if (aiAsked) return remind ? confirm(`提醒：${remind}\n\n要開始 AI 判讀嗎？`) : true;
+  let info = {}; try { info = await api('/api/ai/info'); } catch(e){}
+  const who = (info.label || '設定的 AI 服務') + (info.model ? `（${info.model}）` : '');
+  if (!confirm(`會把這位病患的${what}送到 ${who} 判讀（跟健保附件工具辨識口內照片用同一個服務，可在審核頁面的「設定」更換）。${remind ? `\n\n提醒：${remind}` : ''}\n\n要繼續嗎？`)) return false;
+  aiAsked = true; return true;
+}
+const RULE_TEXT = '預填規則（本機固定規則，不是 AI 給的數字）：骨吸收 無→中間點 2、鄰接面 3；輕度→3、4；中度→5、5；重度→6、7 mm。近心、遠心分開取各自那一側的分級，中間點取兩側較淺的。缺牙、植牙、殘根、阻生齒都遮起來不填、不算進總齒數。只填空格，不會蓋掉已經輸入的值。';
+function aiPanoBox(){
+  if (!API || !course) return '<div class="aiBox"><span class="hint">🤖 AI 判讀並產生初稿：從病患清單開啟時才能用。</span></div>';
+  const p = S.ai && S.ai.pano, lk = locked('pre') || noAi();
+  let html = `<div class="aiBox"><button class="primary" onclick="aiPano(false)" ${aiBusy || lk ? 'disabled' : ''}>🤖 ${aiBusy === 'pano' ? 'AI 判讀中…（約半分鐘）' : 'AI 判讀並產生初稿'}</button>
+    <span class="hint">${noAi() ? '🚫 ' + NO_AI_TEXT : lk ? '術前已鎖定，要重新產生初稿請先解除鎖定。' : 'AI 只判讀環口片看得到的牙位狀態和骨吸收分級；缺牙、植牙、殘根、阻生齒自動遮起來，空格依固定規則預填成草稿（虛線框），請逐格依探診結果修改。'}</span>`;
+  if (p && p.teeth) {
+    const list = st => ALL.filter(t => p.teeth[t] && p.teeth[t].status === st).join('、') || '無';
+    const when = (p.at || '').replace('T', ' ').slice(0, 16), d = p.panoDate || '', ap = p.applied;
+    html += `<div class="aiRes"><span>${p.substitute ? '⚠ ' + esc(p.substitute) + ' ' : ''}${p.film_ok === false ? '⚠ AI 認為這張片子不好判讀。' : ''}AI 判讀（${when}${d ? `，片子拍攝日 ${d.slice(0,4)}/${d.slice(4,6)}/${d.slice(6)}` : ''}）：缺牙 ${list('missing')}；植牙 ${list('implant')}；殘根 ${list('residual_root')}；阻生齒 ${list('impacted')}${ap ? `。上次套用：${ap.changed.length ? '改了 ' + esc(ap.changed.join('、')) + '，' : ''}預填 ${ap.filled} 格` : ''}</span>
+      <button onclick="if(confirm('重新送一次環口片給 AI 判讀（會再計費一次），並用新的結果預填空格？'))aiPano(true)" ${aiBusy || lk ? 'disabled' : ''}>重新判讀</button>
+      <span class="aiRef">⚠ ${AI_REF_TEXT}</span></div>
+      <details><summary>AI 的說明與預填規則</summary>${esc(p.note || '')}<br>${RULE_TEXT}</details>`;
+  }
+  return html + '</div>';
+}
+async function aiPano(fresh){
+  if (aiBusy || !course || locked('pre')) return;
+  if (noAi()) { alert(NO_AI_TEXT); return; }
+  if (!await aiConsent('環口片', AI_REF_TEXT)) return;
+  const key = course.key;
+  aiBusy = 'pano'; draw();
+  try {
+    const j = await api('/api/ai/pano?key=' + encodeURIComponent(key) + (fresh ? '&fresh=1' : ''), { body: {} });
+    if (!course || course.key !== key) return;
+    const r = applyPanoDraft(Object.assign(j.reading, { panoDate: j.panoDate }));
+    save();
+    setTimeout(() => alert((j.reading.substitute ? `⚠ ${j.reading.substitute}\n\n` : '') + `AI 初稿已產生：${r.changed.length ? '牙位改了 ' + r.changed.join('、') + '；' : ''}預填 ${r.filled} 格草稿。\n\n${AI_REF_TEXT}\n\n虛線框的格子是草稿，請依探診結果修改；全部核對後按「醫師確認並鎖定」。`), 50);
+  } catch (e) { alert('AI 判讀沒有完成：' + e.message); }
+  finally { aiBusy = ''; if (course) draw(); }
+}
+
+// ---- confirm and lock ----
+function lockBar(sec){
+  const L = S.locks[sec], n = S.draft[sec].length;
+  if (L) return `<div class="lockBar locked">🔒 ${esc(L.doctor)} 醫師 ${shortTime(L.at)} 確認並鎖定${L.keptDrafts ? `（其中 ${L.keptDrafts} 格是預填後直接確認）` : ''}<button onclick="unlockSec('${sec}')">解除鎖定修改</button></div>`;
+  const has = secHasData(sec);
+  return `<div class="lockBar ${n ? 'hasDraft' : ''}"><span>${n ? `📝 草稿：還有 <b>${n}</b> 格是預填的（虛線框），請依實測修改；改過的格子虛線會消失。` : (has ? '已填，尚未確認。' : '還沒有資料。')}</span>
+    <button class="primary" ${has ? '' : 'disabled'} onclick="lockSec('${sec}')">醫師確認並鎖定</button></div>`;
+}
+function secMeta(sec){ return sec === 'pre' || sec === 'post' ? S.exam[sec] : S.plaque[+sec.slice(2)]; }
+function lockSec(sec){
+  const m = secMeta(sec), n = S.draft[sec].length;
+  if (!m.doctor || !m.date) { alert('請先填這一部分的日期和醫師。'); return; }
+  const empty = ALL.filter(present).reduce((a, t) => a + ['b','l'].reduce((b, s) => b + (sec.startsWith('pl') ? plOf(+sec.slice(2), t, s) : pdOf(sec, t, s)).filter(v => v == null).length, 0), 0);
+  const msg = `${m.doctor} 醫師確認：${SECS[sec]}（${m.date}）的數值是實際檢查的結果。` +
+    (n ? `\n\n注意：還有 ${n} 格是預填的草稿、沒有逐格修改過，確認後會當成實測值。` : '') +
+    (empty ? `\n\n還有 ${empty} 個部位空白。` : '') + '\n\n鎖定後不能修改，要改需先解除鎖定。確定嗎？';
+  if (!confirm(msg)) return;
+  S.locks[sec] = { at: nowLocal(), doctor: m.doctor, keptDrafts: n };
+  S.draft[sec] = [];
+  save(); draw();
+}
+function unlockSec(sec){
+  if (!confirm(`解除「${SECS[sec]}」的鎖定？改完要重新按「醫師確認並鎖定」${finishedAt ? '，也要到「④ 預覽輸出表單」重新按完成' : ''}。`)) return;
+  S.locks[sec] = null; save(); draw();
+}
+
+// ---- post-op helpers: no improvement is ever generated ----
+// The post-op starting template is the pre-op record (= no improvement), never
+// a "healthy" default: the stage-3 rule (70% of ≥5mm teeth improved ≥2mm) is
+// what NHI pays on, so any improvement has to be entered by the dentist.
+function postTools(){
+  const lk = locked('post') ? 'disabled' : '', n = postSel.size;
+  return `<div class="aiBox"><button ${lk} onclick="copyBaseline()">產生術後編輯底稿（複製術前紀錄）</button>
+    <span class="hint">把術前數值複製到術後還空著的格子當草稿（等於「沒有改善」），探診後只改有變化的點。牙位架構（缺牙、植牙、殘根、阻生齒）跟術前共用。</span>
+    <div class="aiRes"><span>批次輸入實測值：點牙位號碼選取（已選 <b>${n}</b> 顆${n ? '：' + [...postSel].sort((a, b) => ALL.indexOf(a) - ALL.indexOf(b)).join('、') : ''}），六個點都設為</span>
+      ${[1,2,3,4,5,6,7,8,9].map(v => `<button ${lk || !n ? 'disabled' : ''} onclick="postSetSel(${v})">${v}</button>`).join('')}<span>mm</span>
+      <button ${!n ? 'disabled' : ''} onclick="postSel.clear();draw()">取消選取</button>
+      <span class="hint">這是醫師輸入的實測值（不是草稿）；個別點不同時，設完再直接改那一格。</span></div>
+    ${complianceBar()}</div>`;
+}
+function togglePostSel(t){ if (locked('post')) return; if (postSel.has(t)) postSel.delete(t); else postSel.add(t); draw(); }
+function postSetSel(v){
+  if (locked('post') || !postSel.size) return;
+  for (const t of postSel) if (present(t)) for (const s of ['b','l']) for (const i of [0,1,2]) setPd('post', t, s, i, v);
+  postSel.clear(); save(); draw();
+}
+function copyBaseline(){
+  if (locked('post')) return;
+  let n = 0;
+  for (const t of ALL.filter(present)) for (const s of ['b','l']) for (const i of [0,1,2]) {
+    const pre = pdOf('pre', t, s)[i];
+    if (pre == null || pdOf('post', t, s)[i] != null) continue;
+    setPd('post', t, s, i, pre, true); n++;
+  }
+  save(); draw();
+  if (!n) alert('沒有可以複製的格子（術前沒有值，或術後已經填了）。');
+}
+// Live check against the stage-3 rule, as the dentist types the measured values.
+function complianceBar(){
+  const c = calc(), d = S.draft.post.length;
+  if (!c.deep) return '<div class="aiRes hint">術前還沒有 ≥5mm 的牙，算不出改善率。</div>';
+  const rate = c.rate == null ? 0 : c.rate, ok = rate >= 70;
+  return `<div class="aiRes"><div class="meter"><div class="fill ${ok ? 'ok' : ''}" style="width:${Math.min(100, rate)}%"></div><div class="mark" style="left:70%"></div></div>
+    <span>術前 ≥5mm 的牙 ${c.deep} 顆，術後至少一點改善 ≥2mm 的 ${c.improved} 顆：<b class="${ok ? 'okText' : 'badText'}">${c.rate == null ? 0 : c.rate}%</b>（第三階段要 ≥70%）${d ? `；術後還有 ${d} 格草稿` : ''}</span>
+    <span>牙菌斑指數：${[0,1,2].map(k => { const p = plaqueScore(k); return p.score == null ? null : `第 ${k + 1} 次 ${p.score}%`; }).filter(Boolean).join(' → ') || '還沒有紀錄'}</span></div>`;
+}
+function aiPlaqueBox(){
+  if (!API || !course) return '<div class="aiBox"><span class="hint">🤖 AI 判讀染色照片：從病患清單開啟時才能用。</span></div>';
+  const a = S.plaque[plaqueIdx].ai;
+  return `<div class="aiBox"><button onclick="document.getElementById('plaquePhotos').click()" ${aiBusy || locked(plSec(plaqueIdx)) || noAi() ? 'disabled' : ''}>🤖 ${aiBusy === 'plaque' ? 'AI 判讀中…' : 'AI 判讀染色照片'}</button>
+    <input type="file" id="plaquePhotos" accept="image/*" multiple class="hide" onchange="aiPlaque(this.files)">
+    <span class="hint">${noAi() ? '🚫 沒有使用 AI，不能判讀染色照片；請用上面的快捷按鈕或直接點格子填。' : ''}選這一次塗牙菌斑顯示劑後拍的口內照片（可以一次選多張：正面、左右側、上下咬合面）。AI 只填照片看得到、而且還空著的格子，填入的是草稿（虛線框）；照片看不到的部位請自己補。</span>
+    ${a ? `<div class="aiRes">上次 AI 判讀：${esc((a.at || '').replace('T', ' ').slice(0, 16))}，${a.photos} 張照片，填了 ${a.filled} 格${a.skipped ? `；其中 ${a.skipped} 張 AI 認為不是染色後的口內照片` : ''}</div>
+      ${a.notes && a.notes.length ? `<details><summary>AI 的說明</summary>${a.notes.map(esc).join('<br>')}</details>` : ''}` : ''}
+  </div>`;
+}
+async function shrinkPhoto(file){
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.85);
+}
+async function aiPlaque(fileList){
+  const files = [...(fileList || [])];
+  const input = document.getElementById('plaquePhotos'); if (input) input.value = '';
+  if (!files.length || aiBusy || !course) return;
+  if (files.length > 8) { alert('一次最多選 8 張照片。'); return; }
+  if (noAi()) { alert(NO_AI_TEXT); return; }
+  if (!await aiConsent('牙菌斑染色照片')) return;
+  const k = plaqueIdx, key = course.key;
+  aiBusy = 'plaque'; draw();
+  try {
+    const images = [];
+    for (const f of files) images.push(await shrinkPhoto(f));
+    const j = await api('/api/ai/plaque?key=' + encodeURIComponent(key), { body: { images } });
+    if (!course || course.key !== key) return;
+    // Several photos may show the same site: stained in any of them counts as stained.
+    const got = {};
+    for (const ph of j.photos || []) for (const [t, sites] of Object.entries(ph.teeth || {})) for (const [s, v] of Object.entries(sites)) {
+      const id = t + '|' + s; got[id] = Math.max(got[id] == null ? 0 : got[id], v);
+    }
+    const rec = S.plaque[k];
+    if (locked(plSec(k))) { alert('這一次的牙菌斑紀錄已鎖定，沒有填入。'); return; }
+    let filled = 0;
+    for (const [id, v] of Object.entries(got)) {
+      const [ts, s] = id.split('|'), t = +ts;
+      if (!ALL.includes(t) || !present(t)) continue;
+      const side = s.endsWith('B') ? 'b' : 'l';
+      const i = s.length === 1 ? 1 : (rightSide(t) ? (s[0] === 'M' ? 2 : 0) : (s[0] === 'M' ? 0 : 2));
+      if (plOf(k, t, side)[i] != null) continue;    // never overwrite what someone entered
+      setPl(k, t, side, i, v, true); filled++;    // a draft like any other pre-fill
+    }
+    const photos = j.photos || [];
+    rec.ai = { at: nowLocal(), photos: files.length, filled, skipped: photos.filter(p => p.photoOk === false).length,
+               notes: photos.map((p, n) => `第 ${n + 1} 張${p.view ? '（' + p.view + '）' : ''}：${p.note || ''}`) };
+    save();
+  } catch (e) { alert('AI 判讀沒有完成：' + e.message); }
+  finally { aiBusy = ''; if (course) draw(); }
+}
+
 // ---- output: the sheets that would be attached, drawn in the official layout ----
 function outPanel(){
+  const u = unconfirmed(), dis = u.length ? 'disabled' : '';
   return `<div class="card"><div class="hint" style="margin-bottom:8px">這是填好後要附到病歷的兩張圖，版面照官方「牙周病檢查紀錄表（版本B）」和「牙菌斑控制紀錄表」排，方便審查醫師閱讀。${API && course ? '確認沒問題後按最下面的「完成」：圖會存起來，下次執行健保附件工具時出現在這個療程 91022C／91023C 那次就診的審核頁面，確認後上傳到 Cooper。' : ''}</div>
+    ${u.length ? `<div class="lockBar hasDraft"><span>還不能完成或下載（預覽上印著「草稿」）：${u.map(esc).join('；')}。請到各頁核對後按「醫師確認並鎖定」。</span></div>` : ''}
     <canvas class="out" id="sheet1" width="1600" height="2140"></canvas>
     <canvas class="out" id="sheet2" width="1600" height="2140"></canvas>
-    <div class="bar">${API && course ? '<button class="primary" onclick="finish()">完成，交給健保附件工具上傳</button>' : ''}<button onclick="dl('sheet1','牙周病檢查紀錄表')">下載第 1 張</button><button onclick="dl('sheet2','牙菌斑控制紀錄表')">下載第 2 張</button></div></div>`;
+    <div class="bar">${API && course ? `<button class="primary" ${dis} onclick="finish()">完成，交給健保附件工具上傳</button>` : ''}<button ${dis} onclick="dl('sheet1','牙周病檢查紀錄表')">下載第 1 張</button><button ${dis} onclick="dl('sheet2','牙菌斑控制紀錄表')">下載第 2 張</button></div></div>`;
 }
-function dl(id, name){ const a = document.createElement('a'); a.href = document.getElementById(id).toDataURL('image/jpeg', 0.92); a.download = `${S.patient.name}_${name}.jpg`; a.click(); }
+function dl(id, name){ if (unconfirmed().length) return; const a = document.createElement('a'); a.href = document.getElementById(id).toDataURL('image/jpeg', 0.92); a.download = `${S.patient.name}_${name}.jpg`; a.click(); }
 function rocDate(iso){ if (!iso) return ''; const [y, m, d] = iso.split('-'); return `${+y - 1911}.${m}.${d}`; }
 
 function drawSheets(){
@@ -506,7 +835,7 @@ function drawSheets(){
     box(M, y, LBL, h, '#ddd'); text(label, M + LBL / 2, y + h / 2, 17, {bold:true});
     teeth.forEach((t, ti) => {
       const x0 = M + LBL + ti * 3 * CW, st = status(t);
-      if (st !== 'ok') { box(x0, y, 3 * CW, h, '#f1f1f1'); if (st === 'implant') text('植牙', x0 + 1.5 * CW, y + h / 2, 16); else { g.beginPath(); g.moveTo(x0, y); g.lineTo(x0 + 3 * CW, y + h); g.moveTo(x0 + 3 * CW, y); g.lineTo(x0, y + h); g.stroke(); } return; }
+      if (st !== 'ok') { box(x0, y, 3 * CW, h, '#f1f1f1'); if (st !== 'missing') text(statusName(st), x0 + 1.5 * CW, y + h / 2, 16); else { g.beginPath(); g.moveTo(x0, y); g.lineTo(x0 + 3 * CW, y + h); g.moveTo(x0 + 3 * CW, y); g.lineTo(x0, y + h); g.stroke(); } return; }
       [0,1,2].forEach(i => { box(x0 + i * CW, y, CW, h); const v = values(t)[i]; if (v != null) text(String(v), x0 + i * CW + CW / 2, y + h / 2, 20, {bold: opt.bold && opt.bold(v), color: opt.color ? opt.color(v) : '#111'}); });
       g.lineWidth = 2; g.strokeRect(x0 + .5, y + .5, 3 * CW, h); g.lineWidth = 1;
     });
@@ -561,6 +890,13 @@ function drawSheets(){
     y = toothRow(y, 38, 'Tooth', LOWER, t => String(t));
     y = cellRow(y, 44, 'Buccal', LOWER, pv('b')) + 44;
   });
+  // Not confirmed yet: both previews say so across the page, and cannot be finished or downloaded.
+  if (unconfirmed().length) for (const id of ['sheet1', 'sheet2']) {
+    const c = document.getElementById(id).getContext('2d');
+    c.save(); c.translate(W / 2, 1070); c.rotate(-Math.PI / 6);
+    c.font = 'bold 150px "Microsoft JhengHei", sans-serif'; c.fillStyle = 'rgba(200,0,0,.18)'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText('草稿　未經醫師確認', 0, 0); c.restore();
+  }
 }
 
 // ---- clinic mode: patient list, saving to the shared folder, pano, finishing ----
@@ -591,6 +927,7 @@ async function loadCourses(fresh){
   try {
     const j = await api('/api/courses' + (fresh ? '?fresh=1' : ''));
     courses = j.courses || [];
+    if (!aiInfo) { try { aiInfo = await api('/api/ai/info'); } catch(e){} }
     hint.textContent = `最近的療程 ${courses.length} 個。填表內容存在 ${j.store}` + (j.storeLocal ? '（連不到共用資料夾，暫存在這台電腦）' : '');
     const docs = [...new Set(courses.map(c => c.doctor || '（未填醫師）'))].sort();
     const sel = document.getElementById('docSel');
@@ -605,21 +942,91 @@ function statusChips(c){
   const chip = (t, k) => `<span class="chip ${k || ''}">${t}</span>`;
   if (!s) return chip('還沒開始');
   if (s.broken) return chip('存檔讀不懂', 'part');
-  let h = s.finishedAt ? chip('已完成 ' + shortTime(s.finishedAt).slice(0, 10), 'ok') : '';
+  const when = s.finishedAt ? shortTime(s.finishedAt).slice(0, 10) : '';
+  let h = s.finishedAt ? (courseDone(c) ? chip('全部完成 ' + when, 'ok') : chip('第一階段已完成 ' + when, 'part')) : '';
   if (sm) {
     const part = (n, all) => n >= all && all ? 'ok' : (n ? 'part' : '');
     h += chip(`術前 ${sm.preFilled}/${sm.sites}`, part(sm.preFilled, sm.sites)) + chip(`術後 ${sm.postFilled}/${sm.sites}`, part(sm.postFilled, sm.sites)) + chip(`牙菌斑 ${sm.plaqueDone} 次`, sm.plaqueDone >= 2 ? 'ok' : (sm.plaqueDone ? 'part' : ''));
+    if (sm.drafts) h += chip(`📝 草稿 ${sm.drafts} 格待醫師確認`, 'part');
   }
-  return h;
+  return h + (batchMsg[c.key] ? `<div class="hint">${esc(batchMsg[c.key])}</div>` : '');
+}
+
+// ---- batch: AI draft for many patients at once (the slow part runs unattended) ----
+// For each ticked course: the pano is read by the AI (cached per film, so a
+// second run costs nothing), the tooth mask and pre-op draft are applied, and
+// the first plaque record gets the risk-zone draft if it is still empty.
+// Post-op values are never touched. Locked parts are left alone. Everything
+// filled is a draft until the dentist opens the patient, checks and locks.
+let batchSel = new Set(), batchRunning = false, batchMsg = {};
+function listRows(){
+  const doc = document.getElementById('docSel').value, only = document.getElementById('onlyOpen').checked, find = document.getElementById('findBox').value.trim();
+  return courses.filter(c => (!doc || (c.doctor || '（未填醫師）') === doc) && (!only || !courseDone(c)) && (!find || c.name.includes(find) || c.pid.includes(find)))
+    .sort((a, b) => lastDate(b).localeCompare(lastDate(a)));
+}
+function selectAll(on){ batchSel = new Set(on ? listRows().map(c => c.key) : []); drawList(); }
+function toggleSel(key, on){ if (on) batchSel.add(key); else batchSel.delete(key); drawList(); }
+async function batchDraft(){
+  if (batchRunning) return;
+  if (noAi()) { alert(NO_AI_TEXT); return; }
+  const keys = listRows().map(c => c.key).filter(k => batchSel.has(k));
+  if (!keys.length) { alert('請先勾選要處理的病患（表頭的勾選框可以全選目前清單）。'); return; }
+  let info = {}; try { info = await api('/api/ai/info'); } catch(e){}
+  const who = (info.label || '設定的 AI 服務') + (info.model ? `（${info.model}）` : '');
+  if (!confirm(`幫勾選的 ${keys.length} 位病患產生草稿：\n\n・每位的環口片送到 ${who} 判讀（已判讀過的片子不會重複收費），每位約半分鐘。\n・術前囊袋：遮起缺牙、植牙、殘根、阻生齒，空格依骨吸收分級預填草稿。\n・第 1 次牙菌斑：還沒有資料的話，依風險區預填草稿。\n・術後囊袋不會填；已鎖定的部分不會動。\n・所有預填的格子都是草稿，要醫師逐位打開核對、修改後按「醫師確認並鎖定」。\n\n提醒：${AI_REF_TEXT}\n\n處理時請不要關掉這個頁面。要開始嗎？`)) return;
+  aiAsked = true;
+  batchRunning = true; drawList();
+  const keepS = S, keepCourse = course;
+  let ok = 0, fail = 0;
+  try {
+    for (const [n, key] of keys.entries()) {
+      batchMsg[key] = `🤖 處理中（${n + 1}/${keys.length}）…`; drawList();
+      try { batchMsg[key] = await batchOne(key); ok++; } catch (e) { batchMsg[key] = '沒有完成：' + e.message; fail++; }
+      drawList();
+    }
+  } finally { S = keepS; course = keepCourse; batchRunning = false; }
+  await loadCourses(false);
+  alert(`批次完成：${ok} 位產生草稿${fail ? `，${fail} 位沒有完成（看清單上的說明）` : ''}。\n\n請醫師逐位打開，對照探診結果修改虛線框的草稿，再按「醫師確認並鎖定」。`);
+}
+async function batchOne(key){
+  const j = await api('/api/record?key=' + encodeURIComponent(key));
+  course = j.course; const rec = j.record;
+  S = rec && rec.state ? normalize(rec.state) : blank();
+  if (!rec) prefill();
+  S.patient = { name: course.name, chart: course.pid, id: '', sex: course.sex, age: course.age };
+  const notes = [];
+  if (locked('pre')) notes.push('術前已鎖定，沒有動');
+  else {
+    try {
+      const a = await api('/api/ai/pano?key=' + encodeURIComponent(key), { body: {} });
+      const r = applyPanoDraft(Object.assign(a.reading, { panoDate: a.panoDate }));
+      notes.push(`術前預填 ${r.filled} 格` + (r.changed.length ? `，牙位 ${r.changed.join('、')}` : ''));
+    } catch (e) { notes.push('環口片沒有判讀：' + e.message); }
+  }
+  if (!locked('pl0') && !secHasData('pl0')) notes.push(`第 1 次牙菌斑預填 ${plaqueRiskDraft(0)} 格`);
+  await api('/api/record?key=' + encodeURIComponent(key), { body: { stateText: stateText(), summary: summaryOf(), baseSavedAt: rec ? rec.savedAt : '' } });
+  return '✓ ' + notes.join('；') + (Object.values(S.draft).some(a => a.length) ? '（草稿，待醫師確認）' : '');
+}
+// Finished for good: the sheets were made with the post-treatment chart
+// complete and at least two plaque records. 完成 pressed after stage 1 only
+// (so stage 2 can be claimed) leaves the course on the to-do list.
+function courseDone(c){
+  const s = c.status; if (!s || !s.finishedAt) return false;
+  const f = s.finishedSummary || s.summary || {};
+  return f.sites > 0 && f.postFilled >= f.sites && f.plaqueDone >= 2 && !(s.savedAt > s.finishedAt);
 }
 function drawList(){
-  const doc = document.getElementById('docSel').value, only = document.getElementById('onlyOpen').checked, find = document.getElementById('findBox').value.trim();
-  const rows = courses.filter(c => (!doc || (c.doctor || '（未填醫師）') === doc) && (!only || !(c.status && c.status.finishedAt)) && (!find || c.name.includes(find) || c.pid.includes(find)))
-    .sort((a, b) => lastDate(b).localeCompare(lastDate(a)));
+  const rows = listRows(), dis = batchRunning ? 'disabled' : '';
+  const nSel = rows.filter(c => batchSel.has(c.key)).length;
+  const all = document.getElementById('selAll');
+  all.checked = rows.length > 0 && nSel === rows.length; all.disabled = batchRunning;
+  const bb = document.getElementById('batchBtn');
+  bb.disabled = batchRunning || noAi(); bb.textContent = batchRunning ? '🤖 批次處理中…' : noAi() ? '🤖 批次 AI 產生草稿（沒有使用 AI，不能用）' : `🤖 批次 AI 產生草稿（已勾 ${nSel} 位）`;
+  if (noAi()) bb.title = NO_AI_TEXT;
   document.getElementById('courseRows').innerHTML = rows.map(c =>
-    `<tr class="row" onclick="openCourse('${c.key}')"><td><b>${esc(c.name)}</b><br><span class="hint">${esc(c.pid)}　${esc(c.sex)} ${c.age == null ? '' : c.age + ' 歲'}</span></td>` +
+    `<tr class="row" onclick="${batchRunning ? '' : `openCourse('${c.key}')`}"><td onclick="event.stopPropagation()"><input type="checkbox" ${dis} ${batchSel.has(c.key) ? 'checked' : ''} onchange="toggleSel('${c.key}',this.checked)"></td><td><b>${esc(c.name)}</b><br><span class="hint">${esc(c.pid)}　${esc(c.sex)} ${c.age == null ? '' : c.age + ' 歲'}</span></td>` +
     `<td>${c.visits.map(v => `<span class="chip">${v.codes.join('+')} ${v.date}</span>`).join('')}</td><td>${statusChips(c)}</td><td>${esc(c.doctor)}</td></tr>`).join('')
-    || '<tr><td colspan="4" class="hint">沒有符合的療程。</td></tr>';
+    || '<tr><td colspan="5" class="hint">沒有符合的療程。</td></tr>';
 }
 const isoOf = disp => disp ? disp.replace(/\//g, '-') : '';
 // A new chart starts with the dates and dentist Cooper already knows.
@@ -632,6 +1039,7 @@ function prefill(){
   if (v3) { S.exam.post.date = isoOf(v3.date); S.exam.post.doctor = dr; }
 }
 async function openCourse(key){
+  if (batchRunning) { alert('批次處理中，等處理完再打開病患。'); return; }
   try {
     if (saving) await saving.catch(() => {});
     const j = await api('/api/record?key=' + encodeURIComponent(key));
@@ -648,7 +1056,7 @@ async function openCourse(key){
       if (!rec) prefill();
     }
     S.patient = { name: course.name, chart: course.pid, id: course.idNo || '', sex: course.sex, age: course.age };
-    tab = 'pre'; plaqueIdx = 0;
+    tab = 'pre'; plaqueIdx = 0; postSel.clear();
     document.getElementById('listView').classList.add('hide');
     for (const id of ['formView', 'backBtn', 'ptBar']) document.getElementById(id).classList.remove('hide');
     const fin = finishedAt ? `這份表已在 ${shortTime(finishedAt)} 按過「完成」。之後再修改的話，記得到「④ 預覽輸出表單」重新按一次完成，附件工具才會用新的內容。` : '';
@@ -663,7 +1071,7 @@ function openNew(){
   const raw = document.getElementById('newPid').value.replace(/\D/g, '');
   if (!raw) { alert('請輸入病歷號'); return; }
   const pid = raw.padStart(9, '0');
-  const open = courses.find(c => c.pid === pid && !(c.status && c.status.finishedAt));
+  const open = courses.find(c => c.pid === pid && !courseDone(c));
   if (open) { openCourse(open.key); return; }
   const d = new Date(), roc = String(d.getFullYear() - 1911).padStart(3, '0') + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
   openCourse(pid + '_' + roc);
@@ -672,7 +1080,8 @@ function summaryOf(){
   const c = calc();
   const plaque = [0, 1, 2].map(k => { const p = plaqueScore(k); return { date: S.plaque[k].date, recorded: p.recorded, score: p.score }; });
   return { preFilled: c.preFilled, postFilled: c.postFilled, sites: c.sites, total: c.total, deep: c.deep, improved: c.improved, rate: c.rate,
-           plaqueDone: plaque.filter(p => p.recorded > 0).length, plaque, preDate: S.exam.pre.date, postDate: S.exam.post.date, doctor: S.exam.pre.doctor || S.exam.post.doctor };
+           plaqueDone: plaque.filter(p => p.recorded > 0).length, plaque, preDate: S.exam.pre.date, postDate: S.exam.post.date, doctor: S.exam.pre.doctor || S.exam.post.doctor,
+           drafts: Object.values(S.draft).reduce((a, x) => a + x.length, 0), locked: Object.keys(SECS).filter(locked) };
 }
 function failSave(e, key){
   dirty = true;
@@ -682,7 +1091,7 @@ function failSave(e, key){
 }
 async function saveNow(){
   saveTimer = null;
-  if (!API || !course || saveBlocked || !dirty) return;
+  if (!API || !course || saveBlocked || !dirty || batchRunning) return;    // the batch saves its own charts
   // One request at a time: a second one would carry an out-of-date baseSavedAt
   // and be mistaken for another PC's change.
   if (saving) { await saving.catch(() => {}); return saveNow(); }
@@ -699,7 +1108,7 @@ async function saveNow(){
   } catch (e) { if (course && course.key === key) failSave(e, key); }
   finally { saving = null; }
 }
-window.addEventListener('beforeunload', ev => { if (dirty || saving || saveTimer) { ev.preventDefault(); ev.returnValue = ''; } });
+window.addEventListener('beforeunload', ev => { if (dirty || saving || saveTimer || batchRunning) { ev.preventDefault(); ev.returnValue = ''; } });
 
 let panoUrl = '';
 async function loadPano(){
@@ -730,6 +1139,8 @@ function zoomClick(ev){ const z = document.getElementById('zoom'); if (ev.target
 document.addEventListener('keydown', ev => { if (ev.key === 'Escape') document.getElementById('zoom').className = 'hide'; });
 
 async function finish(){
+  const u = unconfirmed();
+  if (u.length) { alert('還不能完成：\n\n・' + u.join('\n・') + '\n\n請到各頁核對後按「醫師確認並鎖定」。'); return; }
   const w = warnings();
   if (w.length && !confirm('這份紀錄目前有以下狀況：\n\n・' + w.join('\n・') + '\n\n還是要完成嗎？')) return;
   drawSheets();

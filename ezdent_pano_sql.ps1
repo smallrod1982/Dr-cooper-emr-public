@@ -39,15 +39,31 @@
 . "$PSScriptRoot\dicomlib.ps1"
 
 . "$PSScriptRoot\site_config.ps1"
+# Host and image folder are not built in (2026-11-30): the host comes from
+# EzDent-i's own VTDBConfig.ini on this PC (or the setting), the image folder
+# is looked for when first needed (site_config.ps1, Get-EzDentFilesLocation).
 $script:EzDentDbHost = $script:Site.EzDentHost
-$script:EzDentPsqlPath = "C:\PostgreSQL\9.2\bin\psql.exe"
+$script:EzDentDbPort = $script:Site.EzDentPort
+# psql.exe: only on the database host (any PostgreSQL version folder).
+$script:EzDentPsqlPath = @(@('C:\PostgreSQL', "$env:ProgramFiles\PostgreSQL", "${env:ProgramFiles(x86)}\PostgreSQL") |
+    Where-Object { $_ -and (Test-Path -LiteralPath $_) } |
+    ForEach-Object { Get-ChildItem -LiteralPath $_ -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending } |
+    ForEach-Object { Join-Path $_.FullName 'bin\psql.exe' } | Where-Object { Test-Path -LiteralPath $_ }) + 'psql.exe' | Select-Object -First 1
 
-# Local path on the database host; from any other PC, the same folder through
-# that host's "D" share.
-$script:EzDentLocalFilesRoot = "D:\VATECH\Common\FM\FMData\Files"
-$script:EzDentFilesRoot = $script:EzDentLocalFilesRoot
-if (-not (Test-Path -LiteralPath $script:EzDentFilesRoot)) {
-    $script:EzDentFilesRoot = "\\$($script:EzDentDbHost)\D\VATECH\Common\FM\FMData\Files"
+# The image folder, or a plain-words error saying what is missing.
+function Get-EzDentFilesRoot {
+    if (-not $script:EzDentDbHost -and -not ($script:Site.EzDentFilesSetting -and $script:Site.EzDentFilesSetting -ne 'auto')) {
+        throw '這台電腦找不到 EzDent-i 的設定（沒有安裝 EzDent-i）。請在 attachment_settings.json 的 site.ezdentHost 填資料庫主機，或在「檢查這台電腦」設定。'
+    }
+    $loc = Get-EzDentFilesLocation
+    if (-not $loc.Path) { throw "找不到 EzDent-i 的影像資料夾：$($loc.Problem)。請在檔案總管開啟 \\$($script:EzDentDbHost) 用有權限的帳號登入並記住，或在「檢查這台電腦」按「自動安裝缺少的元件」自己選資料夾。" }
+    return $loc.Path
+}
+function Test-EzDentOnDbHost {
+    if (-not (Test-Path -LiteralPath $script:EzDentPsqlPath)) { return $false }
+    if ($script:EzDentDbHost -in 'localhost', '127.0.0.1', $env:COMPUTERNAME) { return $true }
+    $loc = Get-EzDentFilesLocation
+    return [bool]($loc.Path -and $loc.Path -notlike '\\*' -and $loc.How -like '*這台電腦的磁碟*')
 }
 $script:EzDentPgpassPath = Join-Path $env:APPDATA "postgresql\pgpass.conf"
 $script:EzDentPasswordFile = Join-Path $PSScriptRoot "ezdent_password.txt"
@@ -94,8 +110,7 @@ function Connect-EzDentPanoDb {
     )
 
     $localUser = Get-EzDentPgpassUser -HostName "localhost" -Database $Database
-    $onDbHost = (Test-Path -LiteralPath $script:EzDentPsqlPath) -and
-                (Test-Path -LiteralPath $script:EzDentLocalFilesRoot)
+    $onDbHost = Test-EzDentOnDbHost
     if ($UsePsql -or ($onDbHost -and $localUser)) {
         if (-not (Test-Path -LiteralPath $script:EzDentPsqlPath)) {
             throw "找不到 psql.exe（$($script:EzDentPsqlPath)）。-UsePsql 只能在資料庫主機上使用。"
@@ -106,7 +121,8 @@ function Connect-EzDentPanoDb {
         return $conn
     }
 
-    $base = "Driver={PostgreSQL Unicode};Server=$($script:EzDentDbHost);Port=5432;Database=$Database;"
+    if (-not $script:EzDentDbHost) { throw '這台電腦找不到 EzDent-i 的資料庫主機（沒有安裝 EzDent-i）。請在 attachment_settings.json 的 site.ezdentHost 填資料庫主機的位址。' }
+    $base = "Driver={PostgreSQL Unicode};Server=$($script:EzDentDbHost);Port=$($script:EzDentDbPort);Database=$Database;"
     $filePassword = Get-EzDentFilePassword
     $remoteUser = Get-EzDentPgpassUser -HostName $script:EzDentDbHost -Database $Database
     $cred = $null
@@ -117,12 +133,20 @@ function Connect-EzDentPanoDb {
     } elseif ($remoteUser) {
         # No Pwd: the driver's libpq looks it up in pgpass.conf.
         $connStr = "${base}Uid=$remoteUser;"
-    } elseif ($NoPrompt) {
-        throw "沒有 $($script:EzDentPasswordFile)，$($script:EzDentPgpassPath) 裡也沒有 $($script:EzDentDbHost) 的帳密設定。"
     } else {
-        $cred = Get-OrPromptWindowsCredential -Target "EzDentPanoDB" -DefaultUsername "ewsoft2013"
-        if (-not $cred) { throw "沒有可用的 EzDent-i 資料庫帳密（使用者取消輸入）。" }
-        $connStr = "${base}Uid=$($cred.Username);Pwd=$($cred.Password);"
+        # -NoPrompt still uses a password already saved in Credential Manager; it
+        # only must not pop the entry window. (Until 2026-11-30 it skipped the
+        # saved one too, so a PC whose password was entered through 「自動安裝」
+        # never reached EzDent-i in a run -- one easy-to-miss warning, no pano.)
+        if ($NoPrompt) {
+            try { $cred = Get-WindowsCredential -Target "EzDentPanoDB" } catch {
+                throw "這台電腦還沒有 EzDent-i 資料庫的密碼（沒有 $($script:EzDentPasswordFile)、pgpass.conf 裡沒有 $($script:EzDentDbHost)、Windows 認證管理員也沒有 EzDentPanoDB）。"
+            }
+        } else {
+            $cred = Get-OrPromptWindowsCredential -Target "EzDentPanoDB" -DefaultUsername "postgres"
+            if (-not $cred) { throw "沒有可用的 EzDent-i 資料庫帳密（使用者取消輸入）。" }
+        }
+        $connStr = "${base}Uid=$($cred.Username);Pwd=$(Format-EzDentOdbcValue $cred.Password);"
     }
     $odbc = New-Object System.Data.Odbc.OdbcConnection($connStr)
     $odbc.ConnectionTimeout = 10
@@ -193,9 +217,17 @@ function Get-EzDentPanoImages {
     $id = $PatientID.Trim()
     if ($id -notmatch '^[0-9]{1,12}$') { throw "病歷編號格式不正確（只接受數字）。" }
 
+    # Two kinds of film are stored as 'Panorama' (clinic, 2026-11-28): a real
+    # panoramic exposure ("Standard" on the film), and an "Auto Pano" that
+    # EzDent-i rebuilds from a CT scan. Nothing names the kind -- img_mode is
+    # 'Standard' for both and the DICOM header has no description -- but the
+    # rebuilt one has no dose of its own: img_dose = 0 (and the CT's 94 kVp),
+    # where a real exposure has a dose and 69-74 kVp. Checked on all 1,958
+    # films of 2026: 514 with dose 0, every one at 94 kVp.
     $sql = @"
 SELECT i.img_id, i.img_filename,
-       to_char(i.img_acquisition_datetime, 'YYYYMMDDHH24MISS') AS acquired
+       to_char(i.img_acquisition_datetime, 'YYYYMMDDHH24MISS') AS acquired,
+       CASE WHEN i.img_dose = 0 THEN 1 ELSE 0 END AS auto_pano
 FROM e2_img i
 JOIN e2_pat p ON p.pat_id = i.pat_id
 WHERE p.pat_chartno = '$id'
@@ -208,15 +240,26 @@ ORDER BY i.img_acquisition_datetime DESC
             ImageId  = [int]$_.img_id
             FileName = $_.img_filename
             Date     = $_.acquired.Substring(0, 8)
+            AutoPano = ([string]$_.auto_pano -eq '1')
         }
     }
 }
 
+# Image ids exported by this session that are Auto Pano films (rebuilt from a
+# CT), so a caller can say so next to the file.
+$script:EzDentAutoPanoIds = [System.Collections.Generic.HashSet[int]]::new()
+function Get-EzDentPanoKindNote {
+    param([string[]]$Files)
+    foreach ($f in @($Files)) { if ($f -match '_E(\d+)\.jpg$' -and $script:EzDentAutoPanoIds.Contains([int]$Matches[1])) { return '⚠ 這張是 Auto Pano（從 CT 轉出來的環口片），那一天沒有真正拍的 Standard 環口片，請確認能不能用' } }
+    return ''
+}
+
 # Returns the full path of an image file, or $null if no Sub folder has it.
 function Find-EzDentImageFile {
-    param([Parameter(Mandatory)][string]$FileName, [string]$FilesRoot = $script:EzDentFilesRoot)
+    param([Parameter(Mandatory)][string]$FileName, [string]$FilesRoot)
 
     if ($FileName -ne [IO.Path]::GetFileName($FileName)) { return $null }
+    if (-not $FilesRoot) { $FilesRoot = Get-EzDentFilesRoot }
     if (-not (Test-Path -LiteralPath $FilesRoot)) {
         throw "讀不到 EzDent-i 影像資料夾：$FilesRoot（請確認網路分享與存取權限）。"
     }
@@ -246,7 +289,7 @@ function Export-VisitPanoSql {
         [Parameter(Mandatory)][string]$OutDir,
         [string]$NamePrefix,
         [switch]$AllowOlder,
-        [string]$FilesRoot = $script:EzDentFilesRoot
+        [string]$FilesRoot    # default: Get-EzDentFilesRoot, looked up when a film is actually needed
     )
 
     $images = @(Get-EzDentPanoImages -Conn $Conn -PatientID $PatientID)
@@ -258,6 +301,12 @@ function Export-VisitPanoSql {
         $selected = @($images | Where-Object { $_.Date -eq $pick.Date })
     }
     if ($selected.Count -eq 0) { return @() }
+    # Both kinds on that day: only the real exposure is evidence (clinic,
+    # 2026-11-28). A day with nothing but Auto Pano films still returns them,
+    # flagged through Get-EzDentPanoKindNote.
+    $real = @($selected | Where-Object { -not $_.AutoPano })
+    if ($real.Count -gt 0) { $selected = $real }
+    foreach ($img in $selected) { if ($img.AutoPano) { [void]$script:EzDentAutoPanoIds.Add($img.ImageId) } }
 
     if (-not (Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Force | Out-Null }
     $fullOutDir = (Resolve-Path -LiteralPath $OutDir).ProviderPath

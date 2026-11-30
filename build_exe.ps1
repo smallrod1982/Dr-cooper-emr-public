@@ -17,7 +17,10 @@ if (-not $csc) { throw "找不到 .NET Framework 4 的 C# 編譯器（csc.exe）
 
 $src = "$PSScriptRoot\launcher\AttachmentTool.cs"
 $out = "$PSScriptRoot\健保附件工具.exe"
-& $csc /nologo /target:winexe /platform:anycpu /codepage:65001 /optimize+ "/out:$out" /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll $src
+# The icon (launcher\app.ico, drawn by launcher\make_icon.ps1).
+$ico = "$PSScriptRoot\launcher\app.ico"
+$icoArg = @(if (Test-Path -LiteralPath $ico) { "/win32icon:$ico" })
+& $csc /nologo /target:winexe /platform:anycpu /codepage:65001 /optimize+ "/out:$out" @icoArg /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll $src
 if ($LASTEXITCODE -ne 0) { throw "編譯失敗（csc 結束代碼 $LASTEXITCODE）。" }
 Write-Host "已產生：$out（$((Get-Item -LiteralPath $out).Length) bytes）"
 
@@ -28,6 +31,7 @@ if ($DesktopShortcut) {
     $s.TargetPath = $out
     $s.WorkingDirectory = $PSScriptRoot
     $s.Description = '找出缺 X 光片／照片的就診，確認後寫入 Cooper'
+    $s.IconLocation = "$out,0"
     $s.Save()
     Write-Host "已在桌面建立捷徑：$lnk"
 }

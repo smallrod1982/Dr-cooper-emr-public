@@ -19,9 +19,14 @@
 # -Voice hsiaochen  needs the `edge-tts` command (zh-TW-HsiaoChenNeural)
 # -Voice local      the Windows voice installed on this PC (a stand-in)
 # -Voice auto       hsiaochen when edge-tts is installed, otherwise local
-# Output: video\健保附件工具_使用教學.mp4
+# -Video main       the assistants' video: video\健保附件工具_使用教學.mp4
+# -Video perio      the doctors' video on the 牙周病統合治療 form (AI drafts,
+#                   locking, post-op tools): video\牙周填表_醫師教學.mp4. Its
+#                   pictures come from docs\perio_guide_hook.js (made-up
+#                   patients, a drawn placeholder pano, a fixed AI reading).
 
 param(
+    [ValidateSet('main', 'perio')][string]$Video = 'main',
     [ValidateSet('auto', 'hsiaochen', 'local')][string]$Voice = 'auto',
     [string]$LocalVoice = 'Microsoft Hanhan Desktop',
     [int]$Port = 8799,
@@ -96,7 +101,7 @@ $scenes = @(
         '點任何一張圖，或按上方的「開始看大圖」，就進入*大圖檢視*。',
         '右邊是這張圖的說明，下面是同一次就診的其他圖。') },
     @{ Chapter = '大圖檢視'; Kind = 'page'; State = 'viewer2'; Beats = @(
-        '用鍵盤的*左右鍵*換張。按 *Enter* 是確認，按 *N* 是配對有誤。',
+        '用鍵盤的*左右鍵*換張。按 *Enter* 是確認，按 *Delete* 是配對有誤。片子方向不對時，按 *4* 順時鐘旋轉、按 *6* 水平翻轉。',
         '按完會自動跳到下一張還沒看的。全部看完，按 *Esc* 回到清單。') },
     @{ Chapter = '找圖規則'; Kind = 'card'; Title = '程式照診所的規定找圖'; Lines = @('拔牙類：根尖片，或環口片', '根管治療：術前、術後的根尖片', '橡皮障：當天的口內照片，要拍到健保卡', '牙周病：全口根尖片片套或環口片，加三張記錄表'); Beats = @(
         '程式是照診所的規定找圖。拔牙類找*根尖片或環口片*，根管治療要*術前和術後*的根尖片。',
@@ -108,7 +113,7 @@ $scenes = @(
         '牙周的記錄表，拍完留在相機資料夾就好，*不用改檔名*。',
         '程式會讀表單上的姓名、身分證字號和病歷號碼。*兩項資料*都對得上才算確定，只對上姓名的，會標出來請你核對。') },
     @{ Chapter = '自己選檔案'; Kind = 'page'; State = 'pick'; Beats = @(
-        '如果程式找到的都不對，或是根本沒找到，先選好種類，再按「自己選檔案」。',
+        '如果程式找到的都不對，或是根本沒找到，按「自己選檔案」。不用選種類，程式會判斷要掛在哪個代碼。',
         '電腦會跳出視窗，讓你從資料夾裡挑檔案。') },
     @{ Chapter = '自己選檔案'; Kind = 'page'; State = 'picked'; Beats = @(
         '挑好的圖會出現在這次就診的卡片裡，並且標成「人工選的」。它一樣要*按上傳*，才會寫進 Cooper。') },
@@ -159,7 +164,8 @@ $scenes = @(
         '資料如果還有缺，例如部位沒填完、改善率不到，切到這一頁時會*跳出提醒*。') },
     @{ Chapter = '輸出表單'; Kind = 'page'; State = 'pf_finish'; Beats = @(
         '確認沒問題，就按「完成，交給健保附件工具上傳」。',
-        '下次執行健保附件工具時，這兩張表會自動出現在*第三階段那次就診*的審核頁面，因為是打字產生的，*不用再核對身分*，確認後就跟 X 光片一起上傳。',
+        '下次執行健保附件工具時，這兩張表會自動出現在*第二、第三階段那次就診*的審核頁面，因為是打字產生的，*不用再核對身分*，確認後就跟 X 光片一起上傳。',
+        '第一階段填完術前囊袋和第一次牙菌斑，*當天就先按一次完成*，第二階段才附得上；第三階段填完術後的部分，再按一次。',
         '之後如果又修改，記得再按一次完成。') },
     @{ Chapter = '換電腦與排除問題'; Kind = 'launcher'; Shot = 'launcher_check.png'; Boxes = @(, @(630, 60, 178, 34)); Beats = @(
         '換一台電腦使用，或是程式出現錯誤的時候，按「檢查這台電腦的設定」。',
@@ -169,21 +175,102 @@ $scenes = @(
         '以上就是健保附件工具的使用方式。') }
 )
 
+# The doctors' video. Same rule as docs\perio_guide.html: AI reads film facts
+# only, every pre-fill is a draft, nothing is finished until the doctor locks it.
+if ($Video -eq 'perio') { $scenes = @(
+    @{ Chapter = '簡介'; Kind = 'card'; Title = '牙周病統合治療　填表教學'; Sub = '給醫師看的操作說明'; Lines = @(); Beats = @(
+        '這支影片介紹*牙周病統合治療*的填表頁面：怎麼用 AI 初稿少打字，同時讓每個數字都是*實際檢查*的結果。') },
+    @{ Chapter = '簡介'; Kind = 'card'; Title = '先記住三件事'; Lines = @('AI 只看環口片：牙位狀態、骨吸收分級', '預填的格子都是草稿（虛線框）', '醫師確認並鎖定後，才能完成、上傳'); Numbered = $true; Beats = @(
+        'AI 只看環口片，判讀每顆牙是*正常、缺牙、植牙還是殘根*，以及近心、遠心的*骨吸收分級*。它*不會*給囊袋深度，也不會給牙菌斑。',
+        '程式依骨吸收分級預填的數字，一律是*草稿*，用虛線框標出來。',
+        '每一部分都要醫師核對後按「醫師確認並鎖定」，才能完成、交給健保附件工具上傳。') },
+    @{ Chapter = '批次產生草稿'; Kind = 'page'; State = 'pg_list'; Beats = @(
+        '在健保附件工具的視窗按「牙周病填表」，先在上面*選醫師*，下面會列出這位醫師正在做牙周病統合治療的病患。',
+        'AI 看一張片子大約要*半分鐘*，所以可以在看診前先勾選病患，或勾最上面的格子*全選*，再按「批次 AI 產生草稿」。') },
+    @{ Chapter = '批次產生草稿'; Kind = 'page'; State = 'pg_batch'; Beats = @(
+        '程式會一位一位處理：遮起缺牙和植牙，術前囊袋的空格依規則預填，第一次牙菌斑依風險區預填。',
+        '*術後囊袋不會填*，已經鎖定的部分也*不會動*。處理時不要關掉這個頁面，做完清單上會寫著每位有幾格草稿待確認。') },
+    @{ Chapter = '術前囊袋'; Kind = 'page'; State = 'pg_pre_ai'; Beats = @(
+        '打開病患，術前囊袋上方是 AI 的區塊。沒跑過批次的，也可以在這裡按「AI 判讀並產生初稿」。',
+        '環口片會送到審核頁面「設定」裡選的 AI 服務，送出前會先跟你確認。判讀結果和預填了幾格，會寫在按鈕下面。') },
+    @{ Chapter = '術前囊袋'; Kind = 'card'; Title = '草稿的預填規則'; Lines = @('沒有骨吸收：中間 2 mm、鄰接面 3 mm', '輕度：中間 3 mm、鄰接面 4 mm', '中度：5 mm', '重度：中間 6 mm、鄰接面 7 mm'); Beats = @(
+        '預填的規則是固定的：沒有骨吸收，中間 2 毫米、鄰接面 3 毫米；輕度 3 和 4；中度 5；重度 6 和 7。',
+        '鄰接面看*那一側*的骨吸收，中間取兩側比較輕的那一級。這只是讓你*少打字*的起點，不是診斷。') },
+    @{ Chapter = '術前囊袋'; Kind = 'page'; State = 'pg_pre_edit'; Beats = @(
+        '接著照探診結果修改。游標放在格子上直接按數字，打過的格子*虛線就消失*，代表這是醫師輸入的實測值。',
+        '量到的數字跟草稿一樣，也可以再打一次，這樣就分得清哪些是*真的量過*的。') },
+    @{ Chapter = '術前囊袋'; Kind = 'page'; State = 'pg_pre_lock'; Beats = @(
+        '核對完，確認上面的檢查日期和醫師，按「醫師確認並鎖定」。',
+        '如果還有沒改過的草稿，確認視窗會*提醒有幾格*，按確定就當成實測值，鎖定紀錄上也會寫出來。要修改，按「解除鎖定修改」。') },
+    @{ Chapter = '牙菌斑'; Kind = 'page'; State = 'pg_plaque'; Beats = @(
+        '牙菌斑顯示表的缺牙和植牙，跟囊袋表*自動同步*。先選第幾次，填日期和醫師。',
+        '上方有快捷按鈕：「全部設為 0」、「全部設為 1」，或是「依風險區預填草稿」，把大臼齒、下顎前牙舌側，和骨吸收中度以上那一側的鄰接面設為 1。',
+        '也可以按「AI 判讀染色照片」，一次選*最多八張*染色後拍的口內照片。AI 只填照片看得到、而且還空著的格子。',
+        '填進去的一樣是草稿。對照染色結果改好，再按「醫師確認並鎖定」。') },
+    @{ Chapter = '術後囊袋'; Kind = 'page'; State = 'pg_post'; Beats = @(
+        '術後囊袋沒有 AI。按「產生術後編輯底稿」，會把術前的數值複製到術後空著的格子，等於*沒有改善*的起點。',
+        '探診後只改有變化的點。好幾顆牙一樣時，點牙位號碼選取，再按上面的數字，六個點一次設好；這是*實測值*，不是草稿。') },
+    @{ Chapter = '術後囊袋'; Kind = 'page'; State = 'pg_post'; Beats = @(
+        '下面的進度條會即時算出：術前 5 毫米以上的牙，術後有幾顆至少一個點改善 2 毫米以上。第三階段要達到 *70%*。') },
+    @{ Chapter = '術後囊袋'; Kind = 'card'; Title = '為什麼沒有「健康預設值」'; Lines = @('第三階段的給付看術後改善率', '預設成健康值，等於替病人產生改善', '改善的數字一定要醫師實際量'); Beats = @(
+        '你可能會想，術後能不能直接預設成健康的 2、3 毫米？這個功能*刻意不做*。',
+        '第三階段的健保給付看的就是改善率，預設成健康值，等於讓程式替病人*產生改善*。所以底稿只複製術前，改善的數字一定要醫師*實際量*了再填。') },
+    @{ Chapter = '完成與上傳'; Kind = 'page'; State = 'pg_out_draft'; Beats = @(
+        '到「預覽輸出表單」，會產生牙周病檢查紀錄表和牙菌斑控制紀錄表。',
+        '還有草稿或沒鎖定的部分時，表單上會印著「*草稿　未經醫師確認*」，上面列出還缺什麼，這時*不能完成*，也不能下載。') },
+    @{ Chapter = '完成與上傳'; Kind = 'page'; State = 'pg_out_ready'; Beats = @(
+        '每一部分都鎖定之後，浮水印就消失了，按「完成，交給健保附件工具上傳」。') },
+    @{ Chapter = '完成與上傳'; Kind = 'page'; State = 'pg_finish'; Beats = @(
+        '第一階段填完術前囊袋和第一次牙菌斑，*當天就先按一次完成*，第二階段才附得上。',
+        '第三階段填完術後囊袋和術後的牙菌斑，再按一次完成。之後如果解除鎖定修改過，記得*重新鎖定、重新完成*。') },
+    @{ Chapter = '提醒'; Kind = 'card'; Title = '最後提醒'; Lines = @('AI 初稿只是起點，數字以探診為準', '虛線框的草稿，要逐格核對', '每一部分都要醫師確認並鎖定', 'AI 的準確度還在實際使用中驗證'); Numbered = $true; Beats = @(
+        '最後提醒：AI 初稿只是*少打字的起點*，數字一定以探診為準。虛線框的草稿要逐格核對，每一部分都要醫師確認並鎖定。',
+        'AI 判讀的準確度還在實際使用中驗證，發現常判錯的地方，請記下來回報。填表頁面右上角的「操作教學」，有同樣內容的圖文說明。') }
+) }
+
 # ---------------------------------------------------------------- 1. screenshots of the demo page
 # Every shot is 1920x1080 pixels; a narrower window with a bigger scale makes
 # the page's text larger (used for the perio chart, which is small print).
-function Save-PageShot([string]$state, [string]$out, [string]$url, [int]$cssWidth = 1536) {
+function Save-PageShot([string]$state, [string]$out, [string]$url, [int]$cssWidth = 1536, [int]$budget = 9000) {
     $profile = Join-Path $work 'edge_profile'
     if (-not $url) { $url = "http://localhost:$Port/#s=$state" }
     if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Force }
     $scale = [Math]::Round(1920.0 / $cssWidth, 4)
-    $r = Invoke-Tool $edge @('--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', "--user-data-dir=$profile", "--window-size=$cssWidth,$([int]($cssWidth * 9 / 16))", "--force-device-scale-factor=$scale", '--virtual-time-budget=9000', "--screenshot=$out", $url)
+    $r = Invoke-Tool $edge @('--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', "--user-data-dir=$profile", "--window-size=$cssWidth,$([int]($cssWidth * 9 / 16))", "--force-device-scale-factor=$scale", "--virtual-time-budget=$budget", "--screenshot=$out", $url)
     # The launcher can return before the browser has written the file.
     for ($i = 0; $i -lt 60 -and -not (Test-Path -LiteralPath $out); $i++) { Start-Sleep -Milliseconds 500 }
     if (-not (Test-Path -LiteralPath $out)) { throw "拍不到畫面 $state：$($r.Err)" }
     Start-Sleep -Milliseconds 300
 }
-if (-not $SkipCapture) {
+if (-not $SkipCapture -and $Video -eq 'perio') {
+    # The form with the guide's made-up server inside (docs\perio_guide_hook.js).
+    # The window is 16:9, so for the chart pages the panoramic film is hidden
+    # (p=0) to make room; f=<selector> scrolls that part into view.
+    Write-Host '拍牙周填表的示範畫面…'
+    $hook = [IO.File]::ReadAllText((Join-Path $root 'docs\perio_guide_hook.js'), [Text.Encoding]::UTF8)
+    $backend = [regex]::Match($hook, '(?s)//__BACKEND__(.*?)//__END_BACKEND__').Groups[1].Value
+    $sceneJs = [regex]::Match($hook, '(?s)//__SCENE__(.*?)//__END_SCENE__').Groups[1].Value
+    $focusJs = @'
+setTimeout(function () {
+  var h = new URLSearchParams(location.hash.slice(1));
+  if (h.get('p') === '0') { var pn = document.querySelector('.pano'); if (pn) pn.style.display = 'none'; }
+  var e = h.get('f') && document.querySelector(h.get('f'));
+  if (e) window.scrollTo(0, Math.max(0, e.getBoundingClientRect().top + window.scrollY - 220));
+}, 6000);
+'@
+    $page = [IO.File]::ReadAllText((Join-Path $root 'perio_form.html'), [Text.Encoding]::UTF8)
+    if ($page -notmatch '/\*__PERIO_API__\*/') { throw 'perio_form.html 裡找不到 /*__PERIO_API__*/' }
+    $page = $page.Replace('/*__PERIO_API__*/', $backend).Replace('</body>', "<script>`n$sceneJs`n</script>`n<script>`n$focusJs`n</script>`n</body>")
+    $perioPage = Join-Path $work 'perio_guide_demo.html'
+    [IO.File]::WriteAllText($perioPage, $page, (New-Object Text.UTF8Encoding($false)))
+    $perioUrl = 'file:///' + (($perioPage -replace '\\', '/') -replace ' ', '%20')
+    $pgShots = [ordered]@{
+        pg_list = 's=list'; pg_batch = 's=batch'; pg_pre_ai = 's=pre_ai'; pg_pre_edit = 's=pre_edit&p=0'
+        pg_pre_lock = 's=pre_lock&p=0'; pg_plaque = 's=plaque&p=0'; pg_post = 's=post&p=0'
+        pg_out_draft = 's=out_draft'; pg_out_ready = 's=out_ready'; pg_finish = 's=finish'
+    }
+    foreach ($k in $pgShots.Keys) { Save-PageShot $k (Join-Path $shots "$k.png") "$perioUrl#$($pgShots[$k])" 1280 16000; Write-Host "  $k" }
+} elseif (-not $SkipCapture) {
     Write-Host '啟動示範頁面並拍畫面…'
     $demo = Start-Process "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSScriptRoot\demo_review.ps1`"", '-Port', $Port, '-NoAutoOpen' -WindowStyle Hidden -PassThru
     try {
@@ -218,189 +305,8 @@ if (-not $SkipCapture) {
 }
 
 # ---------------------------------------------------------------- 2. frames and subtitle boxes
-# One pastel colour set per chapter, in order. Track is the unfilled part of
-# the progress line, Bar the filled part.
-$palettes = @(
-    @{ Bg = 'E7F1FA'; Tint = 'CFE2F3'; Accent = '2B7BB9'; Box = '1E3A4C'; Track = '3A5566'; Bar = '5FB3E8' },   # blue
-    @{ Bg = 'E5F4EE'; Tint = 'C8E8DB'; Accent = '1E9873'; Box = '173F38'; Track = '30574F'; Bar = '4CC9A0' },   # mint
-    @{ Bg = 'FCEBEC'; Tint = 'F5D3D7'; Accent = 'D4475E'; Box = '4A2230'; Track = '623A47'; Bar = 'F0788C' },   # pink
-    @{ Bg = 'EFEBF9'; Tint = 'DCD4F2'; Accent = '6A58CF'; Box = '2E2752'; Track = '47406B'; Bar = '9D8CF0' },   # lavender
-    @{ Bg = 'FDF2E4'; Tint = 'F7DEC0'; Accent = 'DD7A22'; Box = '4A3216'; Track = '634A2E'; Bar = 'F5A54A' },   # peach
-    @{ Bg = 'EDF4EA'; Tint = 'D4E6CE'; Accent = '4A9650'; Box = '22392A'; Track = '3A5241'; Bar = '7CC37F' }    # sage
-)
-$chapterNames = @($scenes | ForEach-Object { $_.Chapter } | Select-Object -Unique)
-function Get-Palette([string]$chapter) { $palettes[[Array]::IndexOf($chapterNames, $chapter) % $palettes.Count] }
-$hiHex = 'FFC15E'    # key words in the subtitles
-$inkHex = '1E293B'; $greyHex = '64748B'; $markHex = 'F97316'
-function ConvertTo-Color([string]$hex, [int]$a = 255) {
-    $v = [Convert]::ToInt32($hex, 16)
-    return [Drawing.Color]::FromArgb($a, ($v -shr 16) -band 255, ($v -shr 8) -band 255, $v -band 255)
-}
-function New-Brush([string]$hex, [int]$a = 255) { New-Object Drawing.SolidBrush((ConvertTo-Color $hex $a)) }
-# Pixel units, so sizes do not depend on the PC's DPI setting.
-function New-Font([float]$px, [switch]$Bold) {
-    $style = if ($Bold) { [Drawing.FontStyle]::Bold } else { [Drawing.FontStyle]::Regular }
-    New-Object Drawing.Font($fontName, $px, $style, [Drawing.GraphicsUnit]::Pixel)
-}
-# Exact widths, so coloured words can be placed one after another.
-$typo = [Drawing.StringFormat]::GenericTypographic.Clone()
-$typo.FormatFlags = $typo.FormatFlags -bor [Drawing.StringFormatFlags]::MeasureTrailingSpaces
-function Measure-Text($g, [string]$s, $f) { $g.MeasureString($s, $f, (New-Object Drawing.PointF(0, 0)), $typo).Width }
-
-function New-Bitmap([int]$w, [int]$h) {
-    $bmp = New-Object Drawing.Bitmap($w, $h, [Drawing.Imaging.PixelFormat]::Format32bppArgb)
-    $g = [Drawing.Graphics]::FromImage($bmp)
-    $g.SmoothingMode = 'AntiAlias'; $g.TextRenderingHint = 'AntiAliasGridFit'; $g.InterpolationMode = 'HighQualityBicubic'
-    return @{ Bmp = $bmp; G = $g }
-}
-function Save-Png($c, [string]$path) { $c.G.Dispose(); $c.Bmp.Save($path, [Drawing.Imaging.ImageFormat]::Png); $c.Bmp.Dispose() }
-function New-RoundRect([float]$x, [float]$y, [float]$w, [float]$h, [float]$r) {
-    $p = New-Object Drawing.Drawing2D.GraphicsPath
-    $d = $r * 2
-    $p.AddArc($x, $y, $d, $d, 180, 90); $p.AddArc($x + $w - $d, $y, $d, $d, 270, 90); $p.AddArc($x + $w - $d, $y + $h - $d, $d, $d, 0, 90); $p.AddArc($x, $y + $h - $d, $d, $d, 90, 90)
-    $p.CloseFigure(); return $p
-}
-# A rounded label. $x is its centre, or its right edge with -Right.
-function Add-Pill($g, [string]$text, [float]$x, [float]$y, [float]$px, [string]$bgHex, [string]$fgHex, [switch]$Right) {
-    $f = New-Font $px -Bold
-    $w = (Measure-Text $g $text $f) + $px * 1.6; $h = $px * 1.9
-    $left = if ($Right) { $x - $w } else { $x - $w / 2 }
-    $g.FillPath((New-Brush $bgHex), (New-RoundRect $left $y $w $h ($h / 2)))
-    $g.DrawString($text, $f, (New-Brush $fgHex), ($left + $px * 0.8), ($y + ($h - $px * 1.2) / 2), $typo)
-}
-# Pastel page, soft circles, a dot pattern, the header and the series label.
-function Add-Backdrop($g, $pal) {
-    $g.Clear((ConvertTo-Color $pal.Bg))
-    $g.FillEllipse((New-Brush $pal.Tint 190), 1540, 740, 600, 600)
-    $g.FillEllipse((New-Brush $pal.Tint 140), 1480, -190, 360, 360)
-    $g.FillEllipse((New-Brush $pal.Tint 110), -190, 620, 400, 400)
-    $dot = New-Brush $pal.Accent 45
-    for ($r = 0; $r -lt 6; $r++) { for ($q = 0; $q -lt 8; $q++) { $g.FillEllipse($dot, (34 + $q * 22), (128 + $r * 22), 5, 5) } }
-    $g.FillEllipse([Drawing.Brushes]::White, 44, 22, 68, 68)
-    $g.DrawEllipse((New-Object Drawing.Pen((ConvertTo-Color $pal.Accent), 3)), 44, 22, 68, 68)
-    $cf = New-Object Drawing.StringFormat; $cf.Alignment = 'Center'; $cf.LineAlignment = 'Center'
-    $g.DrawString('Dr', (New-Font 28 -Bold), (New-Brush $pal.Accent), (New-Object Drawing.RectangleF(44, 24, 68, 68)), $cf)
-    $g.DrawString('Dr. Cooper EMR', (New-Font 30 -Bold), (New-Brush $pal.Accent), 124, 22, $typo)
-    $g.DrawString('示範牙醫診所．健保附件工具', (New-Font 20), (New-Brush $greyHex), 126, 64, $typo)
-    Add-Pill $g '附件工具 小教室' 1876 36 22 $pal.Accent 'FFFFFF' -Right
-}
-# White card with a soft shadow. (No $W/$H names here: PowerShell names are
-# not case-sensitive, so they would hide the frame size.)
-function Add-Card($g, [float]$x, [float]$y, [float]$cw, [float]$ch) {
-    for ($i = 5; $i -ge 1; $i--) { $g.FillPath((New-Brush $inkHex 9), (New-RoundRect ($x - $i * 2) ($y - $i * 2 + 10) ($cw + $i * 4) ($ch + $i * 4) (26 + $i * 2))) }
-    $g.FillPath([Drawing.Brushes]::White, (New-RoundRect $x $y $cw $ch 26))
-}
-# The chapter pill sits on the card's top edge; drawn last so the picture does not cover it.
-function Add-ChapterPill($g, $pal, [string]$chapter, [float]$cardTop) { Add-Pill $g $chapter ($W / 2) ($cardTop - 26) 26 $pal.Accent 'FFFFFF' }
-function New-CardFrame($scene, [string]$out) {
-    $pal = Get-Palette $scene.Chapter
-    $c = New-Bitmap $W $H; $g = $c.G
-    Add-Backdrop $g $pal
-    $cx = 250; $cy = 172; $cw = 1420; $ch = 690
-    Add-Card $g $cx $cy $cw $ch
-    Add-ChapterPill $g $pal $scene.Chapter $cy
-    $ink = New-Brush $inkHex; $acc = New-Brush $pal.Accent
-    $lines = @($scene.Lines)
-    if ($lines.Count -eq 0) {
-        $fmt = New-Object Drawing.StringFormat; $fmt.Alignment = 'Center'
-        $g.DrawString($scene.Title, (New-Font 84 -Bold), $ink, (New-Object Drawing.RectangleF($cx, 340, $cw, 120)), $fmt)
-        $g.FillRectangle($acc, ($W / 2 - 90), 478, 180, 8)
-        $g.DrawString([string]$scene.Sub, (New-Font 56), $acc, (New-Object Drawing.RectangleF($cx, 512, $cw, 90)), $fmt)
-    } else {
-        $g.DrawString($scene.Title, (New-Font 64 -Bold), $ink, ($cx + 110), ($cy + 72), $typo)
-        $g.FillRectangle($acc, ($cx + 112), ($cy + 162), 150, 8)
-        $y = $cy + 218; $n = 0
-        $f = New-Font 46
-        foreach ($l in $lines) {
-            $n++
-            if ($scene.Numbered) {
-                $g.FillEllipse($acc, ($cx + 112), ($y - 4), 60, 60)
-                $nf = New-Object Drawing.StringFormat; $nf.Alignment = 'Center'; $nf.LineAlignment = 'Center'
-                $g.DrawString([string]$n, (New-Font 32 -Bold), [Drawing.Brushes]::White, (New-Object Drawing.RectangleF(($cx + 112), ($y - 2), 60, 60)), $nf)
-            } else { $g.FillEllipse($acc, ($cx + 130), ($y + 16), 22, 22) }
-            $g.DrawString($l, $f, $ink, ($cx + 200), $y, $typo)
-            $y += 104
-        }
-    }
-    Save-Png $c $out
-}
-function New-LauncherFrame($scene, [string]$out) {
-    $pal = Get-Palette $scene.Chapter
-    $c = New-Bitmap $W $H; $g = $c.G
-    Add-Backdrop $g $pal
-    $src = [Drawing.Image]::FromFile((Join-Path $PSScriptRoot "assets\$($scene.Shot)"))
-    try {
-        $k = [Math]::Min(1.5, [Math]::Min(640.0 / $src.Height, 1300.0 / $src.Width))
-        $w2 = [int]($src.Width * $k); $h2 = [int]($src.Height * $k); $x = [int](($W - $w2) / 2); $y = 200
-        Add-Card $g ($x - 24) ($y - 24) ($w2 + 48) ($h2 + 48)
-        $g.DrawImage($src, $x, $y, $w2, $h2)
-        $pen = New-Object Drawing.Pen((ConvertTo-Color $markHex), 7)
-        foreach ($b in @($scene.Boxes)) { $g.DrawPath($pen, (New-RoundRect ($x + $b[0] * $k - 6) ($y + $b[1] * $k - 6) ($b[2] * $k + 12) ($b[3] * $k + 12) 12)) }
-        Add-ChapterPill $g $pal $scene.Chapter ($y - 24)
-    } finally { $src.Dispose() }
-    Save-Png $c $out
-}
-function New-PageFrame($scene, [string]$out) {
-    $pal = Get-Palette $scene.Chapter
-    $c = New-Bitmap $W $H; $g = $c.G
-    Add-Backdrop $g $pal
-    $src = [Drawing.Image]::FromFile((Join-Path $shots "$($scene.State).png"))
-    try {
-        $h2 = 690; $w2 = [int]($src.Width * $h2 / $src.Height); $x = [int](($W - $w2) / 2); $y = 180
-        Add-Card $g ($x - 12) ($y - 12) ($w2 + 24) ($h2 + 24)
-        $g.SetClip((New-RoundRect $x $y $w2 $h2 16))
-        $g.DrawImage($src, $x, $y, $w2, $h2)
-        $g.ResetClip()
-        Add-ChapterPill $g $pal $scene.Chapter ($y - 12)
-    } finally { $src.Dispose() }
-    Save-Png $c $out
-}
-# Transparent strip with one subtitle in a dark rounded box (wrapped, key words
-# in colour) and the empty progress line. Returns where the line is, so the
-# clip can fill it while the sentence is read.
-function New-SubtitleStrip($pal, [string]$text, [string]$out) {
-    $c = New-Bitmap $W $H; $g = $c.G
-    $g.Clear([Drawing.Color]::Transparent)
-    $f = New-Font 40 -Bold
-    $maxW = 1440
-    # Break between Chinese characters, never inside an English word or number,
-    # and keep closing punctuation on the line it ends.
-    $tokens = New-Object System.Collections.ArrayList
-    $star = $false; $quote = $false
-    foreach ($m in [regex]::Matches($text, '[A-Za-z0-9.\-]+|.')) {
-        $v = $m.Value
-        if ($v -eq '*') { $star = -not $star; continue }
-        if ($v -eq '「') { $quote = $true }
-        [void]$tokens.Add(@{ T = $v; Hi = ($star -or $quote); W = (Measure-Text $g $v $f) })
-        if ($v -eq '」') { $quote = $false }
-    }
-    $lines = New-Object System.Collections.ArrayList
-    $cur = New-Object System.Collections.ArrayList; $curW = 0.0
-    foreach ($tk in $tokens) {
-        if ($cur.Count -gt 0 -and $curW + $tk.W -gt $maxW -and -not '，。、！？」）'.Contains($tk.T)) {
-            [void]$lines.Add($cur); $cur = New-Object System.Collections.ArrayList; $curW = 0.0
-            if ($tk.T -eq ' ') { continue }
-        }
-        [void]$cur.Add($tk); $curW += $tk.W
-    }
-    if ($cur.Count -gt 0) { [void]$lines.Add($cur) }
-    $lineH = 54; $bw = 1560; $bx = ($W - $bw) / 2
-    $bh = 30 + $lines.Count * $lineH + 14 + 6 + 22
-    $by = $H - 28 - $bh
-    $g.FillPath((New-Brush $pal.Box 246), (New-RoundRect $bx $by $bw $bh 20))
-    $white = [Drawing.Brushes]::White; $hi = New-Brush $hiHex
-    $y = $by + 30
-    foreach ($ln in $lines) {
-        $lw = 0.0; foreach ($tk in $ln) { $lw += $tk.W }
-        $x = ($W - $lw) / 2
-        foreach ($tk in $ln) { $g.DrawString($tk.T, $f, $(if ($tk.Hi) { $hi } else { $white }), $x, $y, $typo); $x += $tk.W }
-        $y += $lineH
-    }
-    $barX = [int]($bx + 60); $barW = [int]($bw - 120); $barY = [int]($by + $bh - 22 - 6)
-    $g.FillRectangle((New-Brush $pal.Track), $barX, $barY, $barW, 6)
-    Save-Png $c $out
-    return @{ X = $barX; Y = $barY; W = $barW }
-}
+# (drawing code shared with record_video.ps1)
+. "$PSScriptRoot\video_draw.ps1"
 
 if ($FramesOnly) {
     # Each scene's frame with its first subtitle on top, as it will look.
@@ -495,7 +401,7 @@ for ($si = 0; $si -lt $scenes.Count; $si++) {
 }
 $listFile = Join-Path $work 'clips.txt'
 [IO.File]::WriteAllLines($listFile, @($clipList | ForEach-Object { "file '" + ($_ -replace '\\', '/') + "'" }), (New-Object Text.UTF8Encoding($false)))
-$final = Join-Path $PSScriptRoot '健保附件工具_使用教學.mp4'
+$final = Join-Path $PSScriptRoot $(if ($Video -eq 'perio') { '牙周填表_醫師教學.mp4' } else { '健保附件工具_使用教學.mp4' })
 $r = Invoke-Tool $ffmpeg @('-y', '-hide_banner', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', $listFile, '-c', 'copy', '-movflags', '+faststart', $final)
 if ($r.Code -ne 0) { throw "合併失敗：$($r.Err)" }
 Write-Host ("完成：{0}（{1:N0} 秒，{2:N1} MB）" -f $final, $total, ((Get-Item -LiteralPath $final).Length / 1MB))

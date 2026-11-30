@@ -43,6 +43,9 @@
   .card{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:14px 16px;margin-bottom:10px}
   .name{font-weight:700;font-size:15px}
   .pid{color:var(--muted);font-size:12px;margin-left:6px}
+  /* The patient's name on a visit card: the first thing to read, so it stands out (2026-11-28). */
+  .vhead .name{font-size:24px;font-weight:800;letter-spacing:1px;padding-left:10px;border-left:5px solid var(--accent);line-height:1.2}
+  .vhead .pid{font-size:14px;margin-left:10px}
   .meta{font-size:13px;color:var(--muted);margin-top:4px}
   .badge{display:inline-block;font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px}
   .b-high{color:var(--good);background:var(--good-bg)}
@@ -77,12 +80,21 @@
   .empty{color:var(--muted);font-size:13px;padding:8px 0}
 
   /* one card per visit, its candidate images side by side */
+  .picknote{margin:-2px 0 10px;padding:8px 12px;border-radius:8px;font-size:13px;font-weight:600;color:var(--warn);background:var(--warn-bg)}
   .vhead{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
   .pick{display:inline-flex;gap:6px;align-items:center;white-space:nowrap}
   .strip{display:flex;flex-wrap:wrap;gap:12px}
   .tile{width:232px;border:2px solid var(--border);border-radius:9px;padding:8px;background:var(--card)}
   .tile.t-yes{border-color:var(--good)}
-  .tile.t-no{border-color:var(--bad);opacity:.55}
+  /* 2026-11-30: 有誤（刪除）的照片變暗留在原地，可以按「復原」救回 */
+  .tile.t-no{border-color:var(--bad);border-style:dashed}
+  .tile.t-no .timg img{opacity:.28;filter:grayscale(1)}
+  .tile.t-no .tcode,.tile.t-no .tvia,.tile.t-no .shot,.tile.t-no .tai,.tile.t-no .twarn,.tile.t-no .tcaution,.tile.t-no .tgood{opacity:.5}
+  button.restore{border-color:var(--text);color:var(--text);background:transparent;font-weight:700}
+  button.restore:hover{background:var(--text);color:var(--card)}
+  #vImg.rej{opacity:.3;filter:grayscale(1)}
+  .vrej{margin:8px 0;padding:8px 10px;border-radius:8px;background:#3b1d1f;color:#fecaca;font-weight:700}
+  .vrej button{margin-left:8px}
   .tile.t-done{border-color:var(--good);background:var(--good-bg)}
   .timg{position:relative;height:172px;background:#0e0f12;border-radius:6px;display:flex;align-items:center;justify-content:center;cursor:zoom-in;overflow:hidden}
   .timg img{max-width:100%;max-height:100%;object-fit:contain;display:block}
@@ -90,6 +102,12 @@
   .mark.m-yes{background:#1a7f37}.mark.m-no{background:#c0292e}
   .noimg{color:#9aa0ab;font-size:12px}
   .tcode{font-size:13px;font-weight:600;margin-top:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .shot{margin-top:8px;font-size:16px;font-weight:800;letter-spacing:.5px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .shot .shotSame,.shot .shotOld{font-size:12px;font-weight:700;padding:1px 8px;border-radius:999px}
+  .shot .shotSame{color:var(--good);background:var(--good-bg)}
+  .shot .shotOld{color:var(--warn);background:var(--warn-bg)}
+  .vshot{margin:0 0 10px;font-size:20px}
+  .tooth{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:700;color:var(--accent);border:1px solid var(--accent);white-space:nowrap}
   .tvia{font-size:12px;color:var(--muted);margin-top:3px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
   .tstate{font-size:12px;margin-top:4px}
 
@@ -97,7 +115,9 @@
   .viewer{display:none;position:fixed;inset:0;background:#0b0c0f;color:#eceef1;z-index:50;flex-direction:column}
   .viewer.show{display:flex}
   .vbar{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 14px;font-size:14px;border-bottom:1px solid #2a2d35}
-  .vbar .vtitle b{font-size:16px}
+  .vwho{margin-bottom:12px;padding:0 0 10px 10px;border-left:5px solid #60a5fa;border-bottom:1px solid #2a2d35}
+  .vwho b{display:block;font-size:28px;font-weight:800;letter-spacing:2px;line-height:1.25}
+  .vwho div{color:#9aa0ab;font-size:13px;margin-top:2px}
   .vbar .vpos{color:#9aa0ab;font-size:13px;margin-left:10px}
   .vmain{flex:1;min-height:0;display:flex;align-items:stretch}
   .vnav{width:64px;border:none;border-radius:0;background:transparent;color:#eceef1;font-size:40px}
@@ -127,20 +147,117 @@
   .hrow{display:flex;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px}
   .hrow img{height:56px;width:76px;object-fit:cover;border-radius:5px;cursor:zoom-in;background:#0e0f12}
   .hrow .hinfo{flex:1;min-width:0}
+
+  /* ---- 2026-11-28 visual pass: the key messages first ----
+     Which mode this is (practice / real), how far the review has got, what the
+     program just did, and what is wrong with an image are each shown in a
+     place of their own instead of in small grey text. Later rules on purpose:
+     they refine the ones above. */
+  :root{ --accent-bg:#e8f0fe; --shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08); }
+  :root[data-theme="eye"]{ --accent-bg:#26323d; --shadow:none; }
+  .top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:12px}
+  .top h1{font-size:22px;letter-spacing:.5px}
+  .top .eyeSwitch{margin:4px 0 0}
+  .steps{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13px;color:var(--muted);margin-top:6px}
+  .steps b{display:inline-flex;width:20px;height:20px;border-radius:50%;background:var(--accent);color:#fff;font-size:12px;align-items:center;justify-content:center;margin-right:6px}
+  kbd{border:1px solid var(--border);border-bottom-width:2px;border-radius:4px;padding:0 5px;font-family:inherit;font-size:12px;background:var(--card)}
+  .vside kbd{background:transparent}
+  .mode{display:none;font-size:15px;padding:10px 14px;border-radius:10px;margin-bottom:10px;border:1px solid transparent}
+  .mode.show{display:flex;gap:10px;align-items:center}
+  .mode .ico{font-size:20px}
+  .mode-practice{color:var(--warn);background:var(--warn-bg);border-color:var(--warn)}
+  .mode-real{color:var(--text);background:var(--accent-bg);border-color:var(--accent)}
+  .toolbar{top:8px;background:var(--card);border:1px solid var(--border);border-radius:12px;padding:10px 14px;margin-bottom:10px;box-shadow:var(--shadow);justify-content:space-between;gap:14px;flex-wrap:wrap}
+  .prog{flex:1;min-width:260px}
+  .progText{font-size:14px;font-weight:700;display:flex;gap:6px 14px;flex-wrap:wrap;align-items:baseline}
+  .progText .p-yes{color:var(--good)} .progText .p-no{color:var(--bad)} .progText .p-left{color:var(--warn)}
+  .progBar{height:8px;border-radius:999px;background:var(--border);overflow:hidden;margin-top:6px;display:flex}
+  .progBar i{display:block;height:100%}
+  .progBar .f-yes{background:var(--good)} .progBar .f-no{background:var(--bad)}
+  .tbtns{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .toolbar button{font-size:14px;padding:9px 16px;border-radius:9px}
+  .toolbar #uploadBtn{font-size:15px;font-weight:700;padding:10px 20px}
+  .toolbar #uploadBtn.idle{background:var(--border);border-color:var(--border);color:var(--muted)}
+  .toolbar #uploadBtn.ready{box-shadow:0 0 0 4px var(--accent-bg)}
+  .msg{display:none;font-size:15px;font-weight:600;padding:10px 14px;border-radius:10px;margin-bottom:10px;border-left:5px solid var(--accent);background:var(--card);box-shadow:var(--shadow)}
+  .msg.show{display:block}
+  .msg-ok{color:var(--good);background:var(--good-bg);border-left-color:var(--good)}
+  .msg-bad{color:var(--bad);background:var(--bad-bg);border-left-color:var(--bad)}
+  .msg-warn,.msg-wait{color:var(--warn);background:var(--warn-bg);border-left-color:var(--warn)}
+  .notice{font-size:14px;padding:9px 14px;border-left:5px solid transparent;display:flex;gap:8px}
+  .n-ok{font-size:13px;border-left-color:var(--good)}
+  .n-warn{border-left-color:var(--warn)}
+  .n-bad{border-left-color:var(--bad);font-size:15px}
+  h2{font-size:17px;margin:30px 0 12px;padding-bottom:6px;border-bottom:2px solid var(--border)}
+  h2.h-bad{color:var(--bad)}
+  .count{font-size:13px}
+  .count.c-good{color:var(--good);background:var(--good-bg)}
+  .count.c-warn{color:var(--warn);background:var(--warn-bg)}
+  .card{border-radius:12px;padding:16px 18px;margin-bottom:14px;box-shadow:var(--shadow)}
+  .picknote{font-size:14px;padding:10px 14px;border-left:5px solid var(--warn)}
+  .tile{width:248px;border-radius:11px;padding:10px}
+  .badge{font-size:12px;padding:2px 9px}
+  .tai{margin-top:6px;font-size:13px;font-weight:700;color:var(--accent);background:var(--accent-bg);border-radius:7px;padding:4px 8px}
+  .tgood{margin-top:6px;font-size:13px;font-weight:600;color:var(--good)}
+  .tcaution{margin-top:6px;font-size:13px;font-weight:600;color:var(--warn)}
+  .twarn{margin-top:6px;font-size:13px;font-weight:700;color:var(--bad);background:var(--bad-bg);border-radius:7px;padding:6px 8px;border-left:4px solid var(--bad)}
+  .tvia{margin-top:6px;-webkit-line-clamp:2}
+  .actions{gap:8px;margin-top:10px}
+  .tile .actions button{flex:1;font-size:14px;font-weight:700;padding:8px 6px;border-width:2px}
+  .empty.big{font-size:15px;padding:18px;text-align:center;background:var(--card);border:1px dashed var(--border);border-radius:12px}
+  .missing-card{border-left:5px solid var(--bad)}
+  .missing-card .why{font-size:14px;color:var(--text);margin-top:6px}
+  .vside .twarn,.vside .tai,.vside .tgood,.vside .tcaution{font-size:14px}
+  .vtools{margin-top:14px;padding-top:12px;border-top:1px solid #2a2d35}
+  .vtools .lbl{margin-top:0}
+  .vtools .row{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}
+  .vtools button{font-size:14px;padding:9px 6px;background:#1e2128;color:#eceef1;border-color:#3a3e48}
+  .vtools button.main{border-color:#60a5fa;color:#bfdbfe;font-weight:700}
+  .vtools button:disabled{opacity:.45}
+  .vtools .edited{margin-top:8px;font-size:13px;color:#fbbf24}
+  .tedit{margin-top:6px;font-size:12px;font-weight:700;color:var(--warn)}
+  .tread{margin-top:6px;font-size:13px;font-weight:700;color:var(--warn);background:var(--warn-bg);border-radius:7px;padding:5px 8px;border-left:4px solid var(--warn)}
+  .tread b{font-size:18px;font-weight:800;margin-left:6px;color:var(--text);letter-spacing:1px}
+  .tread.none b{color:var(--bad)}
+  .vread{margin-top:8px;padding:8px 10px;border-radius:8px;background:#3a2e12;border-left:5px solid #fbbf24}
+  .vread span{display:block;font-size:13px;font-weight:700;color:#fbbf24}
+  .vread b{display:block;font-size:26px;font-weight:800;letter-spacing:2px;line-height:1.3;color:#fff}
+  .vread.none b{color:#fca5a5}
+  /* 2026-11-29: tiles marked 有誤 fold into one line; a card with nothing else is one slim row */
+  .rejfold{margin-top:10px;font-size:13px;font-weight:600;color:var(--muted);background:transparent;border:1px dashed var(--border);border-radius:8px;padding:6px 12px}
+  .rejfold:hover{color:var(--text);border-style:solid}
+  .card.allrej{padding:10px 18px;opacity:.8}
+  .card.allrej .vhead{margin-bottom:0}
+  .card.allrej .name{font-size:15px}
+  .card.allrej .rejfold{margin-top:8px}
+  .tauto{margin-top:6px;font-size:13px;font-weight:700;color:var(--bad)}
+  .vside .tauto{font-size:14px;color:#fca5a5}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>X光 / 照片附件審核工具</h1>
-  <div class="sub">本機小工具 &mdash; 頁面只在這台電腦上，不會傳到外面。同一次就診的圖排在一起；點任何一張圖進入大圖檢視，用鍵盤 ← → 換張、Enter 確認、N 標示有誤。全部看完後按右上角「上傳已確認的項目到 Cooper」，程式會先備份再寫入，傳完在最下面列出還缺 X 光片或照片的就診。</div>
-
-  <div class="toolbar">
+  <div class="top">
+    <div>
+      <h1>X 光／照片附件審核</h1>
+      <div class="steps"><span><b>1</b>點圖看大圖</span><span><b>2</b>按 <kbd>Enter</kbd> 確認、<kbd>Delete</kbd> 有誤（按錯了 <kbd>Ctrl</kbd>+<kbd>Z</kbd> 復原；<kbd>←</kbd> <kbd>→</kbd> 換張；<kbd>4</kbd> 旋轉、<kbd>6</kbd> 翻轉）</span><span><b>3</b>全部看完，按「上傳」</span></div>
+    </div>
     <label class="eyeSwitch" title="畫面調暗、降低對比，長時間看比較不累"><input type="checkbox" id="eyeToggle" onchange="setEyeMode(this.checked)"><span class="sl"></span>護眼模式</label>
     <script>document.getElementById('eyeToggle').checked = document.documentElement.getAttribute('data-theme') === 'eye';</script>
-    <span id="uploadMsg" class="upload-msg"></span>
-    <button id="reviewBtn">▶ 從第一張還沒看的開始看大圖</button>
-    <button id="uploadBtn">上傳已確認的項目到 Cooper</button>
   </div>
+  <div class="sub" style="margin-bottom:12px">這個頁面只在這台電腦上，不會傳到外面。同一次就診的圖排在一起；上傳前程式會先備份，傳完在最下面列出還缺圖的就診。</div>
+
+  <!-- Which mode this run is in: the one thing that must never be unclear. -->
+  <div id="modeBar" class="mode"></div>
+
+  <div class="toolbar">
+    <div class="prog"><div class="progText" id="progText"></div><div class="progBar" id="progBar"></div></div>
+    <div class="tbtns">
+      <button id="reviewBtn">▶ 從還沒看的開始看大圖</button>
+      <button id="uploadBtn">上傳已確認的項目到 Cooper</button>
+    </div>
+  </div>
+  <!-- What the program is doing or has just done (upload result, file picking, errors). -->
+  <div id="uploadMsg" class="msg"></div>
 
   <details id="settingsBox" class="card" style="display:none">
     <summary>設定：用哪一家 AI 辨識照片和 X 光片 <span id="setCurrent" class="upload-msg"></span></summary>
@@ -169,11 +286,15 @@
   <h2>需要人工確認 <span class="count" id="cnt-match"></span></h2>
   <div id="matchList"></div>
 
-  <h2>完全找不到資料,需人工調查 <span class="count" id="cnt-missing"></span></h2>
-  <div id="missingList"></div>
+  <div id="missingSection">
+    <h2 class="h-bad">找不到圖的就診，要人工處理 <span class="count" id="cnt-missing"></span></h2>
+    <div id="missingList"></div>
+  </div>
 
-  <h2>需再確認規則/代碼 <span class="count" id="cnt-check"></span></h2>
-  <div id="checkList"></div>
+  <div id="checkSection">
+    <h2>需再確認規則／代碼 <span class="count" id="cnt-check"></span></h2>
+    <div id="checkList"></div>
+  </div>
 
   <div id="gapSection" style="display:none">
     <h2>上傳後仍缺 X 光片或照片的就診 <span class="count" id="cnt-gap"></span></h2>
@@ -189,7 +310,7 @@
 
 <div class="viewer" id="viewer">
   <div class="vbar">
-    <div class="vtitle"><b id="vName"></b><span class="vpos" id="vMeta"></span></div>
+    <div class="vtitle"></div>    <!-- the patient's name moved to the top of the side panel (2026-11-28) -->
     <div><span class="vpos" id="vPos"></span> <button id="vClose">關閉（Esc）</button></div>
   </div>
   <div class="vmain">
@@ -197,11 +318,16 @@
     <div class="vimgwrap" id="vWrap"><img id="vImg" src="" alt=""></div>
     <button class="vnav" id="vNext" title="下一張（→）">›</button>
     <div class="vside">
+      <!-- Who this image is for: read together with the date and the code right below. -->
+      <div class="vwho"><b id="vName"></b><div id="vMeta"></div></div>
+      <div id="vShot"></div>
       <div id="vCode" style="font-size:15px;font-weight:700"></div>
-      <div class="lbl">配對依據</div><div id="vVia"></div>
+      <div class="lbl">配對依據</div><div id="vVia"></div><div id="vRead"></div>
       <div class="lbl">說明</div><div id="vStatus"></div>
       <div class="lbl">來源檔案</div><div id="vSource" style="word-break:break-all"></div>
       <div id="vUp" style="margin-top:10px"></div>
+      <!-- 翻轉／旋轉: what is uploaded is the image as it looks after these. -->
+      <div class="vtools" id="vTools"></div>
       <div class="vbtns" id="vBtns"></div>
       <div class="keys" id="vKeys"></div>
     </div>
@@ -230,6 +356,65 @@ function esc(s){ return String(s == null ? "" : s).replace(/&/g,"&amp;").replace
 function allItems(){ return DATA.matches.concat(extras); }
 function findItem(id){ return allItems().find(x => x.id === id); }
 function dkey(id){ const m = findItem(id); return id + "|" + (m ? m.source : ""); }
+
+// ---- one photo is one patient's (2026-11-29) ----
+// A camera photo nobody's name could be read from is listed under every visit
+// of the day that still needs one. Confirming it for one patient marks the
+// same file 「有誤」 under the other patients by itself; taking the
+// confirmation back undoes exactly those marks. Only between different
+// patients: one film or record sheet can rightly go with two visits of the
+// same patient. autoRej: decision key of the item marked -> id that caused it.
+const AUTO_KEY = STORAGE_KEY + "_auto";
+let autoRej = (() => { try { return JSON.parse(localStorage.getItem(AUTO_KEY)) || {}; } catch(e){ return {}; } })();
+function saveAuto(){ try { localStorage.setItem(AUTO_KEY, JSON.stringify(autoRej)); } catch(e){} }
+const pidOf = id => id.slice(0, 9);
+// Not for a doctor's P3601C 自我考評表 (ids ending _e<n>): the same pages go with every patient that doctor claims P3601C for.
+const isSharedForm = id => /_e\d+$/.test(id);
+function samePhotoElsewhere(item){ return item && item.source && !isSharedForm(item.id) ? allItems().filter(o => o.id !== item.id && !isSharedForm(o.id) && o.source === item.source && pidOf(o.id) !== pidOf(item.id)) : []; }
+// Call after the decision on `id` changed (by a person). Returns the other
+// patient's item when this photo is now confirmed for two patients.
+function syncSamePhoto(id){
+  const item = findItem(id); if (!item) return null;
+  const key = dkey(id), confirmed = decisions[key] === 'confirmed';
+  delete autoRej[key];                       // a person decided this one: no longer an automatic mark
+  if (!confirmed) for (const k of Object.keys(autoRej)) if (autoRej[k] === id){ if (decisions[k] === 'rejected') delete decisions[k]; delete autoRej[k]; }
+  let clash = null;
+  if (confirmed) for (const o of samePhotoElsewhere(item)){
+    const ok = dkey(o.id);
+    if (decisions[ok] === 'confirmed' || isUp(o)) clash = o;
+    else if (!decisions[ok]){ decisions[ok] = 'rejected'; autoRej[ok] = id; }
+  }
+  saveAuto();
+  return clash;
+}
+function clashText(o){ return `⚠ 這張照片也確認（或已上傳）給另一位病患「${o.name}」了。同一張照片不會是兩個人的，請再看一次是誰的。`; }
+// Shows the warning, and takes it away again with the next decision that has none.
+let clashShown = false;
+function sayClash(clash){
+  if (clash){ say(clashText(clash), 'warn'); clashShown = true; }
+  else if (clashShown){ say('', 'info'); clashShown = false; }
+}
+// Decisions kept from before this rule existed, and files picked by hand.
+function syncAllSamePhotos(){
+  for (const m of allItems()) if (decisions[dkey(m.id)] === 'confirmed' && !isUp(m))
+    for (const o of samePhotoElsewhere(m)){ const ok = dkey(o.id); if (!decisions[ok] && !isUp(o)){ decisions[ok] = 'rejected'; autoRej[ok] = m.id; } }
+  saveAuto();
+}
+function autoRejHtml(id){
+  const by = autoRej[dkey(id)], o = by && findItem(by);
+  return (o && decisions[dkey(id)] === 'rejected') ? `<div class="tauto">已確認是「${esc(o.name)}」的照片，這裡自動標成有誤</div>` : '';
+}
+
+// ---- 已標「有誤」的收起來 (2026-11-29) ----
+// A candidate marked 有誤 stays in the list (it is still not in Cooper), and
+// came back every day at full size and in the 待確認 count. Its tile is now
+// folded into one line under the visit's card; the line opens it again (to
+// take the mark back). openRej: visits whose folded tiles are shown.
+const openRej = new Set();
+const isRej = m => decisions[dkey(m.id)] === 'rejected';
+function toggleRej(vk){ if (openRej.has(vk)) openRej.delete(vk); else openRej.add(vk); draw(); }
+// What the big viewer walks through: everything still waiting, deleted (dimmed) ones included so they can be restored there too.
+function viewablePending(keepId){ return pendingItems(); }
 // Item ids start with <病歷號 9 碼>_<民國日期 7 碼>_<就診次數 3 碼>.
 function visitKey(id){ return id.slice(0, 21); }
 function visitParts(id){ return { pid: id.slice(0, 9), visitNo: parseInt(id.slice(18, 21), 10) }; }
@@ -251,9 +436,50 @@ function groupByVisit(items){
 function confBadge(item){
   if (item.manual) return '<span class="badge b-manual">人工選的</span>';
   const c = item.confidence;
-  if (c === "high") return '<span class="badge b-high">信心：高</span>';
-  if (c === "mid" || c === "medium") return '<span class="badge b-mid">信心：中</span>';
-  return '<span class="badge b-low">信心：低</span>';
+  if (c === "high") return '<span class="badge b-high" title="程式很有把握，仍請看一眼">信心高</span>';
+  if (c === "mid" || c === "medium") return '<span class="badge b-mid" title="程式不太確定，請核對">信心中・請核對</span>';
+  return '<span class="badge b-low" title="程式沒有把握，請仔細核對">信心低・請仔細核對</span>';
+}
+// The item's 說明 is several remarks joined by a full-width space. Pull the
+// ones a person must not miss out of the grey text: warnings (⚠), what the AI
+// read off the film, and the result of the second identity check.
+function statusParts(item){
+  const out = { warn: [], ai: [], good: [], caution: [], rest: [] };
+  for (const p of String(item.status || '').split('　').map(s => s.trim()).filter(Boolean)) {
+    if (/^⚠/.test(p)) out.warn.push(p.replace(/^⚠\s*/, ''));
+    else if (/^(AI 判讀：|沒有 AI 判讀)/.test(p)) out.ai.push(p);
+    else if (/^第二道核對通過/.test(p)) out.good.push(p);
+    else if (/^第二道核對未通過/.test(p)) out.caution.push(p);
+    else out.rest.push(p);
+  }
+  return out;
+}
+function statusHtml(item){
+  const s = statusParts(item);
+  return s.ai.map(t => `<div class="tai">🤖 ${esc(t)}</div>`).join('')
+    + s.warn.map(t => `<div class="twarn">⚠ ${esc(t)}</div>`).join('')
+    + s.caution.map(t => `<div class="tcaution">⚠ ${esc(t)}</div>`).join('')
+    + s.good.map(t => `<div class="tgood">✓ ${esc(t)}</div>`).join('');
+}
+// 配對依據 often ends with the name the AI read off the photo, e.g.
+// 「…請人工核對（姓名讀到：王小明）」「…（OCR讀到：(無法辨識)）」「…（讀到：王小明），…」.
+// That name is what the reviewer compares with the chart's name, so it is taken
+// out of the sentence and shown big on its own (2026-11-28, asked by the clinic).
+function viaParts(via){
+  const m = String(via || '').match(/^(.*?)（(?:姓名|OCR)?讀到：([^）]*)）(.*)$/);
+  if (!m) return { text: String(via || ''), read: null };
+  return { text: (m[1] + m[3]).trim(), read: m[2].trim() };
+}
+function readHtml(item, cls){
+  const r = viaParts(item.via).read; if (r == null) return '';
+  const none = !r || /讀不到|無法辨識/.test(r);
+  return `<div class="${cls}${none ? ' none' : ''}"><span>照片上讀到的姓名</span><b>${none ? '讀不到' : esc(r)}</b></div>`;
+}
+// The message bar under the toolbar. kind: info | ok | bad | warn | wait.
+function say(text, kind){
+  const el = document.getElementById('uploadMsg');
+  el.textContent = text || '';
+  el.className = 'msg' + (text ? ' show msg-' + (kind || 'info') : '');
 }
 function upStateHtml(id){
   const up = uploadState[id];
@@ -270,19 +496,52 @@ function decisionClass(id){
   return d === "confirmed" ? "t-yes" : (d === "rejected" ? "t-no" : "");
 }
 
+// When the image was taken, from its file name (2026-11-28: shown big instead of
+// the file name, so a film or photo from another day stands out):
+//   camera photo   20261123_144124.jpg       -> 2026/11/23 14:41
+//   EzDent-i pano  ..._PAN_20261123_E21007    -> 2026/11/23
+//   Dimaxis film   4349_1123_INTRA_13.jpg     -> 11/23 of the visit's year
+function shotInfo(item){
+  const f = String(item.source || item.file || '').split(/[\\/]/).pop();
+  let m, d = '', t = '';
+  if ((m = f.match(/^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})\d{2}/))) { d = `${m[1]}/${m[2]}/${m[3]}`; t = `${m[4]}:${m[5]}`; }
+  else if ((m = f.match(/_PAN_(\d{4})(\d{2})(\d{2})/))) d = `${m[1]}/${m[2]}/${m[3]}`;
+  else if ((m = f.match(/^\d+_(\d{2})(\d{2})_/)) && /^\d{4}\//.test(item.visitDate || '')) d = `${item.visitDate.slice(0, 4)}/${m[1]}/${m[2]}`;
+  if (!d) return null;
+  let diff = 0;
+  if (/^\d{4}\/\d{2}\/\d{2}/.test(item.visitDate || '')) diff = Math.round((new Date(item.visitDate.slice(0, 10)) - new Date(d)) / 86400000);
+  return { d, t, diff };
+}
+function shotHtml(item, cls){
+  const s = shotInfo(item); if (!s) return '';
+  const when = s.diff > 0 ? `<span class="shotOld">就診前 ${s.diff} 天拍的</span>` : s.diff < 0 ? `<span class="shotOld">就診後 ${-s.diff} 天拍的</span>` : '<span class="shotSame">就診當天</span>';
+  return `<div class="${cls}" title="從檔名讀到的拍攝日期">📅 拍攝 ${s.d}${s.t ? ' ' + s.t : ''} ${when}</div>`;
+}
+// 翻轉／旋轉 done in the viewer: the local program keeps the turned copy and
+// tells the page (edits[id] = { photo, v, edited }) what to show instead.
+let edits = {};
+function photoOf(item){ const e = edits[item.id]; return (e && e.photo) || item.photo; }
+const isEdited = id => !!(edits[id] && edits[id].edited);
 function tileHtml(item, listName){
   const id = item.id, d = decisions[dkey(id)], done = isUp(item);
-  const img = item.photo ? `<img src="${item.photo}" alt="">` : `<div class="noimg">無照片（已清除暫存）</div>`;
-  const mark = done ? "" : (d === "confirmed" ? '<span class="mark m-yes">已確認</span>' : (d === "rejected" ? '<span class="mark m-no">有誤</span>' : ""));
+  const img = photoOf(item) ? `<img src="${photoOf(item)}" alt="">` : `<div class="noimg">無照片（已清除暫存）</div>`;
+  const mark = done ? "" : (d === "confirmed" ? '<span class="mark m-yes">已確認</span>' : (d === "rejected" ? '<span class="mark m-no">已刪除・不會上傳</span>' : ""));
   const actions = done
     ? `<button class="no" onclick="undo('${id}')">↩ 撤回這一張</button>`
+    : d === 'rejected'
+    ? `<button class="restore" title="取消刪除，回到還沒看的狀態" onclick="restore('${id}')">↩ 復原</button>`
     : `<button class="ok ${d==='confirmed'?'active':''}" onclick="decide('${id}','confirmed')">✓ 確認</button>
-       <button class="no ${d==='rejected'?'active':''}" onclick="decide('${id}','rejected')">✕ 有誤</button>`;
+       <button class="no" onclick="decide('${id}','rejected')">✕ 有誤</button>`;
   return `
   <div class="tile ${decisionClass(id)}" data-id="${id}">
     <div class="timg" title="點圖看大圖" onclick="openViewer('${id}','${listName}')">${img}${mark}</div>
-    <div class="tcode">${esc(item.code)} ${confBadge(item)}</div>
-    <div class="tvia" title="${esc(item.via)}　${esc(item.status)}">${esc(item.via)}${item.status ? "　" + esc(item.status) : ""}</div>
+    ${shotHtml(item, 'shot')}
+    <div class="tcode">${esc(item.code)}${item.tooth ? ` <span class="tooth" title="Cooper 治療明細上這個代碼申報的牙位">牙位 ${esc(item.tooth)}</span>` : ''} ${confBadge(item)}</div>
+    ${isEdited(id) ? '<div class="tedit">↻ 已調整方向（上傳的是調整後的圖）</div>' : ''}
+    ${statusHtml(item)}
+    ${readHtml(item, 'tread')}
+    ${done ? '' : autoRejHtml(id)}
+    <div class="tvia" title="${esc(item.via)}　${esc(item.status)}">${esc([viaParts(item.via).text].concat(statusParts(item).rest).filter(Boolean).join('　'))}</div>
     ${upStateHtml(id)}
     <div class="actions">${actions}</div>
   </div>`;
@@ -290,20 +549,34 @@ function tileHtml(item, listName){
 
 function pickHtml(pid, visitNo){
   if (!HAS_SERVER) return "";
-  return `<span class="pick"><select><option value="film">X 光片</option><option value="photo">口內照片</option><option value="doc">記錄表</option></select><button onclick="pickFile('${esc(pid)}',${parseInt(visitNo,10)},this)">＋ 自己選檔案</button></span>`;
+  // No kind to choose: the program tells X 光片／口內照片／記錄表 apart from the
+  // visit's codes and where the file is (run_attachment_review.ps1 Get-PickKind).
+  return `<span class="pick"><button title="選這次就診要附的檔案（X 光片、口內照片或記錄表都可以，程式會判斷要掛在哪個代碼）" onclick="pickFile('${esc(pid)}',${parseInt(visitNo,10)},this)">＋ 自己選檔案</button></span>`;
 }
 
 function visitCardHtml(items, listName){
   const first = items[0], vp = visitParts(first.id);
+  const pickNote = (items.find(i => i.pick) || {}).pick || "";
   const notSeen = items.filter(i => !decisions[dkey(i.id)]).length;
-  const countText = listName === "pending" ? `${items.length} 張` + (notSeen ? `，${notSeen} 張還沒看` : "，都看過了") : `${items.length} 張`;
+  // 有誤 tiles stay where they were, dimmed, with 「↩ 復原」 (2026-11-30: folded
+  // away they looked deleted for good, and a too-quick Delete could not be found again).
+  const pend = listName === "pending";
+  const rej = pend ? items.filter(isRej) : [];
+  const shown = items;
+  const live = items.length - rej.length;
+  const countText = !pend ? `${items.length} 張`
+    : (live ? `${live} 張` + (notSeen ? `，${notSeen} 張還沒看` : "，都看過了") : '')
+    + (rej.length ? `${live ? '，' : ''}${rej.length} 張已刪除（變暗，可以復原）` : '');
+  const fold = "";
   return `
-  <div class="card">
+  <div class="card${pend && !live ? ' allrej' : ''}">
     <div class="vhead">
-      <div><span class="name">${esc(first.name)}</span><span class="pid">${vp.pid}　第 ${vp.visitNo} 次　${esc(first.visitDate)}</span> <span class="count">${countText}</span></div>
-      ${listName === "pending" ? pickHtml(vp.pid, vp.visitNo) : ""}
+      <div><span class="name">${esc(first.name)}</span><span class="pid">${vp.pid}　第 ${vp.visitNo} 次　${esc(first.visitDate)}</span> <span class="count ${pend ? (notSeen ? 'c-warn' : (live ? 'c-good' : '')) : ''}">${countText}</span></div>
+      ${pend ? pickHtml(vp.pid, vp.visitNo) : ""}
     </div>
-    <div class="strip">${items.map(i => tileHtml(i, listName)).join("")}</div>
+    ${pend && pickNote && live ? `<div class="picknote">👉 請挑選：${esc(pickNote)}</div>` : ""}
+    ${shown.length ? `<div class="strip">${shown.map(i => tileHtml(i, listName)).join("")}</div>` : ""}
+    ${fold}
   </div>`;
 }
 
@@ -312,7 +585,7 @@ function renderMissing(item){
   <div class="card missing-card">
     <div><span class="name">${esc(item.name)}</span><span class="pid">${esc(item.id)}　${esc(item.visitDate)}</span></div>
     <div class="meta">觸發代碼：${esc(item.code)}</div>
-    <div class="meta">${esc(item.note)}</div>
+    <div class="why">${esc(item.note)}</div>
   </div>`;
 }
 function renderCheck(item){
@@ -330,23 +603,90 @@ function draw(){
   document.getElementById('uploadedList').innerHTML = groupByVisit(uploaded).map(g => visitCardHtml(g, 'uploaded')).join('');
   document.getElementById('cnt-uploaded').textContent = uploaded.length + ' 張';
   document.getElementById('matchList').innerHTML = pending.length
-    ? groupByVisit(pending).map(g => visitCardHtml(g, 'pending')).join('') : '<div class="empty">目前沒有待確認項目</div>';
-  document.getElementById('missingList').innerHTML = DATA.missing.length
-    ? DATA.missing.map(renderMissing).join('') : '<div class="empty">目前沒有找不到資料的項目</div>';
-  document.getElementById('checkList').innerHTML = DATA.check.length
-    ? DATA.check.map(renderCheck).join('') : '<div class="empty">目前沒有需複查的項目</div>';
+    ? groupByVisit(pending).map(g => visitCardHtml(g, 'pending')).join('') : '<div class="empty big">✅ 目前沒有待確認的項目</div>';
+  document.getElementById('missingList').innerHTML = DATA.missing.map(renderMissing).join('');
+  document.getElementById('checkList').innerHTML = DATA.check.map(renderCheck).join('');
+  // Sections with nothing in them only add noise.
+  document.getElementById('missingSection').style.display = DATA.missing.length ? '' : 'none';
+  document.getElementById('checkSection').style.display = DATA.check.length ? '' : 'none';
   const notSeen = pending.filter(i => !decisions[dkey(i.id)]).length;
-  document.getElementById('cnt-match').textContent = `${groupByVisit(pending).length} 次就診、${pending.length} 張` + (notSeen ? `，還有 ${notSeen} 張沒看` : '');
+  // 有誤 ones are folded away and not counted as waiting.
+  const live = pending.filter(i => !isRej(i)), nRej = pending.length - live.length;
+  const cm = document.getElementById('cnt-match');
+  cm.textContent = `${groupByVisit(live).length} 次就診、${live.length} 張` + (notSeen ? `，還有 ${notSeen} 張沒看` : (live.length ? '，都看過了' : ''))
+    + (nRej ? `（另有 ${nRej} 張已刪除，變暗顯示，可以按「復原」救回）` : '');
+  cm.className = 'count ' + (live.length ? (notSeen ? 'c-warn' : 'c-good') : '');
   document.getElementById('cnt-missing').textContent = DATA.missing.length;
   document.getElementById('cnt-check').textContent = DATA.check.length;
-  document.getElementById('reviewBtn').style.display = pending.length ? '' : 'none';
+  document.getElementById('reviewBtn').style.display = viewablePending().length ? '' : 'none';
+  drawProgress(pending, notSeen);
 }
+// The toolbar: how far the review has got, and what the upload button will send.
+function drawProgress(pending, notSeen){
+  const yes = pending.filter(i => decisions[dkey(i.id)] === 'confirmed').length;
+  const no = pending.filter(i => decisions[dkey(i.id)] === 'rejected').length;
+  const n = pending.length, up = uploadedItems().length;
+  document.getElementById('progText').innerHTML = n
+    ? `<span>已看 ${n - notSeen}／${n} 張</span><span class="p-yes">✓ 確認 ${yes}</span><span class="p-no">✕ 有誤 ${no}</span>`
+      + (notSeen ? `<span class="p-left">還有 ${notSeen} 張沒看</span>` : `<span class="p-yes">全部看過了${yes ? '，可以按上傳' : ''}</span>`)
+      + (up ? `<span>這次已上傳 ${up} 張</span>` : '')
+    : `<span>沒有待確認的項目</span>` + (up ? `<span class="p-yes">這次已上傳 ${up} 張</span>` : '');
+  document.getElementById('progBar').innerHTML = n ? `<i class="f-yes" style="width:${100 * yes / n}%"></i><i class="f-no" style="width:${100 * no / n}%"></i>` : '';
+  const ub = document.getElementById('uploadBtn');
+  ub.textContent = (practiceMode ? '（練習）' : '') + (yes ? `上傳已確認的 ${yes} 張到 Cooper` : '上傳已確認的項目到 Cooper');
+  ub.classList.toggle('idle', !yes);
+  ub.classList.toggle('ready', !!yes && !notSeen);
+}
+// Practice (nothing is written) or real: told by the local program, shown above the toolbar.
+let practiceMode = false;
+function setMode(simulate){
+  practiceMode = !!simulate;
+  const b = document.getElementById('modeBar');
+  b.className = 'mode show ' + (practiceMode ? 'mode-practice' : 'mode-real');
+  b.innerHTML = practiceMode
+    ? '<span class="ico">🧪</span><span><b>練習模式</b>：按上傳<b>不會</b>真的寫入 Cooper，可以放心練習。</span>'
+    : '<span class="ico">✍️</span><span><b>正式模式</b>：按上傳會<b>真的寫入 Cooper</b>。寫入前自動備份；傳錯了可以按「撤回」。</span>';
+}
+
+// ---- 復原 (2026-11-30) ----
+// Every decision a person makes is remembered (this page session), so Ctrl+Z
+// takes back the last one -- above all a Delete pressed too quickly.
+const undoStack = [];
+function remember(id){ undoStack.push({ id, prev: decisions[dkey(id)] }); if (undoStack.length > 200) undoStack.shift(); }
+function setDecision(id, val){
+  const key = dkey(id);
+  if (val) decisions[key] = val; else delete decisions[key];
+  const clash = syncSamePhoto(id);
+  saveDecisions(decisions);
+  return clash;
+}
+function restore(id){
+  remember(id);
+  setDecision(id, null);
+  draw();
+  if (viewerEl.classList.contains('show')) renderViewer();
+  say('已復原：這張回到「還沒看」，可以重新確認。', 'info');
+}
+function undoLast(){
+  const u = undoStack.pop();
+  if (!u){ say('沒有可以復原的動作了。', 'info'); return; }
+  setDecision(u.id, u.prev || null);
+  draw();
+  if (viewerEl.classList.contains('show')){ const i = viewer.ids.indexOf(u.id); if (i >= 0) viewer.idx = i; renderViewer(); }
+  say('已復原上一個動作。', 'info');
+}
+document.addEventListener('keydown', ev => {
+  if ((ev.ctrlKey || ev.metaKey) && (ev.key === 'z' || ev.key === 'Z')){ ev.preventDefault(); ev.stopImmediatePropagation(); undoLast(); }
+}, true);
 
 function decide(id, val){
   const key = dkey(id);
+  remember(id);
   if (decisions[key] === val){ delete decisions[key]; } else { decisions[key] = val; }
+  const clash = syncSamePhoto(id);
   saveDecisions(decisions);
   draw();
+  sayClash(clash);
 }
 
 // ---- full-screen viewer ----
@@ -357,7 +697,7 @@ function viewerItem(id){ if (viewer.mode === 'history'){ const h = historyRows.f
 function viewerVisitKey(item){ return item.history ? (item.pid + '|' + item.visitNo) : visitKey(item.id); }
 function openViewer(id, mode){
   viewer.mode = mode;
-  viewer.ids = (mode === 'history' ? historyRows : (mode === 'uploaded' ? uploadedItems() : pendingItems())).map(x => x.id);
+  viewer.ids = (mode === 'history' ? historyRows : (mode === 'uploaded' ? uploadedItems() : viewablePending(id))).map(x => x.id);
   viewer.idx = Math.max(0, viewer.ids.indexOf(id));
   viewerEl.classList.add('show');
   renderViewer();
@@ -373,25 +713,38 @@ function renderViewer(){
   document.getElementById('vName').textContent = item.name;
   document.getElementById('vMeta').textContent = `${vp.pid}　第 ${vp.visitNo} 次　${item.visitDate}`;
   document.getElementById('vPos').textContent = `第 ${viewer.idx + 1} 張，共 ${viewer.ids.length} 張`;
-  document.getElementById('vCode').innerHTML = (item.code ? '掛在 ' + esc(item.code) + ' ' : '') + (item.history ? '' : confBadge(item));
-  document.getElementById('vVia').textContent = item.via || '';
-  document.getElementById('vStatus').textContent = item.status || '';
+  document.getElementById('vCode').innerHTML = (item.code ? '掛在 ' + esc(item.code) + ' ' : '') + (item.tooth ? `<span class="tooth" title="Cooper 治療明細上這個代碼申報的牙位">申報牙位 ${esc(item.tooth)}</span> ` : '') + (item.history ? '' : confBadge(item));
+  document.getElementById('vVia').textContent = viaParts(item.via).text;
+  document.getElementById('vRead').innerHTML = readHtml(item, 'vread');
+  document.getElementById('vStatus').innerHTML = statusHtml(item) + `<div style="margin-top:6px">${esc(statusParts(item).rest.join('　'))}</div>`;
   document.getElementById('vSource').textContent = item.source || '';
-  document.getElementById('vUp').innerHTML = upStateHtml(id);
-  // Thumbnail first, then the file itself once it has loaded.
-  vImg.src = item.photo || '';
+  document.getElementById('vShot').innerHTML = shotHtml(item, 'shot vshot');
+  document.getElementById('vUp').innerHTML = upStateHtml(id) + (viewer.mode === 'pending' ? autoRejHtml(id) : '') + (viewer.clash && viewer.clash.at === id ? `<div class="twarn">${esc(viewer.clash.text)}</div>` : '');
+  // Thumbnail first, then the file itself once it has loaded (v changes when the image has been turned).
+  vImg.src = photoOf(item) || '';
+  const vRej = viewer.mode === 'pending' && decisions[dkey(id)] === 'rejected';
+  vImg.classList.toggle('rej', vRej);
+  if (vRej) document.getElementById('vUp').insertAdjacentHTML('afterbegin', `<div class="vrej">已刪除・不會上傳<button class="restore" onclick="restore('${id}')">↩ 復原（Ctrl+Z）</button></div>`);
   if (HAS_SERVER){
-    const full = new Image(), want = id;
-    full.onload = () => { if (viewer.ids[viewer.idx] === want && viewerEl.classList.contains('show')) vImg.src = full.src; };
-    full.src = `/image?id=${encodeURIComponent(id)}&t=${REVIEW_TOKEN}`;
+    const full = new Image(), want = id, ver = (edits[id] && edits[id].v) || 0;
+    full.onload = () => { if (viewer.ids[viewer.idx] === want && viewerEl.classList.contains('show') && ver === ((edits[want] && edits[want].v) || 0)) vImg.src = full.src; };
+    full.src = `/image?id=${encodeURIComponent(id)}&t=${REVIEW_TOKEN}&v=${ver}`;
   }
+  const tools = document.getElementById('vTools');
+  if (viewer.mode === 'pending' && HAS_SERVER && !isUp(item)) {
+    tools.innerHTML = `<div class="lbl">方向不對時（按一次轉一次）</div>
+      <div class="row"><button class="main" onclick="transformImage('cw')" title="順時鐘轉 90 度">↻ 順時鐘旋轉（4）</button><button class="main" onclick="transformImage('hflip')" title="左右對調，像照鏡子">⇋ 水平翻轉（6）</button></div>
+      <div class="row"><button onclick="transformImage('ccw')" title="逆時鐘轉 90 度">↺ 逆時鐘旋轉</button><button onclick="transformImage('vflip')" title="上下對調">⇅ 上下翻轉</button></div>
+      ${isEdited(id) ? '<div class="edited">↻ 已調整方向：上傳的是現在看到的樣子。 <button onclick="transformImage(\'reset\')">還原</button></div>' : ''}`;
+  } else { tools.innerHTML = ''; }
   const btns = document.getElementById('vBtns'), keys = document.getElementById('vKeys');
   if (viewer.mode === 'pending'){
     const d = decisions[dkey(id)];
     btns.innerHTML = `<button class="ok ${d==='confirmed'?'active':''}" onclick="viewerDecide('confirmed')">✓ 確認（Enter）</button>
-                      <button class="no ${d==='rejected'?'active':''}" onclick="viewerDecide('rejected')">✕ 配對有誤（N）</button>`;
+                      <button class="no ${d==='rejected'?'active':''}" onclick="viewerDecide('rejected')">✕ 配對有誤（Delete）</button>`;
     const left = pendingItems().filter(i => !decisions[dkey(i.id)]).length;
-    keys.innerHTML = `<kbd>←</kbd> <kbd>→</kbd> 換張　<kbd>Enter</kbd> 確認　<kbd>N</kbd> 有誤<br><kbd>Z</kbd> 或點圖：原尺寸　<kbd>Esc</kbd> 關閉<br>` + (left ? `還有 ${left} 張沒看` : '<b>全部看過了，按 Esc 回去上傳</b>');
+    keys.innerHTML = `<kbd>←</kbd> <kbd>→</kbd> 換張　<kbd>Enter</kbd> 確認　<kbd>Delete</kbd> 有誤　<kbd>Ctrl</kbd>+<kbd>Z</kbd> 復原<br><kbd>Z</kbd> 或點圖：原尺寸　<kbd>Esc</kbd> 關閉<br><kbd>4</kbd> 順時鐘旋轉　<kbd>6</kbd> 水平翻轉` + (left ? `<div class="tcaution">還有 ${left} 張沒看</div>` : '<div class="tgood">✓ 全部看過了，按 Esc 回去按上傳</div>')
+      + `<div class="${practiceMode ? 'tcaution' : 'tai'}">${practiceMode ? '🧪 練習模式：不會寫入 Cooper' : '✍️ 正式模式：上傳會寫入 Cooper'}</div>`;
   } else {
     btns.innerHTML = '';
     keys.innerHTML = `<kbd>←</kbd> <kbd>→</kbd> 換張　<kbd>Z</kbd> 或點圖：原尺寸　<kbd>Esc</kbd> 關閉`;
@@ -400,16 +753,23 @@ function renderViewer(){
   const vk = viewerVisitKey(item);
   const same = viewer.ids.map((x, i) => ({ item: viewerItem(x), i })).filter(o => o.item && viewerVisitKey(o.item) === vk);
   document.getElementById('vStrip').innerHTML = `<span class="lbl">這次就診的 ${same.length} 張：</span>` + same.map(o =>
-    `<div class="vthumb ${o.i === viewer.idx ? 'cur' : ''} ${viewer.mode === 'pending' ? decisionClass(o.item.id) : ''}" onclick="viewerGo(${o.i})">${o.item.photo ? `<img src="${o.item.photo}" alt="">` : ''}</div>`).join('');
+    `<div class="vthumb ${o.i === viewer.idx ? 'cur' : ''} ${viewer.mode === 'pending' ? decisionClass(o.item.id) : ''}" onclick="viewerGo(${o.i})">${photoOf(o.item) ? `<img src="${photoOf(o.item)}" alt="">` : ''}</div>`).join('');
 }
 function viewerGo(i){ viewer.idx = Math.min(Math.max(0, i), viewer.ids.length - 1); renderViewer(); }
 function viewerStep(n){ viewerGo(viewer.idx + n); }
 function viewerDecide(val){
   if (viewer.mode !== 'pending') return;
   const id = viewer.ids[viewer.idx];
+  remember(id);
   decisions[dkey(id)] = val;
+  if (val === 'rejected') say('已刪除（變暗，不會上傳）。按錯了按 Ctrl+Z 或「↩ 復原」救回。', 'info');
+  const clash = syncSamePhoto(id);
   saveDecisions(decisions);
   draw();
+  // Confirmed for two patients: stay on this image and say so, instead of moving on.
+  viewer.clash = clash ? { at: id, text: clashText(clash).replace(/^⚠\s*/, '') } : null;
+  sayClash(clash);
+  if (clash){ renderViewer(); return; }
   // On to the next image nobody has looked at yet (wrapping round once).
   const n = viewer.ids.length;
   for (let k = 1; k <= n; k++){ const j = (viewer.idx + k) % n; if (!decisions[dkey(viewer.ids[j])]){ viewer.idx = j; break; } }
@@ -426,13 +786,15 @@ document.addEventListener('keydown', ev => {
   else if (k === 'ArrowRight') viewerStep(1);
   else if (k === 'ArrowLeft') viewerStep(-1);
   else if (k === 'Enter' || k === 'y' || k === 'Y') viewerDecide('confirmed');
-  else if (k === 'n' || k === 'N' || k === 'Delete') viewerDecide('rejected');
+  else if (k === 'Delete') viewerDecide('rejected');    // was N until 2026-11-28
   else if (k === 'z' || k === 'Z') vWrap.classList.toggle('zoom');
+  else if (k === '4') transformImage('cw');       // 順時鐘旋轉, once per press
+  else if (k === '6') transformImage('hflip');    // 水平（鏡像）翻轉
   else return;
   ev.preventDefault();
 });
 document.getElementById('reviewBtn').addEventListener('click', () => {
-  const p = pendingItems(); if (!p.length) return;
+  const p = viewablePending(); if (!p.length) return;
   const first = p.find(i => !decisions[dkey(i.id)]) || p[0];
   openViewer(first.id, 'pending');
 });
@@ -506,11 +868,13 @@ let dynVersion = -1;
 async function loadDynamic(){
   try {
     const d = await (await fetch('/dynamic', {cache:'no-store'})).json();
-    extras = d.extra || []; historyRows = d.history || [];
+    extras = d.extra || []; historyRows = d.history || []; edits = d.edits || {};
     // A file a person picked starts out confirmed: they chose it on purpose.
     for (const e of extras){ if (!seenManual[e.id]){ seenManual[e.id] = 1; if (!decisions[dkey(e.id)]) decisions[dkey(e.id)] = 'confirmed'; } }
+    syncAllSamePhotos();
     saveDecisions(decisions);
     draw(); renderHistory();
+    if (viewerEl.classList.contains('show')) renderViewer();    // an image may just have been turned
   } catch(e) {}
 }
 
@@ -529,23 +893,29 @@ async function pollStatus(){
       draw();
       if (viewerEl.classList.contains('show')) closeViewer();
     }
-    document.getElementById('notices').innerHTML = (s.notices || []).map(n => `<div class="notice n-${esc(n.level)}">${esc(n.text)}</div>`).join('');
+    // Problems first, then things to watch, then the all-clear lines.
+    const rank = { bad: 0, warn: 1, ok: 2 }, icon = { bad: '⛔', warn: '⚠️', ok: '✅' };
+    document.getElementById('notices').innerHTML = (s.notices || []).slice().sort((a, b) => (rank[a.level] ?? 1) - (rank[b.level] ?? 1))
+      .map(n => `<div class="notice n-${esc(n.level)}"><span>${icon[n.level] || 'ℹ️'}</span><span>${esc(n.text)}</span></div>`).join('');
+    if (practiceMode !== !!s.simulate || !document.getElementById('modeBar').classList.contains('show')) { setMode(s.simulate); draw(); }
     const busy = (s.phase === 'queued' || s.phase === 'running');
     uploadBtn.disabled = busy || s.pickBusy;
-    if (busy) uploadMsg.textContent = '處理中，請稍候…';
-    else if (s.pickBusy) uploadMsg.textContent = s.pickMessage || '請在這台電腦跳出的視窗選檔案…';
+    if (busy) say('⏳ 處理中，請稍候…', 'wait');
+    else if (s.pickBusy) say('📂 ' + (s.pickMessage || '請在這台電腦跳出的視窗選檔案…'), 'wait');
     else {
       const ok = s.items.filter(i => i.state === 'ok').length, fail = s.items.filter(i => i.state === 'fail').length;
       const parts = [];
       if (s.pickMessage) parts.push(s.pickMessage);
       if (s.message) parts.push(s.message);
       if (s.items.length) parts.push(`這次已寫入 ${ok} 項` + (fail ? `，${fail} 項沒有寫入（見各項說明）` : ''));
-      uploadMsg.textContent = parts.join('　');
+      say((fail ? '❌ ' : (ok ? '✅ ' : '')) + parts.join('　'), fail ? 'bad' : (ok ? 'ok' : 'info'));
       renderGaps(s.missing);
     }
-    if (busy || s.pickBusy) { setTimeout(pollStatus, 1000); } else { polling = false; }
+    if (busy || s.pickBusy) { setTimeout(pollStatus, 1000); }
+    else if (s.editBusy) { setTimeout(pollStatus, 200); }    // turning an image takes a moment: look again soon
+    else { polling = false; }
   } catch(e) {
-    uploadMsg.textContent = OFFLINE;
+    say(OFFLINE, 'bad');
     polling = false;
   }
 }
@@ -553,17 +923,20 @@ function startPolling(){ if (!polling){ polling = true; pollStatus(); } }
 
 uploadBtn.addEventListener('click', async ()=>{
   const ids = confirmedIds();
-  if (!ids.length){ uploadMsg.textContent = '還沒有已確認、尚未上傳的項目'; return; }
+  if (!ids.length){ say('還沒有按過「確認」的項目可以上傳。先看圖，對的按「✓ 確認」。', 'warn'); return; }
   const notSeen = pendingItems().filter(i => !decisions[dkey(i.id)]).length;
-  if (!confirm(`要把 ${ids.length} 個已確認的項目寫入 Cooper 嗎？\n寫入前會自動備份圖檔資料表。` + (notSeen ? `\n\n（還有 ${notSeen} 張沒看過，這次不會上傳。）` : ''))) return;
+  const what = practiceMode
+    ? `【練習模式】要試傳 ${ids.length} 個已確認的項目嗎？\n不會真的寫入 Cooper。`
+    : `要把 ${ids.length} 個已確認的項目寫入 Cooper 嗎？\n這是正式模式，會真的寫入；寫入前會自動備份圖檔資料表。`;
+  if (!confirm(what + (notSeen ? `\n\n（還有 ${notSeen} 張沒看過，這次不會上傳。）` : ''))) return;
   uploadBtn.disabled = true;
   try {
     const r = await post('/upload', { ids });
     const j = await r.json();
-    if (!r.ok){ uploadMsg.textContent = j.error || '上傳要求被拒絕'; uploadBtn.disabled = false; return; }
+    if (!r.ok){ say(j.error || '上傳要求被拒絕', 'bad'); uploadBtn.disabled = false; return; }
     startPolling();
   } catch(e) {
-    uploadMsg.textContent = OFFLINE;
+    say(OFFLINE, 'bad');
     uploadBtn.disabled = false;
   }
 });
@@ -572,14 +945,15 @@ async function sendUndo(id){
   try {
     const r = await post('/undo', { ids: [id] });
     const j = await r.json();
-    if (!r.ok){ uploadMsg.textContent = j.error || '撤回要求被拒絕'; return; }
+    if (!r.ok){ say(j.error || '撤回要求被拒絕', 'bad'); return; }
     startPolling();
-  } catch(e) { uploadMsg.textContent = OFFLINE; }
+  } catch(e) { say(OFFLINE, 'bad'); }
 }
 async function undo(id){
   const m = findItem(id);
   if (!confirm(`要把「${m ? m.name : id}」這一張從 Cooper 撤回嗎？`)) return;
   decisions[dkey(id)] = "rejected";   // so it is not uploaded again by the next upload click
+  syncSamePhoto(id);                  // the same photo under other patients is open again
   saveDecisions(decisions);
   sendUndo(id);
 }
@@ -590,15 +964,26 @@ async function undoHistory(id){
   sendUndo(id);
 }
 
+// 翻轉／旋轉 the image shown in the viewer. One call, one turn; the local
+// program does it and the page redraws when it says the image has changed.
+async function transformImage(op){
+  if (viewer.mode !== 'pending' || !HAS_SERVER) return;
+  const id = viewer.ids[viewer.idx]; if (!id || isUp({id})) return;
+  try {
+    const r = await post('/transform', { id, op });
+    if (!r.ok){ const j = await r.json(); say(j.error || '要求被拒絕', 'bad'); return; }
+    startPolling();
+  } catch(e) { say(OFFLINE, 'bad'); }
+}
+
 // The file is chosen in a window on this computer; the page only says for which visit.
 async function pickFile(pid, visitNo, btn){
-  const kind = btn.previousElementSibling.value;
   try {
-    const r = await post('/pick', { pid, visitNo, kind });
-    if (!r.ok){ const j = await r.json(); uploadMsg.textContent = j.error || '要求被拒絕'; return; }
-    uploadMsg.textContent = '請在這台電腦跳出的視窗選檔案…';
+    const r = await post('/pick', { pid, visitNo, kind: 'auto' });
+    if (!r.ok){ const j = await r.json(); say(j.error || '要求被拒絕', 'bad'); return; }
+    say('📂 請在這台電腦跳出的視窗選檔案…', 'wait');
     startPolling();
-  } catch(e) { uploadMsg.textContent = OFFLINE; }
+  } catch(e) { say(OFFLINE, 'bad'); }
 }
 
 // ---- settings panel ----
@@ -647,9 +1032,10 @@ document.getElementById('setModelsBtn').addEventListener('click', () => settings
 document.getElementById('setTestBtn').addEventListener('click', () => settingsAction('test'));
 document.getElementById('setSaveBtn').addEventListener('click', () => settingsAction('save'));
 
+syncAllSamePhotos(); saveDecisions(decisions);
 draw();
 if (HAS_SERVER) { startPolling(); loadSettings(); startHeartbeat(); }
-else { uploadBtn.disabled = true; uploadMsg.textContent = '這是離線檢視：要上傳請用 run_attachment_review.ps1 開啟的頁面'; }
+else { uploadBtn.disabled = true; say('這是離線檢視，只能看、不能上傳。要上傳請從「健保附件工具」按「開始找片」或「繼續上次的審核」。', 'info'); }
 </script>
 </body>
 </html>

@@ -19,46 +19,92 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\site_config.ps1"
 . "$PSScriptRoot\credmgr.ps1"
 . "$PSScriptRoot\vision_providers.ps1"
+. "$PSScriptRoot\ezdent_pano_sql.ps1"    # Connect-EzDentPanoDb, for the real connection test
 
 function Get-SetupReport {
     $rows = New-Object System.Collections.ArrayList
-    $add = { param($item, $ok, $detail, $fix) [void]$rows.Add([pscustomobject]@{ Item = $item; Ok = [bool]$ok; Detail = $detail; Fix = $(if ($ok) { '' } else { $fix }) }) }
+    # Auto: what install_prereqs.ps1 can do about a missing item ('' = a person has to).
+    $add = { param($item, $ok, $detail, $fix, $auto) [void]$rows.Add([pscustomobject]@{ Item = $item; Ok = [bool]$ok; Detail = $detail; Fix = $(if ($ok) { '' } else { $fix }); Auto = $(if ($ok -or -not $auto) { '' } else { $auto }) }) }
     $site = $script:Site
 
     & $add '32-bit PowerShell' ([IntPtr]::Size -eq 4) "目前是 $([IntPtr]::Size * 8)-bit" '改用 C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe 執行（Dimaxis、EzDent-i、Cooper 的資料庫驅動都是 32-bit）。'
 
-    $cooperOk = $false; try { $cooperOk = (Test-Path -LiteralPath "$($site.CooperRoot)\operate.DBF") -and (Test-Path -LiteralPath "$($site.CooperDataRoot)\E_rc13.DBF") } catch {}
-    & $add 'Cooper 資料夾' $cooperOk $site.CooperRoot '這台電腦要跟 Cooper 用同一個磁碟代號連到 Cooper 的資料夾；位置不同時在 attachment_settings.json 的 site.cooperRoot 設定。'
+    # Found on this PC (site_config.ps1 Find-CooperRoot) unless set by hand.
+    $cooperOk = $site.CooperRoot -and (Test-CooperFolder $site.CooperRoot)
+    $cooperDetail = if (-not $site.CooperRoot) { $site.CooperProblem } elseif ($cooperOk) { "$($site.CooperRoot)（$($site.CooperHow)）" } else { "$($site.CooperRoot)（$($site.CooperHow)）連不到，或裡面沒有 Cooper 的資料表" }
+    & $add 'Cooper 資料夾' $cooperOk $cooperDetail '先在這台電腦打開 Cooper（或連上 Cooper 用的網路磁碟）再檢查一次，程式會自己找到；還是找不到就按「自動安裝缺少的元件」，選 Cooper 資料大概在哪裡（例如連到 Server 的磁碟），裡面的 COOPER 資料夾程式會自己找。' 'cooperroot'
 
     $cams = @($site.CameraFolders | ForEach-Object { [pscustomobject]@{ Path = $_; Ok = (Test-Path -LiteralPath $_) } })
     & $add '相機照片資料夾' (@($cams | Where-Object { -not $_.Ok }).Count -eq 0) (($cams | ForEach-Object { "$($_.Path)$(if ($_.Ok) { '' } else { '（連不到）' })" }) -join '；') '在檔案總管開一次這個網路資料夾並記住帳密；位置不同時改 site.cameraFolders。'
 
     $dsn = $null; try { $dsn = Get-OdbcDsn -Name $site.DimaxisDsn -Platform '32-bit' -ErrorAction Stop } catch {}
-    & $add 'Dimaxis 資料來源（根尖片）' ([bool]$dsn) "32-bit ODBC DSN「$($site.DimaxisDsn)」" '在「ODBC 資料來源 (32 位元)」建立同名的 DSN，指向 Dimaxis 的 SOLID 資料庫（見 README 安裝需求）。'
+    & $add 'Dimaxis 資料來源（根尖片）' ([bool]$dsn) "32-bit ODBC DSN「$($site.DimaxisDsn)」" '在「ODBC 資料來源 (32 位元)」建立同名的 DSN，指向 Dimaxis 的 SOLID 資料庫（見 README 安裝需求）。' $(if (Get-OdbcDriver -Name 'SOLID ODBC Driver 4.1 - (UNICODE)' -Platform '32-bit' -ErrorAction SilentlyContinue) { 'dimaxisdsn' })
     $dimCred = $false; try { [void](Get-WindowsCredential -Target 'DimaxisSolidDB'); $dimCred = $true } catch {}
-    & $add 'Dimaxis 資料庫帳密' $dimCred 'Windows 認證管理員 DimaxisSolidDB' '執行 save_dimaxis_credential.ps1，或第一次執行工具時在跳出的視窗輸入。'
+    & $add 'Dimaxis 資料庫帳密' $dimCred 'Windows 認證管理員 DimaxisSolidDB' '執行 save_dimaxis_credential.ps1，或第一次執行工具時在跳出的視窗輸入。' 'dimaxiscred'
+    # Really connecting, not only "the pieces are there" (2026-11-30, the clinic:
+    # 缺少的部分要提醒). Saved password only; never a popup from here.
+    if ($dsn -and $dimCred) {
+        $dimOk = $false
+        try {
+            $cr = Get-WindowsCredential -Target 'DimaxisSolidDB'
+            $c = New-Object System.Data.Odbc.OdbcConnection("DSN=$($site.DimaxisDsn);Uid=$($cr.Username);Pwd=$($cr.Password);"); $cr.Password = $null
+            $c.ConnectionTimeout = 8; $c.Open(); $c.Close(); $dimOk = $true; $dimMsg = '連得上'
+        } catch { $dimMsg = "連不上：$($_.Exception.Message)" }
+        $dimAuth = $dimMsg -match 'password|login|authentication|密碼|帳號|14506|Invalid user'
+        & $add 'Dimaxis 資料庫連線（根尖片）' $dimOk $dimMsg $(if ($dimAuth) { '帳號或密碼不對：按「自動安裝缺少的元件」重新輸入。' } else { '確認 Dimaxis 的資料庫電腦有開機、網路通；在「位置設定」確認選的是 Dimaxis 的資料來源。' }) $(if ($dimAuth) { 'dimaxiscredfix' })
+    }
 
-    & $add 'ffmpeg（轉 Dimaxis 影像）' (Test-Path -LiteralPath "$PSScriptRoot\tools\ffmpeg.exe") 'tools\ffmpeg.exe' '下載 ffmpeg essentials，把 bin\ffmpeg.exe 放到 tools 資料夾（見 README 安裝需求）。'
+    & $add 'ffmpeg（轉 Dimaxis 影像）' (Test-Path -LiteralPath "$PSScriptRoot\tools\ffmpeg.exe") 'tools\ffmpeg.exe' '按「自動安裝缺少的元件」，會從專案附的 tools\ffmpeg.zip 解出來（見 README 安裝需求）。' 'ffmpeg'
 
-    $isEzHost = Test-Path -LiteralPath 'D:\VATECH\Common\FM\FMData\Files'
-    $ezFiles = if ($isEzHost) { 'D:\VATECH\Common\FM\FMData\Files' } else { "\\$($site.EzDentHost)\D\VATECH\Common\FM\FMData\Files" }
-    $ezFilesOk = $false; try { $ezFilesOk = Test-Path -LiteralPath $ezFiles } catch {}
-    & $add 'EzDent-i 影像資料夾（環口片）' $ezFilesOk $ezFiles "在檔案總管開啟 \\$($site.EzDentHost)\D，用有權限的帳號登入並記住。"
+    & $add 'EzDent-i 資料庫主機（環口片）' ([bool]$site.EzDentHost) $(if ($site.EzDentHost) { "$($site.EzDentHost)（$($site.EzDentHostHow)）" } else { '這台電腦沒有安裝 EzDent-i，找不到它的設定' }) '在這台電腦安裝 EzDent-i，程式會從它的設定讀到主機；或按「自動安裝缺少的元件」輸入資料庫主機的位址。' 'ezdenthost'
+    $ezLoc = if ($site.EzDentHost -or ($site.EzDentFilesSetting -and $site.EzDentFilesSetting -ne 'auto')) { Get-EzDentFilesLocation } else { [pscustomobject]@{ Path = $null; How = ''; Problem = '要先知道資料庫主機' } }
+    $ezFilesOk = $false; if ($ezLoc.Path) { try { $ezFilesOk = Test-Path -LiteralPath $ezLoc.Path } catch {} }
+    $ezDetail = if (-not $ezLoc.Path) { $ezLoc.Problem } elseif ($ezFilesOk) { "$($ezLoc.Path)（$($ezLoc.How)）" } else { "$($ezLoc.Path)（$($ezLoc.How)）連不到" }
+    & $add 'EzDent-i 影像資料夾（環口片）' $ezFilesOk $ezDetail "在檔案總管開啟 \\$($site.EzDentHost)，用有權限的帳號登入並勾「記住我的認證」，再檢查一次；還是找不到就按「自動安裝缺少的元件」，選主機上 EzDent-i 的 VATECH 資料夾，裡面的影像資料夾程式會自己找。" 'ezdentfiles'
+    $isEzHost = $ezFilesOk -and $ezLoc.How -like '*這台電腦的磁碟*'
+    $drv = $true
     if (-not $isEzHost) {
         $drv = $null; try { $drv = Get-OdbcDriver -Name 'PostgreSQL Unicode' -Platform '32-bit' -ErrorAction Stop } catch {}
-        & $add 'EzDent-i 資料庫驅動' ([bool]$drv) '32-bit psqlODBC（PostgreSQL Unicode）' '執行 setup_ezdent_login.ps1，它會安裝專案附的驅動並測試連線。'
+        & $add 'EzDent-i 資料庫驅動' ([bool]$drv) '32-bit psqlODBC（PostgreSQL Unicode）' '執行 setup_ezdent_login.ps1，它會安裝專案附的驅動並測試連線。' 'psqlodbc'
     }
-    $ezPw = (Test-Path -LiteralPath "$PSScriptRoot\ezdent_password.txt") -or (Test-Path -LiteralPath "$env:APPDATA\postgresql\pgpass.conf")
-    & $add 'EzDent-i 資料庫密碼' $ezPw 'ezdent_password.txt 或 pgpass.conf' '執行 setup_ezdent_login.ps1 輸入密碼（密碼在資料庫主機上，見 README）。'
+    $ezCred = $false; try { [void](Get-WindowsCredential -Target 'EzDentPanoDB'); $ezCred = $true } catch {}
+    $ezPw = (Test-Path -LiteralPath "$PSScriptRoot\ezdent_password.txt") -or (Test-Path -LiteralPath "$env:APPDATA\postgresql\pgpass.conf") -or $ezCred
+    & $add 'EzDent-i 資料庫密碼' $ezPw 'ezdent_password.txt、pgpass.conf 或 Windows 認證管理員 EzDentPanoDB' '執行 setup_ezdent_login.ps1 輸入密碼（密碼在資料庫主機上，見 README）。' 'ezdentpw'
+    # Really connecting, the way a run does (-NoPrompt). A PC once listed every
+    # EzDent-i item OK and still found no pano in a run (2026-11-30).
+    if ($site.EzDentHost -and $ezPw -and $drv) {
+        $ezOk = $false
+        try {
+            $c = Connect-EzDentPanoDb -NoPrompt
+            $n = Invoke-EzDentPanoQuery -Conn $c -Sql "SELECT count(*) AS n FROM e2_img WHERE img_modality = 'Panorama'"
+            if ($c -is [System.Data.Odbc.OdbcConnection]) { $c.Close() }
+            $ezOk = $true; $ezMsg = "連得上（環口片 $($n.n) 筆）"
+        } catch { $ezMsg = "連不上：$($_.Exception.Message)" }
+        $ezAuth = $ezMsg -match 'password|authentication|密碼'
+        & $add 'EzDent-i 資料庫連線（環口片）' $ezOk $ezMsg "$(if ($ezAuth) { '帳號或密碼不對：按「自動安裝缺少的元件」重新輸入（帳號通常是 postgres）。' } else { "確認資料庫主機 $($site.EzDentHost) 有開機、網路通；主機的 PostgreSQL 也要允許這台電腦連線。" })連不上時找片照常跑，但不會找環口片。" $(if ($ezAuth) { 'ezdentpwfix' })
+    }
 
+    # Installed = registered (32-bit view, since this runs 32-bit). Opening Cooper's
+    # tables is the real test, but needs the Cooper folder: without it, an
+    # installed driver is reported as installed instead of as missing (2026-11-30:
+    # another PC kept showing it missing after installing, because Cooper's folder
+    # was the thing missing).
+    $vfpRegistered = Test-Path -LiteralPath 'Registry::HKEY_CLASSES_ROOT\VFPOLEDB.1'
     $vfp = $false; $vfpMsg = ''
-    if ([IntPtr]::Size -eq 4 -and (Test-Path -LiteralPath $site.CooperDataRoot)) {
-        try { $c = New-Object System.Data.OleDb.OleDbConnection("Provider=VFPOLEDB.1;Data Source=$($site.CooperDataRoot);Collating Sequence=machine;"); $c.Open(); $c.Close(); $vfp = $true } catch { $vfpMsg = $_.Exception.Message }
-    } else { $vfpMsg = '要在 32-bit PowerShell 且連得到 Cooper 資料夾時才能檢查' }
-    & $add 'Cooper 寫入驅動（VFP OLE DB）' $vfp $(if ($vfp) { 'VFPOLEDB.1 可用' } else { $vfpMsg }) '安裝 Microsoft OLE DB Provider for Visual FoxPro（見 README 安裝需求）。只找片、不上傳的話可以不裝。'
+    if ([IntPtr]::Size -ne 4) { $vfpMsg = '要在 32-bit PowerShell 才能檢查' }
+    elseif (-not $vfpRegistered) { $vfpMsg = '這台電腦還沒安裝' }
+    elseif ($site.CooperRoot -and (Test-Path -LiteralPath $site.CooperDataRoot)) {
+        try { $c = New-Object System.Data.OleDb.OleDbConnection("Provider=VFPOLEDB.1;Data Source=$($site.CooperDataRoot);Collating Sequence=machine;"); $c.Open(); $c.Close(); $vfp = $true; $vfpMsg = 'VFPOLEDB.1 可用' } catch { $vfpMsg = "已安裝，但打不開 Cooper 的資料表：$($_.Exception.Message)" }
+    } else { $vfp = $true; $vfpMsg = '已安裝（Cooper 資料夾連上後才能實際測試）' }
+    & $add 'Cooper 寫入驅動（VFP OLE DB）' $vfp $vfpMsg '安裝 Microsoft OLE DB Provider for Visual FoxPro（見 README 安裝需求）。只找片、不上傳的話可以不裝。' $(if (-not $vfpRegistered) { 'vfpoledb' })
 
     $vs = Get-VisionSettings
-    & $add 'AI 辨識的 API key' (Test-VisionApiKey $vs.Provider) "$($script:VisionProviders[$vs.Provider].Label) $(if ($vs.Model) { $vs.Model } else { '（預設模型）' })" '在審核頁面的「設定」按「輸入／更換 API key」，或第一次辨識時在跳出的視窗輸入。'
+    # Optional: without a key the tool still works, the AI steps become manual checks.
+    $hasKey = Test-VisionApiKey $vs.Provider
+    $aiDetail = if (-not $vs.Enabled) { '沒有設定（「AI 設定」關閉了 AI）：工具照常可用，但口內照片姓名、根尖片術前／術後、記錄表照片、牙周 AI 初稿不會自動辨識，改由人工確認。' }
+                elseif ($hasKey) { "$($script:VisionProviders[$vs.Provider].Label) $(if ($vs.Model) { $vs.Model } else { '（預設模型）' })" }
+                else { '沒有設定：工具照常可用，但口內照片姓名、根尖片術前／術後、記錄表照片、牙周 AI 初稿不會自動辨識，改由人工確認。要用 AI，按上方「AI 設定」輸入 API key。' }
+    & $add 'AI 辨識的 API key（選用）' $true $aiDetail ''
 
     $cacheDir = Split-Path $site.PhotoCachePath -Parent
     $cacheOk = (-not $site.PhotoCacheFallback) -and (Test-Path -LiteralPath $cacheDir)
@@ -77,11 +123,19 @@ if ($MyInvocation.InvocationName -ne '.') {
     $report = Get-SetupReport
     if (-not $Quiet) {
         foreach ($r in $report) {
+            if ($r.Item -like 'AI 辨識*' -and $r.Detail -like '沒有設定*') { Write-Host ("[選用] {0}：{1}" -f $r.Item, $r.Detail) -ForegroundColor Cyan; continue }
             Write-Host ("[{0}] {1}：{2}" -f $(if ($r.Ok) { ' OK ' } else { '缺少' }), $r.Item, $r.Detail) -ForegroundColor $(if ($r.Ok) { 'Green' } else { 'Yellow' })
-            if (-not $r.Ok) { Write-Host ("       → " + $r.Fix) }
+            if (-not $r.Ok) { Write-Host ("       → " + $r.Fix + $(if ($r.Auto) { '（可以按「自動安裝」處理）' } else { '' })) }
         }
-        $bad = @($report | Where-Object { -not $_.Ok }).Count
-        Write-Host ("`n" + $(if ($bad) { "有 $bad 項還沒準備好。" } else { '這台電腦可以使用。' }))
+        $badRows = @($report | Where-Object { -not $_.Ok })
+        $bad = $badRows.Count
+        # Named in the last line too: the launcher shows that line at the top, and
+        # the [缺少] lines themselves can be scrolled out of view (2026-11-30).
+        Write-Host ("`n" + $(if ($bad) { "有 $bad 項還沒準備好：$(($badRows | ForEach-Object { $_.Item }) -join '、')。" } else { '這台電腦可以使用。' }))
+        foreach ($r in $badRows) { Write-Host ("  ・{0} → {1}" -f $r.Item, $r.Fix) }
+        if (@($report | Where-Object { $_.Item -like 'AI 辨識*' -and $_.Detail -like '沒有設定*' }).Count) { Write-Host '目前沒有 AI 辨識（沒有 API key）：照片和根尖片會列出來請人工比對。' }
+        $autoCount = @($report | Where-Object { $_.Auto }).Count
+        if ($autoCount) { Write-Host "其中 $autoCount 項可以自動處理：按「自動安裝缺少的元件」。" }
     }
     if (-not $TextOnly) { $report }
 }

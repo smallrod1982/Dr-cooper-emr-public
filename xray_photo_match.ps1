@@ -94,12 +94,16 @@ foreach ($k in $codesByVisit.Keys) {
 }
 Write-Host "photo-evidence visit keys: $($photoVisitKeys.Count)"
 
-$rcRows = [FastDbf]::Scan((Join-Path $script:Site.CooperRoot 'e2_data\E_rc13.DBF'), @('病歷編號','就診次數'), $null, $null, $null, @('病歷編號','就診次數'), $photoVisitKeys)
+$rcRows = [FastDbf]::Scan((Join-Path $script:Site.CooperRoot 'e2_data\E_rc13.DBF'), @('病歷編號','就診次數','檔名'), $null, $null, $null, @('病歷編號','就診次數'), $photoVisitKeys)
 # Still needs a photo while it has fewer attachments than its codes call for
 # (nhi_rules.ps1) -- a visit that also needs films must not drop out of the
 # photo search just because a film has been attached.
 $attachCount = @{}
-foreach ($r in $rcRows) { $k = Key $r[0] $r[1]; $attachCount[$k] = 1 + [int]$attachCount[$k] }
+# File names already attached to one of these visits in Cooper (upper-cased, the
+# way E_rc13 keeps them): such a photo is somebody's already and is not offered
+# to the other visits of the day as a candidate (see "claimed" below).
+$attachedFiles = [System.Collections.Generic.HashSet[string]]::new()
+foreach ($r in $rcRows) { $k = Key $r[0] $r[1]; $attachCount[$k] = 1 + [int]$attachCount[$k]; [void]$attachedFiles.Add($r[2].Trim().ToUpper()) }
 
 $missingKeys = $photoVisitKeys | Where-Object { [int]$attachCount[$_] -lt (Get-RequiredEvidence -Codes @($codesByVisit[$_])).Total }
 $missingVisits = foreach ($k in $missingKeys) { $visitByKey[$k] }
@@ -111,7 +115,11 @@ if (-not $missingVisits -or ($missingVisits | Measure-Object).Count -eq 0) {
     return
 }
 
-Start-ProgressWebUI -Title "90012C 照片比對 $($StartDate.ToString('yyyy/MM/dd'))~$($EndDate.ToString('yyyy/MM/dd'))"
+# Inside the full run (run_attachment_review.ps1 sets DRCOOPER_REVIEW_URL) the
+# launcher window shows the progress and the review page opens by itself at
+# the end, so this step's own page is not opened: it looked like a dead end.
+$reviewUrl = [string]$env:DRCOOPER_REVIEW_URL
+Start-ProgressWebUI -Title "90012C 照片比對 $($StartDate.ToString('yyyy/MM/dd'))~$($EndDate.ToString('yyyy/MM/dd'))" -NoBrowser:([bool]$reviewUrl)
 Set-ProgressStatus -Total (($missingVisits | Measure-Object).Count)
 
 $patientIds = $missingVisits | Select-Object -ExpandProperty 病歷編號 -Unique
@@ -135,11 +143,37 @@ foreach ($dateGroup in $visitsByDate) {
     $dateDisplay = $date.ToString('yyyy/MM/dd')
 
     $shots = Get-CameraShotsByDate -Date $date
+    $si = 0; $shotCount = @($shots).Count; $groupCount = @($dateGroup.Group).Count
     $candidates = foreach ($s in $shots) {
+        # For the launcher's progress bar: reading a day's photos is the slow
+        # part, so it moves within the day's share of the visits. Fields: step,
+        # done, total (both x100), then the text to show.
+        if ($env:DRCOOPER_PROGRESS) { Write-Host ("##progress 2 {0} {1} {2} 的照片 {3}／{4} 組" -f [int]($i * 100 + $groupCount * 100 * $si / [Math]::Max(1, $shotCount)), ($total * 100), $date.ToString('MM/dd'), ($si + 1), $shotCount) }
+        $si++
         # Remembered per file (photo_cache.json): a photo already read on an
         # earlier run costs no AI call this time.
         $identity = Get-PhotoPatientIdentityCached -ImagePath $s.Files[0]
         [pscustomobject]@{ Shot = $s; Identity = $identity }
+    }
+
+    # ---- photos that are already somebody else's (2026-11-29) ----
+    # A visit with no exact name match used to get the day's first shot groups
+    # as candidates whoever they showed; in the week of 11/21-11/27 that listed
+    # 7 photos as 17 items, 3 of them photos whose card name was exactly
+    # another patient's of the same day. One photo is one patient's, so a shot
+    # group is "claimed" and not offered to the other visits when
+    #   - the name read off its card is exactly the name of another of the
+    #     day's visits handled here (that visit gets it as its exact match), or
+    #   - one of its files is already attached to a visit in Cooper.
+    # The assistant can still attach any photo by hand (自己選檔案).
+    $dayNames = [System.Collections.Generic.HashSet[string]]::new()
+    foreach ($v in $dateGroup.Group) { $p = $patientById[$v.病歷編號.Trim()]; if ($p -and $p.病患姓名.Trim()) { [void]$dayNames.Add($p.病患姓名.Trim()) } }
+    $isClaimed = {
+        param($c)
+        $read = ([string]$c.Identity.Name).Trim()
+        if ($read -and $dayNames.Contains($read)) { return $true }
+        foreach ($f in @($c.Shot.Files)) { if ($attachedFiles.Contains((Split-Path $f -Leaf).ToUpper())) { return $true } }
+        return $false
     }
 
     foreach ($v in $dateGroup.Group) {
@@ -207,8 +241,20 @@ foreach ($dateGroup in $visitsByDate) {
             # work orders, a bare NHI card, etc.) are never valid 90012C
             # evidence per the clinic's own rule, so they're dropped
             # here rather than shown as low-confidence options.
-            $intraoralCandidates = @($candidates | Where-Object { $_.Identity.IsIntraoral -ne $false })
-            $capped = $intraoralCandidates | Select-Object -First 5
+            # Without an API key nothing was read, so every shot group of the
+            # day is equally likely: list more of them (in shooting order).
+            $intraoralAll = @($candidates | Where-Object { $_.Identity.IsIntraoral -ne $false })
+            # This visit had no exact match, so a photo carrying one of the day's
+            # names is another patient's: leave it (and photos already in Cooper) out.
+            $intraoralCandidates = @($intraoralAll | Where-Object { -not (& $isClaimed $_) })
+            $noAiDay = @($candidates | Where-Object { $_.Identity.NoAi }).Count -gt 0
+            $capped = @($intraoralCandidates | Select-Object -First $(if ($noAiDay) { 15 } else { 5 }))
+            if ($capped.Count -eq 0 -and $intraoralAll.Count -gt 0) {
+                $missing.Add([pscustomobject]@{ Id=$baseId; Name=$name; VisitDate=$dateDisplay; Code='90012C'; Note="$dateDisplay 相機資料夾裡的口內照片（$($intraoralAll.Count) 組）都是別的病患的：健保卡姓名是當天另一位病患，或已經附在別的就診。沒有可用的候選，請確認是否忘記拍照；如果其實有，請在最下面的缺件表按「自己選檔案」。" })
+                Add-ProgressMissingRow -Columns ([ordered]@{ 姓名=$name; 病歷號=$pid_; 就診日期=$dateDisplay; 原因='當天的口內照片都是別的病患的' })
+                Add-ProgressResultRow -Columns ([ordered]@{ 就診日期=$dateDisplay; 姓名=$name; 申報處置='90012C'; 是否已上傳X光片或照片='❌ 未上傳（當天的口內照片都是別的病患的）' })
+                continue
+            }
             if ($capped.Count -eq 0) {
                 $missing.Add([pscustomobject]@{ Id=$baseId; Name=$name; VisitDate=$dateDisplay; Code='90012C'; Note="$dateDisplay 相機資料夾裡的照片都不是口內照片（例如技工單、純健保卡），沒有可用的候選，請確認是否忘記拍照或照片存在別處。" })
                 Add-ProgressMissingRow -Columns ([ordered]@{ 姓名=$name; 病歷號=$pid_; 就診日期=$dateDisplay; 原因='當天相機資料夾沒有口內照片' })
@@ -221,14 +267,14 @@ foreach ($dateGroup in $visitsByDate) {
                 $ocrName = if ($c.Identity.Name) { $c.Identity.Name } else { '(無法辨識)' }
                 $matches.Add([pscustomobject]@{
                     Id = "${baseId}_g$gi"; Name = $name; VisitDate = $dateDisplay; Code = '90012C'
-                    Via = "姓名不符，請人工比對（OCR讀到：$ocrName）"
+                    Via = $(if ($c.Identity.NoAi) { "沒有 AI 辨識：當天第 $gi 組照片，請看健保卡姓名人工比對" } else { "姓名不符，請人工比對（OCR讀到：$ocrName）" })
                     Confidence = 'low'
                     Source = $c.Shot.Files[0]
                     Status = "辨識備註：$($c.Identity.Note)"
                     PhotoPath = $c.Shot.Files[0]
                 })
             }
-            Add-ProgressResultRow -Columns ([ordered]@{ 就診日期=$dateDisplay; 姓名=$name; 申報處置='90012C'; 是否已上傳X光片或照片="⚠️ 待確認（姓名不符，$($capped.Count)個候選，未上傳）" })
+            Add-ProgressResultRow -Columns ([ordered]@{ 就診日期=$dateDisplay; 姓名=$name; 申報處置='90012C'; 是否已上傳X光片或照片="⚠️ 待確認（$(if ($noAiDay) { '沒有 AI 辨識' } else { '姓名不符' })，$($capped.Count)個候選，未上傳）" })
         }
     }
 }
@@ -237,9 +283,11 @@ Write-Host "`n=== 完成 ==="
 Write-Host ("配對/候選項目: {0}" -f $matches.Count)
 Write-Host ("完全找不到照片: {0}" -f $missing.Count)
 Write-Host ("AI 辨識：這次實際送出 {0} 張，沿用之前的辨識紀錄 {1} 張" -f $script:PhotoAiCalls, $script:PhotoCacheHits)
+if ($script:PhotoNoAi) { Write-Host ("沒有 AI 辨識（沒有 API key）：{0} 組照片列為候選，請在審核頁面人工比對" -f $script:PhotoNoAi) -ForegroundColor Yellow }
 
 $summary = "完成：共 $total 筆看診，$($matches.Count) 個配對/候選項目，$($missing.Count) 筆完全找不到照片"
-Complete-ProgressWebUI -Summary $summary
+if ($reviewUrl) { Complete-ProgressWebUI -Summary $summary -Next '這頁只是「90012C 照片」這一步的結果。程式接著找記錄表照片，全部做完會自動開啟審核頁面，在那裡逐張確認、按上傳（進度看「健保附件工具」視窗）。' -NextUrl $reviewUrl }
+else { Complete-ProgressWebUI -Summary $summary -Next '這是單獨執行的照片比對。要確認、上傳，請用「健保附件工具」按「開始找片，開啟審核頁面」。' }
 
 if ($PassThru) { return [pscustomobject]@{ Matches = $matches.ToArray(); Missing = $missing.ToArray() } }
 New-ReviewToolHtml -Matches $matches -Missing $missing -Check @()

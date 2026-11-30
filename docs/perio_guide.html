@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>牙周填表操作教學</title>
+<!-- The doctors' guide to the 牙周病統合治療 form (perio_form.html). Opened from
+     the form's 「📖 操作教學」 button (perio_server.ps1 serves it at /guide).
+     Screenshots: docs\build_perio_guide.ps1 (made-up patients, no real data). -->
+<style>
+  :root{--bg:#f1f5f9;--card:#fff;--border:#e2e8f0;--text:#1e293b;--muted:#64748b;--accent:#2b7bb9;--accent-soft:#e7f1fa;--good:#1e8a5f;--good-bg:#e3f5ec;--warn:#a16207;--warn-bg:#fef3c7;--bad:#c0292e;--bad-bg:#fde8e8}
+  @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#1a1d21;--card:#23272d;--border:#353b43;--text:#d8d3c6;--muted:#9a9487;--accent:#8bb8dc;--accent-soft:#2a3540;--good:#7cc49a;--good-bg:#1f3328;--warn:#e0b45a;--warn-bg:#3a3020;--bad:#e08a84;--bad-bg:#3d2424}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:16px/1.75 "Microsoft JhengHei UI","Microsoft JhengHei","PingFang TC",sans-serif}
+  header{background:linear-gradient(90deg,#1e3a4c,#2b7bb9);color:#fff;padding:28px 16px 24px}
+  header .in,main{max-width:1060px;margin:0 auto}
+  header h1{margin:0 0 4px;font-size:28px}
+  header p{margin:0;color:#cfe2f3}
+  main{padding:20px 16px 80px}
+  nav.toc{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px 20px;margin-bottom:22px}
+  nav.toc ol{margin:6px 0 0;padding-left:22px;columns:2;column-gap:28px}
+  nav.toc a{color:var(--accent);text-decoration:none}
+  section{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:20px 24px;margin-bottom:22px}
+  h2{margin:0 0 10px;font-size:22px;display:flex;gap:10px;align-items:center}
+  h2 .n{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:50%;background:var(--accent);color:#fff;font-size:17px;flex:none}
+  h3{margin:18px 0 6px;font-size:18px}
+  figure{margin:14px 0;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--bg)}
+  figure img{display:block;width:100%;height:auto}
+  figcaption{padding:8px 14px;font-size:14px;color:var(--muted);border-top:1px solid var(--border);background:var(--card)}
+  .rule{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:14px 0 4px}
+  .rule div{border-radius:10px;padding:12px 14px;background:var(--accent-soft)}
+  .rule b{display:block;font-size:17px;margin-bottom:2px}
+  .note{border-left:4px solid var(--warn);background:var(--warn-bg);padding:10px 14px;border-radius:6px;margin:12px 0}
+  .ok{border-left:4px solid var(--good);background:var(--good-bg);padding:10px 14px;border-radius:6px;margin:12px 0}
+  table{border-collapse:collapse;width:100%;margin:10px 0;font-size:15px}
+  th,td{border:1px solid var(--border);padding:7px 10px;text-align:left;vertical-align:top}
+  th{background:var(--bg)}
+  kbd{display:inline-block;border:1px solid var(--border);border-bottom-width:2px;border-radius:5px;padding:0 6px;font:13px/1.6 Consolas,monospace;background:var(--card)}
+  .btn{display:inline-block;border:1px solid var(--border);border-radius:7px;padding:0 8px;background:var(--card);font-size:14px;white-space:nowrap}
+  .draft{display:inline-block;border:1.5px dashed var(--accent);border-radius:4px;padding:0 6px;font-style:italic;color:var(--muted)}
+  ol.steps>li{margin:6px 0}
+  @media (max-width:720px){nav.toc ol{columns:1}.rule{grid-template-columns:1fr}section{padding:16px}}
+</style>
+</head>
+<body>
+<header><div class="in">
+  <h1>牙周病統合治療填表：醫師操作教學</h1>
+  <p>術前囊袋、牙菌斑、術後囊袋怎麼填、怎麼確認，以及怎麼交給健保附件工具上傳。圖片裡的病患、醫師和環口片都是示範用的假資料。</p>
+</div></header>
+<main>
+
+<section>
+  <h2>先知道三件事</h2>
+  <div class="rule">
+    <div><b>① AI 只看環口片</b>它只回報看得到的事實：每顆牙是天然牙、缺牙、植牙還是殘根，以及近心、遠心的骨吸收程度。AI 不會給囊袋深度，也不會給牙菌斑數字。<b>AI 判讀的缺牙、植牙、骨吸收只能當參考，實際情況需要醫師根據 X 光片和臨床檢查判斷</b>；按 AI 判讀時和判讀結果旁邊都會這樣提醒。</div>
+    <div><b>② 預填的都是草稿</b>系統依固定規則先填一個起點，草稿格子是<span class="draft">5</span>這種虛線框。依實測輸入或點過的格子，虛線就會消失。</div>
+    <div><b>③ 醫師確認才算數</b>每一部分核對完，要按「醫師確認並鎖定」。還有草稿或沒鎖定的部分時，表單不能完成、也不能下載。</div>
+  </div>
+  <p>這些功能的目的，是讓醫師不用從 192 個空格開始打字。所有數字還是要以實際探診和染色檢查為準，送給健保的是醫師確認過的紀錄。</p>
+</section>
+
+<nav class="toc"><b>目錄</b><ol>
+  <li><a href="#open">打開填表頁面</a></li>
+  <li><a href="#batch">看診前：批次產生草稿</a></li>
+  <li><a href="#pre">第一階段：術前囊袋</a></li>
+  <li><a href="#plaque">牙菌斑紀錄（三次）</a></li>
+  <li><a href="#post">第三階段：術後囊袋</a></li>
+  <li><a href="#out">預覽、完成、上傳</a></li>
+  <li><a href="#keys">鍵盤操作</a></li>
+  <li><a href="#faq">常見問題</a></li>
+</ol></nav>
+
+<section id="open">
+  <h2><span class="n">1</span>打開填表頁面</h2>
+  <ol class="steps">
+    <li>打開桌面的「健保附件工具」，按「牙周病填表」，瀏覽器會打開填表頁面。</li>
+    <li>左上角的「醫師」選自己。清單只會列出你的牙周病統合治療療程，程式記得上次選的醫師。</li>
+    <li>預設只顯示還沒完成的病患。要找人可以在搜尋框打姓名或病歷號。</li>
+    <li>清單上沒有的病患（例如 Cooper 還沒輸入 91021C），在右上角輸入病歷號，按「用病歷號開表」。</li>
+  </ol>
+  <figure><img src="perio_guide/list.png" alt="病患清單"><figcaption>病患清單。「填表進度」欄顯示術前、術後填了幾格、牙菌斑記錄了幾次，以及還有多少草稿待確認。</figcaption></figure>
+</section>
+
+<section id="batch">
+  <h2><span class="n">2</span>看診前：批次產生草稿</h2>
+  <p>AI 判讀一張環口片大約要半分鐘，所以建議前一天或早上先一次處理完，助理也可以操作。</p>
+  <ol class="steps">
+    <li>先選醫師，再勾選病患。表頭的勾選框可以全選目前清單。</li>
+    <li>按 <span class="btn">🤖 批次 AI 產生草稿</span>，確認視窗會說明要做什麼，按確定開始。</li>
+    <li>程式一位一位處理，期間不要關掉頁面：
+      <ul>
+        <li><b>術前囊袋</b>：遮起缺牙、植牙，空格依骨吸收分級預填草稿。</li>
+        <li><b>第 1 次牙菌斑</b>：還沒有資料的話，依常見的清潔死角預填草稿。</li>
+        <li><b>術後囊袋</b>：不會填。</li>
+        <li><b>已經鎖定的部分</b>：不會動。</li>
+      </ul></li>
+    <li>做完後，清單上每位病患下面會寫處理結果。</li>
+  </ol>
+  <figure><img src="perio_guide/batch.png" alt="批次處理結果"><figcaption>批次做完的樣子。每位病患都寫了預填幾格、哪幾顆判成缺牙或植牙。這些都只是草稿，要等醫師打開核對。</figcaption></figure>
+  <div class="note">同一張環口片只會收一次 AI 判讀費用，之後再批次或再按，都用已存好的結果。</div>
+</section>
+
+<section id="pre">
+  <h2><span class="n">3</span>第一階段：術前囊袋</h2>
+  <p>點病患那一列打開表單。上面是這位病患的環口片（從 EzDent-i 直接取出，可以切換小、中、大，點一下放大），下面是表格，往下捲時環口片會一直留在上面，方便對照。</p>
+
+  <h3>3-1 產生初稿</h3>
+  <p>沒有批次處理過的病患，在「① 術前囊袋」按 <span class="btn">🤖 AI 判讀並產生初稿</span>。</p>
+  <ul>
+    <li>AI 判讀的缺牙、植牙、殘根、阻生齒會自動遮起來，這幾顆不能填，也不算進齒數。</li>
+    <li>殘根會照天然牙處理。如果要拔，點那顆的牙位號碼，改成缺牙。</li>
+    <li>其他空格依下表預填草稿：</li>
+  </ul>
+  <table>
+    <tr><th>AI 判讀的骨吸收</th><th>鄰接面（近心、遠心各用那一側的分級）</th><th>中間點（頰側、舌側中央）</th></tr>
+    <tr><td>無（骨脊在 CEJ 下 1–2 mm 內）</td><td>3 mm</td><td>2 mm</td></tr>
+    <tr><td>輕度（少於根長 15%）</td><td>4 mm</td><td>3 mm</td></tr>
+    <tr><td>中度（15–33%）</td><td>5 mm</td><td>5 mm</td></tr>
+    <tr><td>重度（超過 33% 或垂直缺損）</td><td>7 mm</td><td>6 mm</td></tr>
+  </table>
+  <p>中間點取兩側較淺的那一級。這張表是程式裡固定的換算規則，不是 AI 給的數字。已經輸入的格子不會被蓋掉。</p>
+  <figure><img src="perio_guide/pre_ai.png" alt="術前初稿"><figcaption>產生初稿後：上方黃色列顯示還有幾格草稿，AI 區塊列出缺牙、植牙、殘根。表格裡的虛線框就是草稿。</figcaption></figure>
+  <div class="note">AI 判讀還沒經過大量驗證，同一張片子換不同模型可能判成不同的缺牙。請一定對照環口片和口內實際狀況，判錯就點牙位號碼改正。</div>
+
+  <h3>3-2 探診、修改草稿</h3>
+  <ul>
+    <li>點一格，直接按數字鍵輸入實測值，游標會自動跳到下一格。</li>
+    <li>和草稿一樣的值也請重新輸入一次（或點過），虛線消失，表示這格已經實際測過。</li>
+    <li>10 mm 以上按 <kbd>Shift</kbd>+數字（<kbd>Shift</kbd>+<kbd>0</kbd>＝10、<kbd>Shift</kbd>+<kbd>1</kbd>＝11…）。</li>
+    <li>勾右上角「顯示動搖度、根叉」，可以記錄動搖度（點一下循環 I→II→III）和根叉等級。</li>
+    <li>4 mm 是黃底，5 mm 以上是紅底。</li>
+  </ul>
+  <figure><img src="perio_guide/pre_edit.png" alt="修改草稿"><figcaption>左邊幾顆已經依實測輸入（實線），右邊還是草稿（虛線）。黃色列會即時顯示剩幾格草稿。</figcaption></figure>
+
+  <h3>3-3 醫師確認並鎖定</h3>
+  <p>全部核對完，確定日期和醫師都正確後，按黃色列右邊的 <span class="btn">醫師確認並鎖定</span>。</p>
+  <ul>
+    <li>如果還有沒修改過的草稿，確認視窗會提醒「還有 N 格是預填的草稿，確認後會當成實測值」。這個數字會記錄下來。</li>
+    <li>鎖定後這一頁不能修改。要改的話按 <span class="btn">解除鎖定修改</span>，改完再鎖一次。</li>
+    <li>任何一部分鎖定後，缺牙、植牙的設定也不能再改，因為術前、術後、牙菌斑共用同一份牙位設定。</li>
+  </ul>
+  <figure><img src="perio_guide/pre_lock.png" alt="已鎖定"><figcaption>鎖定後變成綠色，寫著誰在什麼時候確認。</figcaption></figure>
+</section>
+
+<section id="plaque">
+  <h2><span class="n">4</span>牙菌斑紀錄（三次）</h2>
+  <p>「③ 牙菌斑」上面可以切換第 1、2、3 次。健保要求術前、術後至少各一次；第 1 次通常是第一階段當天，最後一次通常是第三階段當天。</p>
+  <ul>
+    <li><b>點一下格子</b>：在有、無之間切換。也可以連續按 <kbd>1</kbd>（有）、<kbd>0</kbd>（無）輸入，游標會自動跳格。</li>
+    <li><b>快捷按鈕</b>（填入的都是草稿）：
+      <ul>
+        <li><span class="btn">全部設為 0（草稿）</span>：所有格子設成 0。</li>
+        <li><span class="btn">全部設為 1（草稿）</span>：所有格子設成 1。</li>
+        <li><span class="btn">依風險區預填草稿</span>：只填空格。大臼齒的鄰接面、下顎前牙舌側、AI 看到骨吸收中度以上那一側的鄰接面設成 1，其他設成 0。</li>
+      </ul>
+      做法是先用快捷鍵鋪底，再對照染色結果，點選有差異的格子。</li>
+    <li><b>AI 判讀染色照片</b>：選這一次塗顯示劑後拍的口內照片，一次最多 8 張（正面、左右側、上下咬合面）。AI 只填照片看得到、還空著的格子，填入的也是草稿；照片看不到的部位要自己補。</li>
+    <li>表格下方會即時算出牙菌斑指數。</li>
+    <li>核對完按 <span class="btn">醫師確認並鎖定</span>。每一次的紀錄都要各自鎖定。</li>
+  </ul>
+  <figure><img src="perio_guide/plaque.png" alt="牙菌斑"><figcaption>批次預填的風險區草稿（虛線框）。紅色是有牙菌斑，實線格子是已經依染色結果點過的。</figcaption></figure>
+</section>
+
+<section id="post">
+  <h2><span class="n">5</span>第三階段：術後囊袋</h2>
+  <p>同一位病患會留在清單上，打開後切到「② 術後囊袋」。牙位架構（缺牙、植牙）跟術前共用，不用重設。</p>
+  <ol class="steps">
+    <li>按 <span class="btn">產生術後編輯底稿（複製術前紀錄）</span>：把術前數值複製到術後空格當草稿，等於預設「沒有改善」。</li>
+    <li>複測時有幾種方式：
+      <ul>
+        <li><b>一格一格輸入</b>：跟術前一樣，直接按數字鍵。</li>
+        <li><b>批次輸入實測值</b>：點牙位號碼選取幾顆（會變藍色），再按 1～9，這幾顆的六個點都會設成那個值。這算醫師輸入的實測值，不是草稿。個別點不同的話，設完再直接改那一格。</li>
+      </ul></li>
+    <li>上方的進度條會即時顯示：術前 ≥5 mm 的牙中，術後至少一點改善 ≥2 mm 的比例（第三階段要 ≥70%），以及各次牙菌斑指數。</li>
+    <li>核對完按 <span class="btn">醫師確認並鎖定</span>。</li>
+  </ol>
+  <figure><img src="perio_guide/post.png" alt="術後囊袋"><figcaption>術後頁：藍色是選取中的牙位，綠色底線表示比術前改善 2 mm 以上，進度條顯示目前的改善率。</figcaption></figure>
+  <div class="note">術後沒有「健康牙位預設 2–3 mm」這種底稿。改善率是健保核付的門檻，如果預設值本身就達標，沒探診直接確認也會通過，所以改善的數字一定要醫師親自輸入。</div>
+</section>
+
+<section id="out">
+  <h2><span class="n">6</span>預覽、完成、上傳</h2>
+  <p>「④ 預覽輸出表單」會照官方版面畫出兩張表：「牙周病檢查紀錄表（版本 B）」和「牙菌斑控制紀錄表」。</p>
+  <ul>
+    <li>還有草稿、或有資料卻沒鎖定的部分時，預覽上會印「草稿 未經醫師確認」，上方會列出還差哪些。這時「完成」和「下載」都不能按，伺服器也會再檢查一次。</li>
+    <li>收案條件（總齒數 ≥16、≥5 mm 的牙 ≥6 顆）或改善率不到時，按完成前會先提醒。</li>
+  </ul>
+  <figure><img src="perio_guide/out_draft.png" alt="草稿浮水印"><figcaption>還有術後草稿沒確認，所以預覽印著浮水印，也不能完成。</figcaption></figure>
+  <figure><img src="perio_guide/out_ready.png" alt="可以完成"><figcaption>全部鎖定後，就可以按「完成，交給健保附件工具上傳」。</figcaption></figure>
+  <h3>什麼時候按「完成」</h3>
+  <table>
+    <tr><th>時機</th><th>要鎖定的部分</th><th>結果</th></tr>
+    <tr><td>第一階段（91021C）做完</td><td>術前囊袋、第 1 次牙菌斑</td><td>表單存起來，第二階段（91022C）就附得上。清單顯示「第一階段已完成」，病患會繼續留在清單上。</td></tr>
+    <tr><td>第三階段（91023C）做完</td><td>術後囊袋，以及最後一次牙菌斑</td><td>再按一次完成，產生新的表單，清單顯示「全部完成」。</td></tr>
+  </table>
+  <figure><img src="perio_guide/finish.png" alt="已完成"><figcaption>按下完成後的訊息。</figcaption></figure>
+  <div class="ok">下次執行健保附件工具時，這兩張表會出現在這個療程 91022C／91023C 那次就診的審核頁面。助理確認後，才會上傳到 Cooper。</div>
+</section>
+
+<section id="keys">
+  <h2><span class="n">7</span>鍵盤操作</h2>
+  <table>
+    <tr><th>按鍵</th><th>囊袋表</th><th>牙菌斑表</th></tr>
+    <tr><td><kbd>0</kbd>～<kbd>9</kbd></td><td>輸入深度，自動跳下一格</td><td><kbd>1</kbd> 有、<kbd>0</kbd> 無，自動跳下一格</td></tr>
+    <tr><td><kbd>Shift</kbd>+數字</td><td>10 mm 以上（<kbd>Shift</kbd>+<kbd>0</kbd>＝10）</td><td>—</td></tr>
+    <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td colspan="2">移到上一格、下一格</td></tr>
+    <tr><td><kbd>Backspace</kbd></td><td>清除這格並退回上一格</td><td>—</td></tr>
+    <tr><td><kbd>Delete</kbd></td><td>清除這格</td><td>—</td></tr>
+  </table>
+</section>
+
+<section id="faq">
+  <h2><span class="n">8</span>常見問題</h2>
+  <h3>填到一半關掉，資料會不見嗎？</h3>
+  <p>不會。每次修改都會自動存到診所的共用資料夾，換一台電腦打開同一位病患也接得上。網路斷掉時，資料會先留在這台電腦，下次打開會自動還原。</p>
+  <h3>為什麼按不了「完成」？</h3>
+  <p>到「④ 預覽輸出表單」看最上面的黃色說明，它會列出哪一部分還有草稿、哪一部分還沒鎖定。</p>
+  <h3>鎖定後發現打錯了？</h3>
+  <p>到那一頁按「解除鎖定修改」，改完再鎖一次。如果已經按過完成，記得再按一次完成，健保附件工具才會用新的表。</p>
+  <h3>沒有 AI 的 API key 也能用嗎？</h3>
+  <p>可以。只有三個 AI 按鈕會變灰：「AI 判讀並產生初稿」、「批次 AI 產生草稿」、「AI 判讀染色照片」。其他功能都照常，包括點牙位號碼標缺牙、植牙，直接輸入探診數值，牙菌斑的快捷按鈕，複製術前底稿，改善率，鎖定和完成。只是囊袋要從空白開始填。要用 AI，請在健保附件工具的審核頁面按「設定」輸入 API key。</p>
+  <h3>AI 判讀的缺牙、植牙不對？</h3>
+  <p>在「① 術前囊袋」點那顆的牙位號碼，切換正常、缺牙、植牙、殘根、阻生齒（後四種都不填、不算進齒數）。如果已經有部分鎖定，要先解除鎖定。</p>
+  <h3>環口片和病患資料會送到哪裡？</h3>
+  <p>按 AI 判讀時，環口片（或染色照片）會送到健保附件工具「設定」裡選的 AI 服務。只有影像會送出，病患姓名和身分證字號不會。填表內容只存在診所的共用資料夾。</p>
+  <h3>可以只用手打、不用 AI 嗎？</h3>
+  <p>可以。AI 和快捷按鈕都是選用的，一格一格輸入完全一樣能用；最後同樣要按「醫師確認並鎖定」。</p>
+</section>
+
+</main>
+</body>
+</html>

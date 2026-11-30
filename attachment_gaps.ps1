@@ -11,6 +11,68 @@ function ConvertTo-DisplayDate([string]$roc) {
     return ('{0:D4}/{1}/{2}' -f ([int]$roc.Substring(0, 3) + 1911), $roc.Substring(3, 2), $roc.Substring(5, 2))
 }
 
+# ---- what an upload does not change is read once (2026-11-29) ----
+# The review page asks for the list status and the gaps again after every
+# upload and every 撤回. Both used to read operate.DBF (148 MB), op_opasm.DBF
+# (155 MB), OPERASMC and PATIENT again each time, about 10 seconds a click,
+# although an upload only ever changes E_rc13, and what the assistant does in
+# Cooper meanwhile (「1.資料轉入選取」) only E_rc11. So the visits of the
+# range, their codes and the patients' names are kept for up to
+# $script:GapsBaseMaxAgeSeconds and E_rc11 / E_rc13 are still read every time.
+# Someone correcting a past visit's codes in Cooper during a review shows up
+# here at the latest that many seconds later (or on the next run).
+$script:GapsBase = $null
+$script:GapsBaseMaxAgeSeconds = 600
+$script:GapsNameById = @{}
+function Get-GapsRangeBase {
+    param([Parameter(Mandatory)][datetime]$StartDate, [Parameter(Mandatory)][datetime]$EndDate, [switch]$Fresh)
+    $rocStart = ConvertTo-RocDateString $StartDate
+    $rocEnd = ConvertTo-RocDateString $EndDate
+    $b = $script:GapsBase
+    if ($b -and -not $Fresh -and $b.RocStart -eq $rocStart -and $b.RocEnd -eq $rocEnd -and ((Get-Date) - $b.LoadedAt).TotalSeconds -le $script:GapsBaseMaxAgeSeconds) { return $b }
+    Assert-CooperReachable
+    $b = @{ RocStart = $rocStart; RocEnd = $rocEnd; LoadedAt = (Get-Date) }
+    # Columns: 0 病歷編號 1 就診次數 2 就診日期 3 看診狀態 4 健保否 5 申報金額 6 健保診察碼
+    $b.Visits = [FastDbf]::Scan((Join-Path $script:Site.CooperRoot 'operate.DBF'), [string[]]@('病歷編號', '就診次數', '就診日期', '看診狀態', '健保否', '申報金額', '健保診察碼'), '就診日期', $rocStart, $rocEnd, $null, $null)
+    $b.VisitKeys = [System.Collections.Generic.HashSet[string]]::new()
+    $b.DateByKey = @{}
+    foreach ($r in $b.Visits) { $k = "$($r[0].Trim())|$([int]$r[1])"; [void]$b.VisitKeys.Add($k); $b.DateByKey[$k] = $r[2].Trim() }
+    $b.NeedsCode = @{}; $b.CodesByKey = @{}
+    $b.NeedKeys = [System.Collections.Generic.HashSet[string]]::new()
+    if ($b.VisitKeys.Count -gt 0) {
+        foreach ($r in (Read-Dbf -Path (Join-Path $script:Site.CooperRoot 'OPERASMC.DBF'))) { $b.NeedsCode[$r.醫令編號.Trim()] = ($r.'內含Ｘ光' -eq 'Y') -or ($r.'檢附Ｘ光' -eq 'Y') }
+        foreach ($o in [FastDbf]::Scan((Join-Path $script:Site.CooperRoot 'op_opasm.DBF'), [string[]]@('病歷編號', '就診次數', '處置代號'), $null, $null, $null, [string[]]@('病歷編號', '就診次數'), $b.VisitKeys)) {
+            $k = "$($o[0].Trim())|$([int]$o[1])"
+            $code = $o[2].Trim()
+            if (-not $b.CodesByKey.ContainsKey($k)) { $b.CodesByKey[$k] = New-Object System.Collections.Generic.List[string] }
+            $b.CodesByKey[$k].Add($code)
+            if ($b.NeedsCode[$code] -or $code -in $evidenceRuleCodes) { [void]$b.NeedKeys.Add($k) }    # Cooper's flag, or a code the clinic's rules cover
+        }
+        # 00315C sits on the visit as its examination-fee code, not among the treatment lines.
+        foreach ($r in $b.Visits) {
+            $examCode = $r[6].Trim()
+            if ($examCode -in $sameDayPanoCodes) {
+                $k = "$($r[0].Trim())|$([int]$r[1])"
+                if (-not $b.CodesByKey.ContainsKey($k)) { $b.CodesByKey[$k] = New-Object System.Collections.Generic.List[string] }
+                $b.CodesByKey[$k].Add($examCode)
+                [void]$b.NeedKeys.Add($k)
+            }
+        }
+    }
+    $script:GapsBase = $b
+    return $b
+}
+# Patient names by chart number; PATIENT.DBF is read only for numbers not asked for before.
+function Get-GapsPatientNames {
+    param([string[]]$Ids)
+    $want = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Ids | Where-Object { $_ -and -not $script:GapsNameById.ContainsKey($_) }))
+    if ($want.Count -gt 0) {
+        foreach ($id in $want) { $script:GapsNameById[$id] = '' }    # not found is an answer too
+        foreach ($r in [FastDbf]::Scan((Join-Path $script:Site.CooperRoot 'PATIENT.DBF'), [string[]]@('病歷編號', '病患姓名'), $null, $null, $null, [string[]]@('病歷編號'), $want)) { $script:GapsNameById[$r[0].Trim()] = $r[1].Trim() }
+    }
+    return $script:GapsNameById
+}
+
 # Per clinic day in the range: has Cooper's upload list (E_rc11) been generated
 # for it, and does it hold every visit that should be there? A visit can only
 # get an attachment once it is in that list, i.e. after 「1.資料轉入選取」 was
@@ -22,7 +84,7 @@ function Get-CooperListStatus {
     Assert-CooperReachable
     $rocStart = ConvertTo-RocDateString $StartDate
     $rocEnd = ConvertTo-RocDateString $EndDate
-    $op =[FastDbf]::Scan((Join-Path $script:Site.CooperRoot 'operate.DBF'), [string[]]@('病歷編號', '就診次數', '就診日期', '看診狀態', '健保否', '申報金額'), '就診日期', $rocStart, $rocEnd, $null, $null)
+    $op = (Get-GapsRangeBase -StartDate $StartDate -EndDate $EndDate).Visits    # kept between calls, see Get-GapsRangeBase
     $inList = [System.Collections.Generic.HashSet[string]]::new()
     $listCount = @{}
     foreach ($r in [FastDbf]::Scan((Join-Path $script:GapsCooperDataRoot 'E_rc11.DBF'), [string[]]@('病歷編號', '就診次數', '就醫日期'), '就醫日期', $rocStart, $rocEnd, $null, $null)) {
@@ -38,8 +100,7 @@ function Get-CooperListStatus {
         [void]$out.Add([pscustomobject]@{ RocDate = $g.Name; Display = (ConvertTo-DisplayDate $g.Name); Visits = $g.Count; Expected = $expected.Count; InList = [int]$listCount[$g.Name]; Generated = ([int]$listCount[$g.Name] -gt 0); MissingIds = @($missing | ForEach-Object { $_[0].Trim() }); MissingNames = @() })
     }
     if ($missingIds.Count -gt 0) {
-        $nameById = @{}
-        foreach ($r in [FastDbf]::Scan((Join-Path $script:Site.CooperRoot 'PATIENT.DBF'), [string[]]@('病歷編號', '病患姓名'), $null, $null, $null, [string[]]@('病歷編號'), $missingIds)) { $nameById[$r[0].Trim()] = $r[1].Trim() }
+        $nameById = Get-GapsPatientNames -Ids ([string[]]@($missingIds))
         foreach ($d in $out) { $d.MissingNames = @($d.MissingIds | ForEach-Object { if ($nameById[$_]) { $nameById[$_] } else { $_ } }) }
     }
     return $out.ToArray()
@@ -68,37 +129,10 @@ function Get-CooperListNotices {
 function Get-AttachmentGaps {
     param([Parameter(Mandatory)][datetime]$StartDate, [Parameter(Mandatory)][datetime]$EndDate)
     Assert-CooperReachable
-    $rocStart = ConvertTo-RocDateString $StartDate
-    $rocEnd = ConvertTo-RocDateString $EndDate
-    $visitRows =[FastDbf]::Scan((Join-Path $script:Site.CooperRoot 'operate.DBF'), [string[]]@('病歷編號', '就診次數', '就診日期', '健保診察碼'), '就診日期', $rocStart, $rocEnd, $null, $null)
-    $visitKeys = [System.Collections.Generic.HashSet[string]]::new()
-    $dateByKey = @{}
-    foreach ($r in $visitRows) { $k = "$($r[0].Trim())|$([int]$r[1])"; [void]$visitKeys.Add($k); $dateByKey[$k] = $r[2].Trim() }
-    if ($visitKeys.Count -eq 0) { return @() }
-
-    $rules = Read-Dbf -Path (Join-Path $script:Site.CooperRoot 'OPERASMC.DBF')
-    $needsCode = @{}
-    foreach ($r in $rules) { $needsCode[$r.醫令編號.Trim()] = ($r.'內含Ｘ光' -eq 'Y') -or ($r.'檢附Ｘ光' -eq 'Y') }
-    $codesByKey = @{}
-    $needKeys = [System.Collections.Generic.HashSet[string]]::new()
-    foreach ($o in [FastDbf]::Scan((Join-Path $script:Site.CooperRoot 'op_opasm.DBF'), [string[]]@('病歷編號', '就診次數', '處置代號'), $null, $null, $null, [string[]]@('病歷編號', '就診次數'), $visitKeys)) {
-        $k = "$($o[0].Trim())|$([int]$o[1])"
-        $code = $o[2].Trim()
-        if (-not $codesByKey.ContainsKey($k)) { $codesByKey[$k] = New-Object System.Collections.Generic.List[string] }
-        $codesByKey[$k].Add($code)
-        if ($needsCode[$code] -or $code -in $evidenceRuleCodes) { [void]$needKeys.Add($k) }    # Cooper's flag, or a code the clinic's rules cover
-    }
-    # 00315C sits on the visit as its examination-fee code, not among the treatment lines.
-    foreach ($r in $visitRows) {
-        $examCode = $r[3].Trim()
-        if ($examCode -in $sameDayPanoCodes) {
-            $k = "$($r[0].Trim())|$([int]$r[1])"
-            if (-not $codesByKey.ContainsKey($k)) { $codesByKey[$k] = New-Object System.Collections.Generic.List[string] }
-            $codesByKey[$k].Add($examCode)
-            [void]$needKeys.Add($k)
-        }
-    }
-    if ($needKeys.Count -eq 0) { return @() }
+    # The visits, their codes and which of them need an attachment: kept between calls (Get-GapsRangeBase).
+    $base = Get-GapsRangeBase -StartDate $StartDate -EndDate $EndDate
+    $dateByKey = $base.DateByKey; $needsCode = $base.NeedsCode; $codesByKey = $base.CodesByKey; $needKeys = $base.NeedKeys
+    if ($base.VisitKeys.Count -eq 0 -or $needKeys.Count -eq 0) { return @() }
 
     $namesByKey = @{}
     foreach ($r in [FastDbf]::Scan((Join-Path $script:GapsCooperDataRoot 'E_rc13.DBF'), [string[]]@('病歷編號', '就診次數', '檔名'), $null, $null, $null, [string[]]@('病歷編號', '就診次數'), $needKeys)) {
@@ -109,9 +143,7 @@ function Get-AttachmentGaps {
     $inList = [System.Collections.Generic.HashSet[string]]::new()
     foreach ($r in [FastDbf]::Scan((Join-Path $script:GapsCooperDataRoot 'E_rc11.DBF'), [string[]]@('病歷編號', '就診次數'), $null, $null, $null, [string[]]@('病歷編號', '就診次數'), $needKeys)) { [void]$inList.Add("$($r[0].Trim())|$([int]$r[1])") }
 
-    $ids = [System.Collections.Generic.HashSet[string]]::new([string[]]@($needKeys | ForEach-Object { ($_ -split '\|')[0] }))
-    $nameById = @{}
-    foreach ($r in [FastDbf]::Scan((Join-Path $script:Site.CooperRoot 'PATIENT.DBF'), [string[]]@('病歷編號', '病患姓名'), $null, $null, $null, [string[]]@('病歷編號'), $ids)) { $nameById[$r[0].Trim()] = $r[1].Trim() }
+    $nameById = Get-GapsPatientNames -Ids ([string[]]@($needKeys | ForEach-Object { ($_ -split '\|')[0] } | Select-Object -Unique))
 
     $rows = foreach ($k in ($needKeys | Sort-Object { $dateByKey[$_] }, { $_ })) {
         $codes = @($codesByKey[$k])

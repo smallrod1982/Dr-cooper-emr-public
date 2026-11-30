@@ -137,7 +137,9 @@ Write-Host ("相機資料夾 {0} ~ {1}：{2} 張照片，逐張看是不是記�
 # call and a few seconds each (first run over a long span only).
 if ($null -eq $script:PhotoCache) { $null = Get-PhotoCacheCount }
 $unread = @($photos | Where-Object { -not $script:PhotoCache.ContainsKey(('{0}|{1}|{2}' -f $_.FullName.ToLower(), $_.Length, $_.LastWriteTimeUtc.Ticks)) }).Count
-if ($unread -gt 0) { Write-Host ("其中 {0} 張還沒辨識過，這次會送去 AI（每張約 5 秒，大約 {1} 分鐘；之後不會再送）。" -f $unread, [Math]::Max(1, [int][Math]::Ceiling($unread * 5.5 / 60))) -ForegroundColor Yellow }
+$docNoAi = -not (Test-VisionReady)
+if ($unread -gt 0 -and $docNoAi) { Write-Host ("其中 {0} 張還沒辨識過；沒有 AI 的 API key，這些照片認不出是不是記錄表，缺的表請在審核頁面用「自己選檔案」補。" -f $unread) -ForegroundColor Yellow }
+elseif ($unread -gt 0) { Write-Host ("其中 {0} 張還沒辨識過，這次會送去 AI（每張約 5 秒，大約 {1} 分鐘；之後不會再送）。" -f $unread, [Math]::Max(1, [int][Math]::Ceiling($unread * 5.5 / 60))) -ForegroundColor Yellow }
 
 $formTypes = @($docTypeLabel.Keys)
 $docs = New-Object System.Collections.ArrayList
@@ -145,6 +147,7 @@ $groupId = 0; $lastTime = $null; $n = 0
 foreach ($f in $photos) {
     $n++
     if ($n % 25 -eq 0) { Write-Host "  $n / $($photos.Count)" }
+    if ($env:DRCOOPER_PROGRESS -and ($n % 3 -eq 0 -or $n -eq 1)) { Write-Host "##progress 3 $n $($photos.Count) 第 $n／$($photos.Count) 張照片" }    # the launcher's progress bar
     $t = ConvertFrom-CameraFileName $f.Name
     if (-not $t) { continue }
     if (-not $lastTime -or ($t - $lastTime).TotalSeconds -gt 120) { $groupId++ }    # same burst = shot within two minutes of the previous one
@@ -268,7 +271,7 @@ foreach ($k in $todoKeys) {
         $orphans = @($inWindow | Where-Object { -not $_.OwnerPid } | Sort-Object { [Math]::Abs(($_.Time - $visitDay).TotalDays) } | Select-Object -First 3)
         if ($orphans.Count -eq 0) {
             $shownTo = $winTo.AddDays(-1); if ($shownTo -gt $to) { $shownTo = $to }
-            [void]$missing.Add([pscustomobject]@{ Id = $baseId; Name = $name; VisitDate = $display; Code = $code; Note = "找不到「$label」的照片（相機資料夾 $($winFrom.ToString('yyyy/MM/dd')) ~ $($shownTo.ToString('yyyy/MM/dd'))）。請確認表單拍了沒有、照片有沒有留在相機資料夾。" })
+            [void]$missing.Add([pscustomobject]@{ Id = $baseId; Name = $name; VisitDate = $display; Code = $code; Note = $(if ($docNoAi) { "沒有 AI 辨識，認不出相機資料夾裡哪張是「$label」（$($winFrom.ToString('yyyy/MM/dd')) ~ $($shownTo.ToString('yyyy/MM/dd'))）：請用「自己選檔案」選表單照片；牙周病檢查紀錄表、牙菌斑控制紀錄表也可以改用牙周填表頁面產生。" } else { "找不到「$label」的照片（相機資料夾 $($winFrom.ToString('yyyy/MM/dd')) ~ $($shownTo.ToString('yyyy/MM/dd'))）。請確認表單拍了沒有、照片有沒有留在相機資料夾。" }) })
             continue
         }
         $i = 0

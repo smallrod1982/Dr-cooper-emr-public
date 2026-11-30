@@ -10,11 +10,7 @@
 
 . "$PSScriptRoot\vision_providers.ps1"   # also loads credmgr.ps1 / credprompt.ps1
 
-function Get-AnthropicApiKey {
-    $cred = Get-OrPromptWindowsCredential -Target 'AnthropicApiKey' -DefaultUsername 'api'
-    if (-not $cred) { throw "沒有可用的 Anthropic API key（使用者取消輸入）。" }
-    return $cred.Password
-}
+function Get-AnthropicApiKey { return (Get-VisionApiKey -Provider 'claude') }   # no entry window mid-run (vision_providers.ps1)
 
 # Same Invoke-WebRequest -UseBasicParsing + manual UTF-8 decode pattern
 # as Get-PhotoPatientIdentity below -- see its comment for why.
@@ -101,7 +97,9 @@ note 欄位裡不要寫出身分證字號、健保卡號這類號碼，只描述
     try {
         $json = Invoke-VisionJson -ImagePath $ImagePath -Prompt $prompt
     } catch {
-        return [pscustomobject]@{ Name=$null; IdLast4=$null; Confidence='none'; IsIntraoral=$null; Note="辨識失敗: $($_.Exception.Message)" }
+        $m = $_.Exception.Message
+        if ($m.StartsWith($script:NoAiTag)) { return [pscustomobject]@{ Name=$null; IdLast4=$null; Confidence='none'; IsIntraoral=$null; NoAi=$true; Note='沒有使用 AI 辨識（這台電腦沒有 API key），請人工比對照片。' } }
+        return [pscustomobject]@{ Name=$null; IdLast4=$null; Confidence='none'; IsIntraoral=$null; Note="辨識失敗: $m" }
     }
     return [pscustomobject]@{
         Name        = $json.name
@@ -131,6 +129,7 @@ $script:PhotoCachePath = $script:Site.PhotoCachePath
 $script:PhotoCache = $null
 $script:PhotoCacheHits = 0     # readings reused this run
 $script:PhotoAiCalls = 0       # photos actually sent to the AI this run
+$script:PhotoNoAi = 0          # photos left for a person to compare (no API key)
 # Raised when the prompt starts asking for something it did not before, so a
 # caller that needs the new part can tell an older reading and read it again.
 # 2 (2026-11-28): the ID number / birth date written on a paper form are read
@@ -157,8 +156,9 @@ function Get-PhotoPatientIdentityCached {
         # HasIdentityFields is false for readings saved before 2026-11-28, which lack the ID number / birth date.
         return [pscustomobject]@{ Name = $c.Name; IdNumber = $c.IdNumber; BirthDate = $c.BirthDate; IdLast4 = $c.IdLast4; HasIdentityFields = [bool]$c.PSObject.Properties['IdNumber']; PromptVersion = $(if ($c.PSObject.Properties['V']) { [int]$c.V } else { 1 }); Confidence = $c.Confidence; IsIntraoral = $c.IsIntraoral; DocType = (([string]$c.DocType).Trim() -replace '^([a-z_]+).*$', '$1'); ChartNo = $c.ChartNo; DocDate = $c.DocDate; Note = $c.Note; FromCache = $true }
     }
-    $script:PhotoAiCalls++
     $r = Get-PhotoPatientIdentity -ImagePath $ImagePath
+    if ($r.NoAi) { $script:PhotoNoAi++; $r | Add-Member -NotePropertyName FromCache -NotePropertyValue $false -Force; return $r }
+    $script:PhotoAiCalls++
     if ($r.Confidence -ne 'none' -or $r.DocType) {    # a failed call is not remembered
         $script:PhotoCache[$key] = [pscustomobject]@{ Name = $r.Name; IdNumber = $r.IdNumber; BirthDate = $r.BirthDate; IdLast4 = $r.IdLast4; Confidence = $r.Confidence; IsIntraoral = $r.IsIntraoral; DocType = $r.DocType; ChartNo = $r.ChartNo; DocDate = $r.DocDate; Note = $r.Note; V = $script:PhotoPromptVersion }
         # The file may be shared between PCs: pick up what another PC saved since this

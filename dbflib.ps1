@@ -102,7 +102,7 @@ function ConvertFrom-RocDate {
 # process + its main window title. This script never launches it and never logs in --
 # that stays the user's own action; it only checks and prompts/waits.
 $script:EmrProcessName = 'cooper_xemr'
-$script:EmrExePath = 'Y:\COOPER\簽約新程式xemr_1.20.14\cooper_xemr.exe'
+$script:EmrExePath = '北昕電子病歷系統 cooper_xemr.exe'    # shown in the prompt only; where it is installed differs per PC
 $script:EmrTitlePattern = '北昕電子病歷系統'
 
 function Test-EmrSystemReady {

@@ -8,6 +8,8 @@ xray_staging/
 *.jpeg
 cooper_import_log.txt
 review_tool.html
+# What the last run found, for 「繼續上次的審核」 (patient names, file paths).
+review_session.json
 待確認清單_*.md
 
 # Copies of Cooper's E_rc13 table taken before each direct write -- patient data.
@@ -32,6 +34,7 @@ photo_cache.json
 film_cache.json
 
 video/work/
+docs/work/
 video/*.mp4
 
 # Local fallback of the perio form charts (patient data), see site_config.ps1 perioFormsPath.
@@ -39,3 +42,7 @@ perio_forms/
 
 # Which real films the how-to video uses (file names carry part of the chart number).
 video/*.local.json
+
+# Installers downloaded by install_prereqs.ps1.
+tools/installers/
+self_eval_forms/

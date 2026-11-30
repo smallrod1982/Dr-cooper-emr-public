@@ -28,6 +28,7 @@ try {
     . "$PSScriptRoot\fastdbf.ps1"
     . "$PSScriptRoot\perio_data.ps1"
     . "$PSScriptRoot\ezdent_pano_sql.ps1"
+    . "$PSScriptRoot\perio_ai.ps1"
 } catch { Write-Host "執行中斷：$($_.Exception.Message)"; exit 1 }
 if ($StorePath) { $script:Site.PerioFormsPath = $StorePath; $script:Site.PerioFormsFallback = $false }
 
@@ -83,6 +84,25 @@ function New-RecordText([string]$StateText, $Summary, [string]$FinishedAt, $Fini
     # The chart itself is kept exactly as the page sent it.
     return @{ Text = $headJson.Substring(0, $headJson.Length - 1) + ',"state":' + $StateText + '}'; SavedAt = $now; FinishedAt = $FinishedAt }
 }
+# What still keeps a chart from becoming the NHI sheets: cells that were
+# pre-filled (AI draft, "fill all", copied baseline) and not yet confirmed,
+# or a part with values that the dentist has not confirmed and locked
+# ("醫師確認並鎖定" in the page). The page checks the same before 完成;
+# this is the server's own check, so a stale or edited page cannot skip it.
+function Get-PerioUnconfirmed([string]$StateText) {
+    $s = $StateText | ConvertFrom-Json
+    $names = @{ pre = '術前囊袋'; post = '術後囊袋'; pl0 = '第 1 次牙菌斑'; pl1 = '第 2 次牙菌斑'; pl2 = '第 3 次牙菌斑' }
+    $problems = @()
+    foreach ($sec in 'pre', 'post', 'pl0', 'pl1', 'pl2') {
+        $data = $(if ($sec -in 'pre', 'post') { $s.exam.$sec.pd } else { $p = @($s.plaque)[[int]$sec.Substring(2)]; if ($p) { $p.sites } })
+        $has = $false
+        if ($data) { foreach ($t in $data.PSObject.Properties) { foreach ($side in 'b', 'l') { if (@($t.Value.$side | Where-Object { $null -ne $_ }).Count) { $has = $true } } } }
+        $drafts = @($s.draft.$sec | Where-Object { $_ }).Count
+        if ($drafts -gt 0) { $problems += "$($names[$sec])還有 $drafts 格草稿沒確認" }
+        elseif ($has -and -not $s.locks.$sec) { $problems += "$($names[$sec])還沒按「醫師確認並鎖定」" }
+    }
+    return $problems
+}
 function Get-SavedAt([string]$Key) { $s = Get-RecordStatus $Key; if ($s) { [string]$s.savedAt } else { '' } }
 
 # Looked up in EzDent once per course per run (a film taken after the first
@@ -111,6 +131,12 @@ function Get-CoursePano($c) {
         }
     }
 }
+
+# The AI draft reads the pano only (clinic, 2026-11-29: 「牙周病填表都改成用
+# 環口片」). Reading the full-mouth periapical set as well was tried the same
+# day and dropped: the first real read of a 14-film set called all 32 teeth
+# present where the same patient's pano showed 7 missing. (The attachment run
+# still attaches the set as the NHI evidence; that is a separate rule.)
 
 function Send-Bytes($ctx, [int]$code, [string]$type, [byte[]]$bytes) {
     $ctx.Response.StatusCode = $code
@@ -166,6 +192,8 @@ while ($listener.IsListening) {
             if ($current -and $current -ne [string]$body.baseSavedAt) { Send-Json $ctx 409 @{ error = "另一台電腦（或另一個分頁）在 $current 改過這位病患的表，請重新載入再填，免得蓋掉對方的內容。"; savedAt = $current }; continue }
             $finishedAt = $null; $finishedSummary = $null
             if ($path -eq '/api/finish') {
+                $unconfirmed = @(Get-PerioUnconfirmed ([string]$body.stateText))
+                if ($unconfirmed.Count) { Send-Json $ctx 400 @{ error = "還不能產生申報表單：$($unconfirmed -join '；')。" }; continue }
                 foreach ($t in 'perio_chart', 'plaque_record') {
                     $data = [string]$body.sheets.$t
                     if ($data -notmatch '^data:image/jpeg;base64,') { throw "缺少 $t 圖檔" }
@@ -183,6 +211,41 @@ while ($listener.IsListening) {
             Write-PerioFileAtomic (Get-PerioRecordPath $c.Key) ([Text.Encoding]::UTF8.GetBytes($rec.Text))
             if ($path -eq '/api/finish') { Write-Host ("完成：{0} {1}（{2}）" -f $c.Name, $c.Pid, $c.Key) }
             Send-Json $ctx 200 @{ savedAt = $rec.SavedAt; finishedAt = $rec.FinishedAt }
+        } elseif ($path -eq '/docs/perio_guide.html') {
+            # The doctors' guide (the form's 「📖 操作教學」 button) and its screenshots.
+            Send-Bytes $ctx 200 'text/html; charset=utf-8' ([IO.File]::ReadAllBytes("$PSScriptRoot\docs\perio_guide.html"))
+        } elseif ($path -match '^/docs/perio_guide/([a-z_]+)\.png$') {
+            $f = Join-Path $PSScriptRoot "docs\perio_guide\$($Matches[1]).png"
+            if (Test-Path -LiteralPath $f) { Send-Bytes $ctx 200 'image/png' ([IO.File]::ReadAllBytes($f)) } else { Send-Json $ctx 404 @{ error = 'not found' } }
+        } elseif ($path -eq '/api/ai/info') {
+            Send-Json $ctx 200 (Get-PerioAiModelInfo)
+        } elseif ($path -eq '/api/ai/pano' -and $isPost) {
+            # The course's film, read by the AI service in the settings (perio_ai.ps1).
+            # Blocks this single-threaded server for the length of the call
+            # (usually well under a minute); the page waits for it.
+            $c = Find-Course ([string]$q['key'])
+            if (-not $c) { Send-Json $ctx 404 @{ error = '找不到這個療程' }; continue }
+            $file = $null
+            try { $file = Get-CoursePano $c } catch { Send-Json $ctx 503 @{ error = $_.Exception.Message }; continue }
+            if (-not $file) { Send-Json $ctx 404 @{ error = 'EzDent-i 裡找不到這位病患的環口片' }; continue }
+            Write-Host "AI 判讀環口片：$($c.Key)"
+            try { $r = Get-PerioPanoReading -ImagePath $file -Fresh:([bool]$q['fresh']) } catch { Send-Json $ctx 502 @{ error = "AI 判讀失敗：$($_.Exception.Message)" }; continue }
+            $name = [IO.Path]::GetFileName($file)
+            Send-Json $ctx 200 ([ordered]@{ reading = $r; panoDate = $(if ($name -match '_PAN_(\d{8})_') { $Matches[1] } else { '' }) })
+        } elseif ($path -eq '/api/ai/plaque' -and $isPost) {
+            $c = Find-Course ([string]$q['key'])
+            if (-not $c) { Send-Json $ctx 404 @{ error = '找不到這個療程' }; continue }
+            $body = Read-Body $req
+            $imgs = @($body.images | Where-Object { [string]$_ -match '^data:image/(jpeg|png);base64,' })
+            if ($imgs.Count -eq 0) { Send-Json $ctx 400 @{ error = '沒有收到照片' }; continue }
+            if ($imgs.Count -gt 8) { Send-Json $ctx 400 @{ error = '一次最多 8 張照片' }; continue }
+            Write-Host "AI 判讀牙菌斑染色照片：$($c.Key)，$($imgs.Count) 張"
+            $results = foreach ($d in $imgs) {
+                $s = [string]$d
+                try { Get-PerioPlaqueReading -ImageBytes ([Convert]::FromBase64String($s.Substring($s.IndexOf(',') + 1))) }
+                catch { [ordered]@{ photoOk = $false; note = "AI 判讀失敗：$($_.Exception.Message)"; teeth = @{} } }
+            }
+            Send-Json $ctx 200 ([ordered]@{ photos = @($results); ai = (Get-PerioAiModelInfo) })
         } elseif ($path -eq '/api/pano') {
             if ($q['t'] -ne $token) { Send-Json $ctx 403 @{ error = 'token' }; continue }
             $c = Find-Course ([string]$q['key'])

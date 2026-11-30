@@ -25,6 +25,8 @@ $script:ProgressState = [hashtable]::Synchronized(@{
     Results   = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))
     Missing   = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))
     StartedAt = (Get-Date)
+    Next      = ""     # what happens after this step (shown when done)
+    NextUrl   = ""     # the page to go on to; a button appears once it answers
 })
 $script:ProgressServer = $null
 
@@ -59,6 +61,8 @@ function Get-ProgressHtmlPage {
   .summary{font-size:14px;font-weight:600;padding:12px 14px;border-radius:8px;background:var(--good-bg);color:var(--good);margin-bottom:16px;display:none}
   .missing-title{color:var(--bad)}
   .empty{color:var(--muted);font-size:13px;padding:6px 0}
+  .next{display:none;font-size:14px;padding:12px 14px;border-radius:8px;border:2px solid var(--accent);margin-bottom:16px;line-height:1.6}
+  .next a{display:inline-block;margin-top:8px;padding:8px 16px;border-radius:8px;background:var(--accent);color:#fff;font-weight:700;text-decoration:none}
   .pulse{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--accent);margin-right:6px;animation:pulse 1s infinite}
   @keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
 </style>
@@ -69,6 +73,7 @@ function Get-ProgressHtmlPage {
   <div class="barWrap"><div class="bar" id="bar"></div></div>
   <div class="statusLine"><span class="pulse" id="pulse"></span><span id="status"></span></div>
   <div class="summary" id="summary"></div>
+  <div class="next" id="next"><b>下一步：</b><span id="nextText"></span><div id="nextGo"></div></div>
   <h2>已完成的案例（依日期分類） <span class="count" id="cnt-results">0</span></h2>
   <div class="card"><div id="resultsGroups"></div><div class="empty" id="resultsEmpty">尚無資料</div></div>
   <h2 class="missing-title">檔案缺失 / 需人工調查 <span class="count" id="cnt-missing">0</span></h2>
@@ -125,6 +130,15 @@ async function poll(){
     if (d.done){
       document.getElementById('pulse').style.display = 'none';
       if (d.summary){ const s = document.getElementById('summary'); s.textContent = d.summary; s.style.display='block'; }
+      if (d.next){
+        document.getElementById('next').style.display = 'block';
+        document.getElementById('nextText').textContent = d.next;
+        if (d.nextUrl) {
+          // Another port: no-cors only tells whether it answers, which is all we need.
+          let up = false; try { await fetch(d.nextUrl + 'status', { mode: 'no-cors', cache: 'no-store' }); up = true; } catch (e) {}
+          document.getElementById('nextGo').innerHTML = up ? `<a href="${d.nextUrl}">開啟審核頁面 →</a>` : '<span class="pulse"></span>審核頁面準備中…';
+        }
+      }
     }
   } catch(e) { /* server not ready yet, keep polling */ }
   setTimeout(poll, 1000);
@@ -137,7 +151,7 @@ poll();
 }
 
 function Start-ProgressWebUI {
-    param([string]$Title = "執行進度", [int]$Port = 8787)
+    param([string]$Title = "執行進度", [int]$Port = 8787, [switch]$NoBrowser)
 
     $script:ProgressState.Title = $Title
     $script:ProgressState.Current = 0
@@ -148,6 +162,7 @@ function Start-ProgressWebUI {
     $script:ProgressState.Results.Clear()
     $script:ProgressState.Missing.Clear()
     $script:ProgressState.StartedAt = Get-Date
+    $script:ProgressState.Next = ""; $script:ProgressState.NextUrl = ""
 
     $listener = New-Object Net.HttpListener
     $url = "http://localhost:$Port/"
@@ -155,6 +170,9 @@ function Start-ProgressWebUI {
     try {
         $listener.Start()
     } catch {
+        # Inside the full run nobody opens this page (the launcher shows the
+        # progress), so a busy port -- another run on this PC -- must not stop the work.
+        if ($NoBrowser) { Write-Host "（進度頁面沒有啟動：$url 已經有別的程式在用，不影響找片。）"; return }
         throw "無法啟動本機網頁伺服器於 $url（可能該埠號已被佔用）：$($_.Exception.Message)"
     }
 
@@ -178,6 +196,8 @@ function Start-ProgressWebUI {
                         message = $state.Message
                         done    = $state.Done
                         summary = $state.Summary
+                        next    = $state.Next
+                        nextUrl = $state.NextUrl
                         results = @($state.Results)
                         missing = @($state.Missing)
                     }
@@ -201,7 +221,7 @@ function Start-ProgressWebUI {
     $handle = $ps.BeginInvoke()
 
     $script:ProgressServer = [pscustomobject]@{ Listener = $listener; PS = $ps; Handle = $handle; Url = $url }
-    Start-Process $url
+    if (-not $NoBrowser) { Start-Process $url }
     Write-Host "進度頁面: $url"
 }
 
@@ -223,7 +243,8 @@ function Add-ProgressMissingRow {
 }
 
 function Complete-ProgressWebUI {
-    param([string]$Summary = "")
+    param([string]$Summary = "", [string]$Next = "", [string]$NextUrl = "")
+    $script:ProgressState.Next = $Next; $script:ProgressState.NextUrl = $NextUrl
     $script:ProgressState.Done = $true
     $script:ProgressState.Summary = $Summary
     $script:ProgressState.Message = "已完成"

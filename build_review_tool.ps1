@@ -55,7 +55,10 @@ function New-ReviewToolHtml {
         [switch]$NoAutoOpen
     )
 
+    $mi = 0
     $matchJs = foreach ($m in $Matches) {
+        $mi++
+        if ($env:DRCOOPER_PROGRESS) { Write-Host "##progress 4 $($mi - 1) $(@($Matches).Count) 第 $mi／$(@($Matches).Count) 張縮圖" }    # the launcher's progress bar
         $photoField = 'null'
         if ($m.PhotoPath -and (Test-Path $m.PhotoPath)) {
             $b64 = Convert-ImageToReviewThumbnail -ImagePath $m.PhotoPath
@@ -67,6 +70,8 @@ function New-ReviewToolHtml {
       via: "$(ConvertTo-JsString $m.Via)", confidence: "$(ConvertTo-JsString $m.Confidence)",
       source: "$(ConvertTo-JsString $m.Source)",
       status: "$(ConvertTo-JsString $m.Status)",
+      pick: "$(ConvertTo-JsString ([string]$m.Pick))",
+      tooth: "$(ConvertTo-JsString ([string]$m.Tooth))",
       photo: $photoField
     }
 "@

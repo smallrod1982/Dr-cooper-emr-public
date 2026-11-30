@@ -1,0 +1,17 @@
+vfpoledb.exe
+  Microsoft OLE DB Provider for Visual FoxPro 8.0 (8.00.0000.3117), 32-bit,
+  unmodified installer by Microsoft Corporation (InstallShield "Setup Launcher").
+  Needed only on PCs that write into Cooper (cooper_db_attach.ps1).
+
+Source (fetched over HTTPS on 2026-11-28; carried here since 2026-11-30 so a
+PC can install it without downloading):
+  https://download.microsoft.com/download/4/3/f/43fbe7c7-81ae-4a0e-acc1-8532a99c5d2d/vfpoledb.exe
+
+Size:   2334368 bytes
+SHA-256:
+  360d8d07b3453ab38e16df06a032ae5024a99db9948009a4ca5721a5df31c2c1
+The file has no Authenticode signature, so this hash is how to check it
+(install_prereqs.ps1 refuses to run it otherwise).
+
+Kept out of the public copy of the project (make_public_release.ps1); there
+install_prereqs.ps1 downloads it from the address above.

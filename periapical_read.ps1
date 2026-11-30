@@ -58,7 +58,9 @@ function Get-PeriapicalFilmReading {
     try {
         $json = Invoke-VisionJson -ImagePath $ImagePath -Prompt $prompt
     } catch {
-        return [pscustomobject]@{ Stage='unclear'; ToothNumber=$null; Confidence='low'; Note="辨識失敗: $($_.Exception.Message)" }
+        $m = $_.Exception.Message
+        if ($m.StartsWith($script:NoAiTag)) { return [pscustomobject]@{ Stage='unclear'; ToothNumber=$null; Confidence='low'; NoAi=$true; Note='沒有使用 AI 判讀（這台電腦沒有 API key）' } }
+        return [pscustomobject]@{ Stage='unclear'; ToothNumber=$null; Confidence='low'; Note="辨識失敗: $m" }
     }
     return [pscustomobject]@{
         Stage       = $json.stage
@@ -77,6 +79,7 @@ $script:FilmCachePath = Join-Path (Split-Path $script:Site.PhotoCachePath -Paren
 $script:FilmCache = $null
 $script:FilmCacheHits = 0
 $script:FilmAiCalls = 0
+$script:FilmNoAi = 0
 function Read-FilmCacheFile {
     $h = @{}
     if (Test-Path -LiteralPath $script:FilmCachePath) {
@@ -94,8 +97,9 @@ function Get-PeriapicalFilmReadingCached {
         $c = $script:FilmCache[$key]
         return [pscustomobject]@{ Stage = $c.Stage; ToothNumber = $c.ToothNumber; Confidence = $c.Confidence; Note = $c.Note }
     }
-    $script:FilmAiCalls++
     $r = Get-PeriapicalFilmReading -ImagePath $ImagePath
+    if ($r.NoAi) { $script:FilmNoAi++; return $r }    # not remembered: read it once a key is entered
+    $script:FilmAiCalls++
     if (([string]$r.Note) -notmatch '^辨識失敗') {
         $script:FilmCache[$key] = $r
         # Another PC may have saved since this run loaded the file: keep its readings.
@@ -127,7 +131,10 @@ function Test-PeriapicalStageCoverage {
         } catch {
             $r = [pscustomobject]@{ Stage = 'unclear'; ToothNumber = $null; Confidence = 'low'; Note = "AI判讀失敗：$($_.Exception.Message)" }
         }
-        $readings += [pscustomobject]@{ File = (Split-Path $f -Leaf); Stage = $r.Stage; ToothNumber = $r.ToothNumber; Confidence = $r.Confidence; Note = $r.Note }
+        $readings += [pscustomobject]@{ File = (Split-Path $f -Leaf); Stage = $r.Stage; ToothNumber = $r.ToothNumber; Confidence = $r.Confidence; Note = $r.Note; NoAi = [bool]$r.NoAi }
+    }
+    if ($readings.Count -and @($readings | Where-Object { -not $_.NoAi }).Count -eq 0) {
+        return [pscustomobject]@{ Satisfied = $false; NoAi = $true; Note = '沒有使用 AI 判讀（這台電腦沒有 API key）：哪張是術前、哪張是術後請人工確認'; Readings = $readings }
     }
 
     $parts = @()

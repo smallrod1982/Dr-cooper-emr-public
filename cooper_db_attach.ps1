@@ -16,7 +16,8 @@
 # for these rows, and the E_rc13 row is what the attachment list shows.
 #
 # The E_rc13 trio (DBF/CDX/FPT) is copied to cooper_backup\<timestamp>\ before
-# the first write of every run. Backups are never deleted by this script.
+# the first write of every run. Old ones are cleared after a new one is made:
+# the newest 30 and everything from the last 14 days stay (Remove-OldCooperBackups).
 
 Add-Type -AssemblyName System.Drawing
 . "$PSScriptRoot\dbflib.ps1"
@@ -69,14 +70,137 @@ function Backup-CooperAttachmentTable {
     $info = "來源：$Root`r`n時間：$(Get-Date -Format 'yyyy/MM/dd HH:mm:ss')`r`n" + (($files | ForEach-Object { "$($_.Name)  $($_.Length) bytes" }) -join "`r`n")
     [IO.File]::WriteAllText((Join-Path $dest 'backup_info.txt'), $info, (New-Object Text.UTF8Encoding($true)))
     $script:CooperBackupDone[$Root] = $dest
+    # Only once the new backup is complete; a failure here must never stop an upload.
+    try { [void](Remove-OldCooperBackups) } catch { Write-Host "清理舊備份時發生問題（不影響上傳）：$($_.Exception.Message)" -ForegroundColor Yellow }
     return $dest
+}
+
+# Old backups (2026-11-29, agreed by the clinic: 只留最近 30 份). One backup is
+# about 60 MB and one is made per run that uploads, so nothing was ever freed.
+# Removed: a folder directly under cooper_backup that
+#   - this script made: its name is exactly a timestamp (yyyyMMdd_HHmmss) and
+#     it holds backup_info.txt and nothing but E_rc13 files, and
+#   - is not among the newest $script:CooperBackupKeep such folders, and
+#   - is more than $script:CooperBackupMinDays days old (a day of repeated
+#     test runs cannot push out a recent backup).
+# Anything else there is never touched: attach_log.csv, folders named by hand
+# (e.g. 20261128_204353_before_generate).
+$script:CooperBackupKeep = 30
+$script:CooperBackupMinDays = 14
+function Remove-OldCooperBackups {
+    param([string]$BackupRoot = $script:CooperBackupRoot, [int]$Keep = $script:CooperBackupKeep, [int]$MinDays = $script:CooperBackupMinDays)
+    $removed = @()
+    if (-not (Test-Path -LiteralPath $BackupRoot)) { return $removed }
+    $mine = @(Get-ChildItem -LiteralPath $BackupRoot -Directory | Where-Object { $_.Name -match '^\d{8}_\d{6}$' } | Sort-Object Name -Descending)
+    if ($mine.Count -le $Keep) { return $removed }
+    $cut = (Get-Date).AddDays(-$MinDays)
+    foreach ($d in ($mine | Select-Object -Skip $Keep)) {
+        $taken = [datetime]::MinValue
+        if (-not [datetime]::TryParseExact($d.Name, 'yyyyMMdd_HHmmss', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$taken)) { continue }
+        if ($taken -gt $cut) { continue }
+        $inside = @(Get-ChildItem -LiteralPath $d.FullName -Force)
+        if (@($inside | Where-Object { $_.Name -ieq 'backup_info.txt' }).Count -ne 1) { continue }
+        if (@($inside | Where-Object { $_.PSIsContainer -or $_.Name -notmatch '^(backup_info\.txt|e_rc13\.(dbf|cdx|fpt))$' }).Count -gt 0) { continue }
+        Remove-Item -LiteralPath $d.FullName -Recurse -Force
+        $removed += $d.Name
+    }
+    if ($removed.Count) { Write-Host ("已清掉 {0} 份舊的圖檔資料表備份（保留最近 {1} 份，以及 {2} 天內的全部）。" -f $removed.Count, $Keep, $MinDays) }
+    return $removed
+}
+
+# ---- one set of lookups for a whole upload click (2026-11-29) ----
+# Every image used to read E_rc11 (146 MB), E_rc12 (96 MB) and E_rc13 (56 MB)
+# over the network for itself: four table reads, 3-4 seconds, per image. An
+# upload click now reads each table once for all its visits
+# (Start-CooperLookupBatch) and the functions below answer from that.
+# What keeps it as safe as reading every time:
+#   - while it is in use the header of each table (record count, last-update
+#     date, file length) is compared, once a second, with what it was when the
+#     batch was read; any difference -- e.g. 「1.資料轉入選取」 run in Cooper
+#     meanwhile -- and the batch is read again. A batch older than two minutes
+#     is read again too. (Reading per image left 2-3 seconds between the
+#     lookup and the write as well.)
+#   - the image folder is still looked up, and the "same file already there"
+#     test still made, live for every image;
+#   - the row is still read back from E_rc13 after every single write, with
+#     the independent reader. That check is not batched.
+# Without a batch (the replay test, 自己選檔案, 撤回) everything reads live as before.
+$script:CooperLookup = $null
+$script:CooperLookupMaxAgeSeconds = 120
+
+# Record count + last-update date from the header, and the length as the open
+# handle reports it (a directory listing can lag behind while Cooper has the table open).
+function Get-DbfStamp {
+    param([Parameter(Mandatory)][string]$Path)
+    $hdr = New-Object byte[] 12
+    $fs = New-Object IO.FileStream($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    try { [void]$fs.Read($hdr, 0, 12); $len = $fs.Length } finally { $fs.Close() }
+    return ([BitConverter]::ToString($hdr) + '/' + $len)
+}
+
+function Start-CooperLookupBatch {
+    param([Parameter(Mandatory)][AllowEmptyCollection()][string[]]$VisitKeys, [string]$ReadRoot = $script:CooperDataRoot, [string]$WriteRoot = $script:CooperDataRoot)
+    $script:CooperLookup = $null
+    $keys = [System.Collections.Generic.HashSet[string]]::new([string[]]@($VisitKeys | Where-Object { $_ }))
+    if ($keys.Count -eq 0) { return }
+    $p11 = Join-Path $ReadRoot 'E_rc11.DBF'; $p12 = Join-Path $ReadRoot 'E_rc12.DBF'; $p13 = Join-Path $WriteRoot 'E_rc13.DBF'
+    # Stamps first: a change made while a table is being read shows up as a difference at the next use.
+    $b = @{ ReadRoot = $ReadRoot; WriteRoot = $WriteRoot; Keys = $keys; LoadedAt = (Get-Date); CheckedAt = (Get-Date)
+            Stamp11 = (Get-DbfStamp $p11); Stamp12 = (Get-DbfStamp $p12); Stamp13 = (Get-DbfStamp $p13)
+            Visits = @{}; OIKeys = [System.Collections.Generic.HashSet[string]]::new(); Lines = @{}; Attached = @{} }
+    foreach ($r in [FastDbf]::Scan($p11, [string[]]@('病歷編號', '就診次數', 'O_IKEY', '就醫日期', '姓名', '產生日期'), $null, $null, $null, [string[]]@('病歷編號', '就診次數'), $keys)) {
+        $k = "$($r[0].Trim())|$([int]$r[1])"
+        if (-not $b.Visits.ContainsKey($k)) { $b.Visits[$k] = New-Object System.Collections.ArrayList }
+        [void]$b.Visits[$k].Add($r); [void]$b.OIKeys.Add("$([int]$r[2])")
+    }
+    if ($b.OIKeys.Count -gt 0) {
+        foreach ($r in [FastDbf]::Scan($p12, [string[]]@('O_IKEY', '代號', '牙位', 'X_RAY'), $null, $null, $null, [string[]]@('O_IKEY'), $b.OIKeys)) {
+            $k = "$([int]$r[0])"
+            if (-not $b.Lines.ContainsKey($k)) { $b.Lines[$k] = New-Object System.Collections.ArrayList }
+            [void]$b.Lines[$k].Add([pscustomobject]@{ Code = $r[1].Trim(); Tooth = $r[2].Trim(); XRay = $r[3].Trim() })
+        }
+    }
+    foreach ($r in [FastDbf]::Scan($p13, [string[]]@('病歷編號', '就診次數', '檔名'), $null, $null, $null, [string[]]@('病歷編號', '就診次數'), $keys)) {
+        $k = "$($r[0].Trim())|$([int]$r[1])"
+        if (-not $b.Attached.ContainsKey($k)) { $b.Attached[$k] = [System.Collections.Generic.HashSet[string]]::new() }
+        [void]$b.Attached[$k].Add($r[2].Trim().ToUpper())
+    }
+    $script:CooperLookup = $b
+}
+function Stop-CooperLookupBatch { $script:CooperLookup = $null }
+
+# The batch, if there is one for this root and it is still current (read again
+# when a table changed underneath it); $null means "read live".
+function Get-CooperLookupBatch {
+    param([string]$ReadRoot, [string]$WriteRoot)
+    $b = $script:CooperLookup
+    if (-not $b) { return $null }
+    if ($ReadRoot -and $b.ReadRoot -ne $ReadRoot) { return $null }
+    if ($WriteRoot -and $b.WriteRoot -ne $WriteRoot) { return $null }
+    $now = Get-Date
+    $stale = ($now - $b.LoadedAt).TotalSeconds -gt $script:CooperLookupMaxAgeSeconds
+    # One image asks three times within a few milliseconds; the three headers are
+    # looked at once a second (each look is three file opens over the network).
+    if (-not $stale -and ($now - $b.CheckedAt).TotalSeconds -ge 1) {
+        $stale = ((Get-DbfStamp (Join-Path $b.ReadRoot 'E_rc11.DBF')) -ne $b.Stamp11) -or ((Get-DbfStamp (Join-Path $b.ReadRoot 'E_rc12.DBF')) -ne $b.Stamp12) -or
+                 ((Get-DbfStamp (Join-Path $b.WriteRoot 'E_rc13.DBF')) -ne $b.Stamp13)
+        $b.CheckedAt = $now
+    }
+    if ($stale) { Start-CooperLookupBatch -VisitKeys ([string[]]@($b.Keys)) -ReadRoot $b.ReadRoot -WriteRoot $b.WriteRoot; $b = $script:CooperLookup }
+    return $b
 }
 
 # The visit's row in Cooper's upload list (E_rc11). Throws unless exactly one.
 function Get-CooperVisitInfo {
     param([Parameter(Mandatory)][string]$PatientId, [Parameter(Mandatory)][int]$VisitNo, [string]$ReadRoot = $script:CooperDataRoot)
-    $keys = [System.Collections.Generic.HashSet[string]]::new([string[]]@("$PatientId|$VisitNo"))
-    $rows = @([FastDbf]::Scan((Join-Path $ReadRoot 'E_rc11.DBF'), [string[]]@('病歷編號', '就診次數', 'O_IKEY', '就醫日期', '姓名', '產生日期'), $null, $null, $null, [string[]]@('病歷編號', '就診次數'), $keys))
+    $key = "$PatientId|$VisitNo"
+    $b = Get-CooperLookupBatch -ReadRoot $ReadRoot
+    if ($b -and $b.Keys.Contains($key)) {
+        $rows = @(); if ($b.Visits.ContainsKey($key)) { $rows = @($b.Visits[$key].ToArray()) }
+    } else {
+        $keys = [System.Collections.Generic.HashSet[string]]::new([string[]]@($key))
+        $rows = @([FastDbf]::Scan((Join-Path $ReadRoot 'E_rc11.DBF'), [string[]]@('病歷編號', '就診次數', 'O_IKEY', '就醫日期', '姓名', '產生日期'), $null, $null, $null, [string[]]@('病歷編號', '就診次數'), $keys))
+    }
     if ($rows.Count -eq 0) { throw "病歷 $PatientId 第 $VisitNo 次不在 Cooper 的上傳清單（E_rc11）裡，需要先對該就診日期執行「1.資料轉入選取」。" }
     if ($rows.Count -gt 1) { throw "病歷 $PatientId 第 $VisitNo 次在 E_rc11 出現 $($rows.Count) 筆，無法確定要掛在哪一筆，沒有寫入。" }
     $r = $rows[0]
@@ -85,6 +209,11 @@ function Get-CooperVisitInfo {
 
 function Get-CooperTreatmentLines {
     param([Parameter(Mandatory)][int]$OIKey, [string]$ReadRoot = $script:CooperDataRoot)
+    $b = Get-CooperLookupBatch -ReadRoot $ReadRoot
+    if ($b -and $b.OIKeys.Contains("$OIKey")) {
+        if ($b.Lines.ContainsKey("$OIKey")) { return @($b.Lines["$OIKey"].ToArray()) }
+        return @()
+    }
     $keys = [System.Collections.Generic.HashSet[string]]::new([string[]]@("$OIKey"))
     $rows = [FastDbf]::Scan((Join-Path $ReadRoot 'E_rc12.DBF'), [string[]]@('O_IKEY', '代號', '牙位', 'X_RAY'), $null, $null, $null, [string[]]@('O_IKEY'), $keys)
     return @($rows | ForEach-Object { [pscustomobject]@{ Code = $_[1].Trim(); Tooth = $_[2].Trim(); XRay = $_[3].Trim() } })
@@ -179,8 +308,19 @@ function Add-CooperAttachment {
     if ($big5.GetByteCount($nameUpper) -gt 100) { throw "檔名太長（超過 E_rc13 檔名欄位 100 bytes）：$nameUpper" }
     if ($big5.GetByteCount($filePathField) -gt 150) { throw "資料夾路徑太長（超過 FILE_PATH 欄位 150 bytes）：$filePathField" }
 
-    $existing = Get-CooperAttachmentRows -PatientId $PatientId -VisitNo $VisitNo -Root $WriteRoot
-    if (@($existing | Where-Object { $_.FileName -ieq $nameUpper }).Count -gt 0) { throw "這次就診已經有同檔名的圖檔記錄（$nameUpper），沒有重複寫入。" }
+    # Same file name already recorded for this visit? From the batch when there is
+    # one (kept current: see Get-CooperLookupBatch, and updated below after each
+    # write); otherwise read now.
+    $vkey = "$PatientId|$VisitNo"
+    $batch = Get-CooperLookupBatch -ReadRoot $ReadRoot -WriteRoot $WriteRoot
+    if ($batch -and $batch.Keys.Contains($vkey)) {
+        $dup = $batch.Attached.ContainsKey($vkey) -and $batch.Attached[$vkey].Contains($nameUpper)
+    } else {
+        $batch = $null
+        $existing = Get-CooperAttachmentRows -PatientId $PatientId -VisitNo $VisitNo -Root $WriteRoot
+        $dup = @($existing | Where-Object { $_.FileName -ieq $nameUpper }).Count -gt 0
+    }
+    if ($dup) { throw "這次就診已經有同檔名的圖檔記錄（$nameUpper），沒有重複寫入。" }
     if (Test-Path -LiteralPath $destFile) { throw "圖片資料夾裡已經有同名檔案但沒有對應記錄：$destFile，請人工確認，沒有寫入。" }
 
     $record = [ordered]@{
@@ -222,6 +362,13 @@ function Add-CooperAttachment {
     if ($a.OIKey -ne $visit.OIKey -or $a.FilePath -ne $filePathField -or $a.FileSize -ne [int]$src.Length -or $a.FDI -ne $line.Tooth) {
         throw "寫入後讀回的欄位跟預期不同，請人工檢查。備份在 $backup"
     }
+    # The batch now knows about this row, and about the table as this write left it
+    # (otherwise the next image would take our own write for somebody else's and read everything again).
+    if ($batch -and [object]::ReferenceEquals($script:CooperLookup, $batch)) {
+        if (-not $batch.Attached.ContainsKey($vkey)) { $batch.Attached[$vkey] = [System.Collections.Generic.HashSet[string]]::new() }
+        [void]$batch.Attached[$vkey].Add($nameUpper)
+        $batch.Stamp13 = Get-DbfStamp (Join-Path $WriteRoot 'E_rc13.DBF')
+    }
     # Record which rows are this tool's, so the replay test never uses one as its "Cooper-written" reference.
     if ($WriteRoot -eq $script:CooperDataRoot) { Add-CooperAttachLog -PatientId $visit.PatientId -VisitNo $visit.VisitNo -FileName $nameUpper }
     return [pscustomobject]@{ Written = $true; Name = $visit.Name; DestFile = $destFile; Preview = $destPreview; Record = $record; Backup = $backup }
@@ -260,6 +407,7 @@ function Remove-CooperAttachment {
 
     $left = @(Get-CooperAttachmentRows -PatientId $PatientId -VisitNo $VisitNo -Root $WriteRoot | Where-Object { $_.FileName -ieq $nameUpper })
     if ($left.Count -ne 0) { throw "刪除後記錄還在，請人工檢查。備份在 $backup" }
+    Stop-CooperLookupBatch    # whatever was read for an upload click no longer describes the table
     foreach ($p in @((Join-Path $folder.FullName $FileName.ToLower()), (Join-Path (Join-Path $folder.FullName 'PREVIEW') $nameUpper))) {
         if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force }
     }

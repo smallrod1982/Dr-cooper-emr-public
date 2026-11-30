@@ -61,7 +61,8 @@ function Convert-DimaxisImageBytes {
     )
 
     if (-not (Test-Path $script:FfmpegPath)) {
-        throw "找不到 ffmpeg.exe，預期位置：$script:FfmpegPath"
+        # Carried zipped in the project (tools\ffmpeg.zip); unpacked here on first use.
+        if (-not (Install-BundledFfmpeg)) { throw "找不到 ffmpeg.exe，預期位置：$script:FfmpegPath（專案裡也沒有 tools\ffmpeg.zip；按「檢查這台電腦的設定」→「自動安裝缺少的元件」）" }
     }
 
     $filters = @()

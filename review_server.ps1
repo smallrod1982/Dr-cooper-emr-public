@@ -36,6 +36,11 @@ function Start-ReviewServer {
         PickBusy = $false
         PickMessage = ''
         ImagePaths = [hashtable]::Synchronized(@{})    # item id -> full-size image file, for the big viewer
+        # 翻轉／旋轉 asked for in the viewer (EditQueue), and what the page should
+        # show for an image that has been turned (Edits: id -> @{ photo; v }).
+        EditQueue = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))
+        EditBusy = $false
+        Edits = [hashtable]::Synchronized(@{})
         ValidIds = $ValidIds
         HtmlPath = $HtmlPath
     })
@@ -62,10 +67,10 @@ function Start-ReviewServer {
                 $req = $ctx.Request
                 $path = $req.Url.AbsolutePath
                 if ($path -eq '/status') {
-                    $snap = [ordered]@{ phase = $state.Phase; message = $state.Message; items = @($state.Items); missing = @($state.Missing); notices = @($state.Notices); dynVersion = $state.DynVersion; pickBusy = [bool]($state.PickBusy -or $state.PickQueue.Count -gt 0); pickMessage = $state.PickMessage }
+                    $snap = [ordered]@{ phase = $state.Phase; message = $state.Message; items = @($state.Items); missing = @($state.Missing); notices = @($state.Notices); dynVersion = $state.DynVersion; pickBusy = [bool]($state.PickBusy -or $state.PickQueue.Count -gt 0); pickMessage = $state.PickMessage; simulate = [bool]$state.Simulate; editBusy = [bool]($state.EditBusy -or $state.EditQueue.Count -gt 0) }    # simulate: the page's 練習模式／正式模式 bar
                     Send-Text $ctx 200 'application/json; charset=utf-8' ($snap | ConvertTo-Json -Depth 6 -Compress)
                 } elseif ($path -eq '/dynamic') {
-                    $dyn = [ordered]@{ extra = @($state.Extra); history = @($state.History) }
+                    $dyn = [ordered]@{ extra = @($state.Extra); history = @($state.History); edits = $state.Edits }
                     Send-Text $ctx 200 'application/json; charset=utf-8' ($dyn | ConvertTo-Json -Depth 6 -Compress)
                 } elseif ($path -eq '/image') {
                     # Full-size image for the viewer. <img> cannot send a header, so the token rides in the query.
@@ -90,6 +95,20 @@ function Start-ReviewServer {
                         $body = $reader.ReadToEnd() | ConvertFrom-Json
                         [void]$state.PickQueue.Add([pscustomobject]@{ pid = [string]$body.pid; visitNo = [string]$body.visitNo; kind = [string]$body.kind })
                         Send-Text $ctx 200 'application/json; charset=utf-8' '{"queued":1}'
+                    }
+                } elseif ($path -eq '/transform' -and $req.HttpMethod -eq 'POST') {
+                    # Turn or flip one image before it is uploaded (the calling script does the work).
+                    if ($req.Headers['X-Review-Token'] -ne $state.Token) {
+                        Send-Text $ctx 403 'application/json; charset=utf-8' '{"error":"頁面已過期，請重新整理"}'
+                    } else {
+                        $reader = New-Object IO.StreamReader($req.InputStream, [Text.Encoding]::UTF8)
+                        $body = $reader.ReadToEnd() | ConvertFrom-Json
+                        if ($state.ValidIds -notcontains [string]$body.id -or [string]$body.op -notin 'hflip', 'vflip', 'cw', 'ccw', 'reset') {
+                            Send-Text $ctx 400 'application/json; charset=utf-8' '{"error":"不認得的項目或動作"}'
+                        } else {
+                            [void]$state.EditQueue.Add([pscustomobject]@{ id = [string]$body.id; op = [string]$body.op })
+                            Send-Text $ctx 200 'application/json; charset=utf-8' '{"queued":1}'
+                        }
                     }
                 } elseif (($path -eq '/upload' -or $path -eq '/undo') -and $req.HttpMethod -eq 'POST') {
                     if ($req.Headers['X-Review-Token'] -ne $state.Token) {
@@ -150,8 +169,14 @@ function Stop-ReviewServer {
 # Blocks, running $OnUpload / $OnUndo (with the list of ids) every time the
 # page asks for one. Ends when the window is closed / Ctrl+C.
 function Wait-ReviewUploads {
-    param([Parameter(Mandatory)]$Server, [Parameter(Mandatory)][scriptblock]$OnUpload, [scriptblock]$OnUndo, [scriptblock]$OnSettings, [scriptblock]$OnPick)
+    param([Parameter(Mandatory)]$Server, [Parameter(Mandatory)][scriptblock]$OnUpload, [scriptblock]$OnUndo, [scriptblock]$OnSettings, [scriptblock]$OnPick, [scriptblock]$OnEdit)
     while ($true) {
+        while ($OnEdit -and $Server.State.EditQueue.Count -gt 0) {
+            $req = $Server.State.EditQueue[0]; $Server.State.EditQueue.RemoveAt(0)
+            $Server.State.EditBusy = $true
+            try { & $OnEdit $req } catch { $Server.State.PickMessage = "調整圖片方向時發生錯誤：$($_.Exception.Message)" }
+            $Server.State.EditBusy = $false
+        }
         while ($OnPick -and $Server.State.PickQueue.Count -gt 0) {
             $req = $Server.State.PickQueue[0]; $Server.State.PickQueue.RemoveAt(0)
             $Server.State.PickBusy = $true
