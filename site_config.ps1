@@ -3,10 +3,14 @@
 # program, in one place, so the same files run on another PC (or another
 # clinic's setup) by changing settings instead of code.
 #
-# Defaults below are this clinic's. To override on a PC, add a "site" section
-# to attachment_settings.json next to the scripts (that file is per-PC and not
-# in the repo), with only the keys that differ, e.g.
-#   { "site": { "cooperRoot": "Z:\\COOPER", "cameraFolders": ["\\\\NAS2\\camera"] } }
+# The defaults below belong to no clinic (2026-11-30: the program is updated
+# from the public repo, so no clinic's own folders may live in the code). A
+# clinic's values are in the "site" section of attachment_settings.json next to
+# the scripts -- per PC, not in the repo, never touched by 「更新程式」 -- and
+# are set in the launcher's 「位置設定」, e.g.
+#   { "site": { "cameraFolders": ["\\\\NAS\\camera\\1F camera"], "photoCachePath": "\\\\NAS\\共用\\photo_cache.json" } }
+# (update_program.ps1 writes the values a PC was using into that file before its
+# first update, so a PC set up when the defaults were still the clinic's keeps them.)
 #
 #   cooperRoot      Cooper's data folder AS COOPER ON THIS PC SEES IT -- the path
 #                   it writes into its own image records (E_rc13.FILE_PATH).
@@ -15,8 +19,9 @@
 #                   97,165 rows say Z:\COOPER, written on the PCs that map the
 #                   Cooper share as Z:; the rows written on the PC that maps it
 #                   as Y: say Y:\COOPER), so there is no one clinic-wide value.
-#   cameraFolders   where the clinic camera's photos land
-#   dimaxisDsn      name of the 32-bit ODBC DSN for Dimaxis's SOLID database
+#   cameraFolders   where the clinic camera's photos land (none by default: set in 位置設定)
+#   dimaxisDsn      name of the 32-bit ODBC DSN for Dimaxis's SOLID database.
+#                   "auto" = the 32-bit data source that uses the SOLID driver.
 #   ezdentHost      PC that runs EzDent-i's PostgreSQL database. "auto" = read
 #                   from EzDent-i's own VTDBConfig.ini on this PC.
 #   ezdentFilesPath EzDent-i's image folder (...\FMData\Files). "auto" = this
@@ -35,16 +40,30 @@
 
 $script:SiteDefaults = [ordered]@{
     cooperRoot     = 'auto'
-    cameraFolders  = @('\\ClinicNAS\camera\1F camera', '\\ClinicNAS\camera\2F camera')
-    dimaxisDsn     = 'tcpip 192.168.1.100 1313'
+    cameraFolders  = @()
+    dimaxisDsn     = 'auto'
     ezdentHost     = 'auto'
     ezdentFilesPath = 'auto'
-    photoCachePath = '\\ClinicNAS\Download\ai photo recognize\photo_cache.json'
-    perioFormsPath = '\\ClinicNAS\Download\ai photo recognize\perio_forms'
+    # In the program folder unless a shared folder is chosen in 位置設定 (the clinic, 2026-11-30).
+    photoCachePath = 'local'
+    perioFormsPath = 'local'
     # P3601C 醫師自我考評表 (2026-11-30): one sub-folder per doctor (named after
     # the doctor as Cooper's DOCTOR.DBF has it), the form's page images inside.
     # Shared like the perio forms; "local" = a self_eval_forms folder next to the scripts.
-    selfEvalPath   = '\\ClinicNAS\Download\ai photo recognize\self_eval_forms'
+    selfEvalPath   = 'local'
+}
+
+# The 32-bit ODBC data source that uses the SOLID driver (Dimaxis), when exactly one does.
+function Find-DimaxisDsn {
+    $found = @()
+    foreach ($k in 'HKLM:\SOFTWARE\WOW6432Node\ODBC\ODBC.INI\ODBC Data Sources', 'HKCU:\Software\ODBC\ODBC.INI\ODBC Data Sources') {
+        if (-not (Test-Path $k)) { continue }
+        $p = Get-ItemProperty $k
+        foreach ($n in $p.PSObject.Properties) { if ($n.Name -notlike 'PS*' -and [string]$n.Value -match 'SOLID') { $found += $n.Name } }
+    }
+    $found = @($found | Select-Object -Unique)
+    if ($found.Count -eq 1) { return $found[0] }
+    return ''
 }
 
 # ---- finding Cooper and EzDent-i on this PC (2026-11-30) ----
@@ -405,7 +424,7 @@ function Get-SiteConfig {
         CooperHow      = [string]$cooper.How
         CooperProblem  = [string]$cooper.Problem
         CameraFolders  = [string[]]@($cfg.cameraFolders)
-        DimaxisDsn     = [string]$cfg.dimaxisDsn
+        DimaxisDsn     = $(if ([string]$cfg.dimaxisDsn -in '', 'auto') { Find-DimaxisDsn } else { [string]$cfg.dimaxisDsn })    # '' = none found
         EzDentHost     = $ezHost    # '' when neither set nor found
         EzDentPort     = $ezPort
         EzDentHostHow  = $ezHow

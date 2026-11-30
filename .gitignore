@@ -46,3 +46,7 @@ video/*.local.json
 # Installers downloaded by install_prereqs.ps1.
 tools/installers/
 self_eval_forms/
+# 「更新程式」 (update_program.ps1)
+update_backup/
+installed_version.json
+*.exe.old

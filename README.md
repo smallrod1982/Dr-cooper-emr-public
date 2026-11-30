@@ -147,6 +147,35 @@ X 光系統不是 Dimaxis／EzDent-i 的診所，AI 會先找出那套系統的�
    起 `cooper_db_attach.ps1`／`run_attachment_review.ps1` 的上傳功能需要
    這個驅動**（只找片、不上傳的話不需要）。
 
+## 更新程式（2026-11-30）
+
+啟動視窗右上角的「**更新程式**」（`update_program.ps1`）：從公開 repo
+<https://github.com/smallrod1982/Dr-cooper-emr-public> 下載最新版，只換程式檔。
+不需要 Git，也不需要密碼或金鑰。
+
+- 有新版時先跳視窗問；已經是最新版就直接說。版本記在 `installed_version.json`。
+- **不會動**：`attachment_settings.json`（這台電腦的位置、AI 設定）、密碼檔、AI 辨識
+  紀錄、審核進度、牙周表單、Cooper 備份、X 光暫存；只在這台電腦的檔案（例如
+  `tools\ffmpeg.exe`）也留著。
+- 換下來的舊檔和更新前的設定檔備份在 `update_backup\<時間>\`（`_settings\` 裡是設定檔），
+  只留最近 3 份。
+- 程式碼裡**沒有任何診所自己的位置**（公開版）：相機資料夾、Dimaxis 資料來源、AI 辨識
+  紀錄、牙周填表、P3601C 考評表的預設是「沒有／自動／程式資料夾」，各診所在「位置
+  設定」裡選。以前程式碼預設本診所的位置，所以**第一次更新前**，`update_program.ps1`
+  會把那台電腦原本用的這些位置寫進它自己的 `attachment_settings.json`，更新後照原本
+  的設定繼續用（使用者 2026-11-30：「將診所目前的版本設定備份…然後直接回覆原本設置」）。
+- 啟動視窗本身也換新版時，會問要不要重新開啟（執行中的 exe 先改名成 `.exe.old`，下次
+  開啟時刪掉）。
+- 開發用的 git 資料夾（有 `.git` 而且有 Git）不會被更新，要用 git。
+- 公開版由私人 repo 的 `make_public_release.ps1` 產生（換掉診所資訊、不帶授權有疑慮的
+  安裝檔），推到公開 repo 之後，各台電腦按「更新程式」就會拿到。
+
+**還沒有「更新程式」按鈕的電腦（第一次）**：在程式資料夾打開 PowerShell，執行：
+
+```powershell
+Invoke-WebRequest https://raw.githubusercontent.com/smallrod1982/Dr-cooper-emr-public/main/update_program.ps1 -OutFile update_program.ps1 -UseBasicParsing; powershell -ExecutionPolicy Bypass -File .\update_program.ps1
+```
+
 ## 換電腦使用（2026-11-28）
 
 程式裡不再寫死診所的路徑。換一台電腦的步驟：

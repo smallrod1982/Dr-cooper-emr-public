@@ -91,6 +91,9 @@ namespace AttachmentTool
         readonly Button aiButton = new Button();
         Process aiProc;
         readonly Button siteButton = new Button();
+        readonly Button updateButton = new Button();
+        bool restartAfterUpdate;
+        string updateNote = "";    // 「已經是最新版」 or 「已取消」 from update_program.ps1
         Process siteProc;
         readonly Button perioButton = new Button();
         readonly Button installButton = new Button();
@@ -129,9 +132,10 @@ namespace AttachmentTool
             Text = "健保附件工具";
             // The exe's own icon (launcher\app.ico) on the title bar and taskbar too.
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+            try { File.Delete(Application.ExecutablePath + ".old"); } catch { }    // left by 「更新程式」 when it replaced this running file
             Font = new Font("Microsoft JhengHei UI", 10f);
-            ClientSize = new Size(820, 660);
-            MinimumSize = new Size(840, 600);    // room for the three header buttons beside the subtitle
+            ClientSize = new Size(900, 660);
+            MinimumSize = new Size(920, 600);    // room for the four header buttons beside the subtitle
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = PageBg;
             DoubleBuffered = true;
@@ -157,7 +161,12 @@ namespace AttachmentTool
             siteButton.Anchor = AnchorStyles.Top | AnchorStyles.Right; siteButton.Location = new Point(aiButton.Left - 92 - 8, 22);
             StyleButton(siteButton, Color.White, Blue, Color.Empty);
             siteButton.Click += delegate { OpenSiteSettings(); };
-            header.Controls.AddRange(new Control[] { title, sub, siteButton, aiButton, checkButton });
+            // 「更新程式」: update_program.ps1 (newest version from the public repo; this PC's settings and data stay).
+            updateButton.Text = "更新程式"; updateButton.Size = new Size(92, 34);
+            updateButton.Anchor = AnchorStyles.Top | AnchorStyles.Right; updateButton.Location = new Point(siteButton.Left - 92 - 8, 22);
+            StyleButton(updateButton, Color.White, Blue, Color.Empty);
+            updateButton.Click += delegate { RunUpdate(); };
+            header.Controls.AddRange(new Control[] { title, sub, updateButton, siteButton, aiButton, checkButton });
 
             // ---- card 1: the daily run ----
             Card runCard = new Card(); runCard.Location = new Point(20, 94); runCard.Size = new Size(780, 168);
@@ -486,9 +495,23 @@ namespace AttachmentTool
             catch (Exception ex) { SetRunning(false); SetStatus("無法啟動：" + ex.Message, Color.Firebrick); }
         }
 
+        // Replaces the program files with the newest public version (update_program.ps1 asks first).
+        void RunUpdate()
+        {
+            if (proc != null || !File.Exists(Path.Combine(baseDir, "update_program.ps1"))) return;
+            if (perioProc != null && !perioProc.HasExited) { MessageBox.Show("牙周填表頁面還開著。請先關掉牙周填表（填表頁面會自動存檔），再按「更新程式」。", "健保附件工具"); return; }
+            logBox.Clear(); stoppedByUser = false; lastError = ""; restartAfterUpdate = false; updateNote = "";
+            installButton.Visible = false; statusLabel.Width = 744; hintLabel.Width = 744;
+            SetRunning(true);
+            SetStatus("正在檢查有沒有新版本…", Color.FromArgb(37, 99, 235));
+            hintLabel.Text = "有新版本會先跳出視窗問你；只換程式檔，這台電腦的設定、密碼和資料都不會動。";
+            try { proc = Launch("update_program.ps1", ""); }
+            catch (Exception ex) { SetRunning(false); SetStatus("無法啟動：" + ex.Message, Color.Firebrick); }
+        }
+
         void SetRunning(bool running)
         {
-            startButton.Enabled = !running; checkButton.Enabled = !running; stopButton.Enabled = running; installButton.Enabled = !running;
+            startButton.Enabled = !running; checkButton.Enabled = !running; stopButton.Enabled = running; installButton.Enabled = !running; updateButton.Enabled = !running;
             fromPicker.Enabled = !running; toPicker.Enabled = !running; practiceBox.Enabled = !running;
             // Moving stripes until a search run reports real progress (SetProgress).
             if (running) { busyBar.Style = ProgressBarStyle.Marquee; busyBar.MarqueeAnimationSpeed = 28; }
@@ -596,6 +619,8 @@ namespace AttachmentTool
 
         void OnLine(string line)
         {
+            if (line.Trim() == "##restart") { restartAfterUpdate = true; return; }
+            if (line.StartsWith("已經是最新版") || line.StartsWith("已取消")) updateNote = line.Trim();    // update_program.ps1: the launcher itself was replaced
             // Progress lines are for the bar, not for the message box.
             System.Text.RegularExpressions.Match pm = System.Text.RegularExpressions.Regex.Match(line, @"##progress (\d) (\d+) (\d+) ?(.*)$");
             if (pm.Success)
@@ -634,11 +659,28 @@ namespace AttachmentTool
             if (p != proc) return;
             bool wasCheck = p.StartInfo.Arguments.Contains("check_setup.ps1");
             bool wasInstall = p.StartInfo.Arguments.Contains("install_prereqs.ps1");
+            bool wasUpdate = p.StartInfo.Arguments.Contains("update_program.ps1");
             try { p.Dispose(); } catch { }
             proc = null;
             SetRunning(false);
             if (stoppedByUser) return;
             if (wasInstall) { RunCheck(); return; }    // show where things stand now
+            if (wasUpdate)
+            {
+                if (lastError.Length > 0) { SetStatus(lastError.Trim(), Color.Firebrick); hintLabel.Text = "程式沒有更新，照常可以使用。可以晚點再試，或把這個畫面拍給管理的人。"; return; }
+                if (restartAfterUpdate)
+                {
+                    SetStatus("更新完成。", Color.FromArgb(26, 127, 55));
+                    if (MessageBox.Show(this, "更新完成。健保附件工具這個視窗也換了新版，要重新開啟才會生效。\n\n要現在重新開啟嗎？", "健保附件工具", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                    {
+                        try { Process.Start(new ProcessStartInfo(Application.ExecutablePath) { WorkingDirectory = baseDir }); Close(); return; } catch { }
+                    }
+                    hintLabel.Text = "請關掉這個視窗再重新打開健保附件工具，新版才會生效。";
+                    return;
+                }
+                if (updateNote.Length > 0) { SetStatus(updateNote, Color.FromArgb(26, 127, 55)); hintLabel.Text = "不用做任何事，照常使用。"; return; }
+                RunCheck(); return;    // scripts updated: check the PC with them
+            }
             if (wasCheck)
             {
                 installButton.Visible = lastError.Length > 0 && autoFixable;

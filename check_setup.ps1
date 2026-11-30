@@ -35,10 +35,17 @@ function Get-SetupReport {
     & $add 'Cooper 資料夾' $cooperOk $cooperDetail '先在這台電腦打開 Cooper（或連上 Cooper 用的網路磁碟）再檢查一次，程式會自己找到；還是找不到就按「自動安裝缺少的元件」，選 Cooper 資料大概在哪裡（例如連到 Server 的磁碟），裡面的 COOPER 資料夾程式會自己找。' 'cooperroot'
 
     $cams = @($site.CameraFolders | ForEach-Object { [pscustomobject]@{ Path = $_; Ok = (Test-Path -LiteralPath $_) } })
-    & $add '相機照片資料夾' (@($cams | Where-Object { -not $_.Ok }).Count -eq 0) (($cams | ForEach-Object { "$($_.Path)$(if ($_.Ok) { '' } else { '（連不到）' })" }) -join '；') '在檔案總管開一次這個網路資料夾並記住帳密；位置不同時改 site.cameraFolders。'
+    if ($cams.Count -eq 0) { & $add '相機照片資料夾' $false '還沒設定' '在啟動視窗按「位置設定」，在「口內照片資料夾」按「新增」，選相機存照片的資料夾（可以好幾個）。' }
+    else { & $add '相機照片資料夾' (@($cams | Where-Object { -not $_.Ok }).Count -eq 0) (($cams | ForEach-Object { "$($_.Path)$(if ($_.Ok) { '' } else { '（連不到）' })" }) -join '；') '在檔案總管開一次這個網路資料夾並記住帳密；位置不對時到「位置設定」修改。' }
 
-    $dsn = $null; try { $dsn = Get-OdbcDsn -Name $site.DimaxisDsn -Platform '32-bit' -ErrorAction Stop } catch {}
-    & $add 'Dimaxis 資料來源（根尖片）' ([bool]$dsn) "32-bit ODBC DSN「$($site.DimaxisDsn)」" '在「ODBC 資料來源 (32 位元)」建立同名的 DSN，指向 Dimaxis 的 SOLID 資料庫（見 README 安裝需求）。' $(if (Get-OdbcDriver -Name 'SOLID ODBC Driver 4.1 - (UNICODE)' -Platform '32-bit' -ErrorAction SilentlyContinue) { 'dimaxisdsn' })
+    $dsn = $null
+    if ($site.DimaxisDsn) {
+        try { $dsn = Get-OdbcDsn -Name $site.DimaxisDsn -Platform '32-bit' -ErrorAction Stop } catch {}
+        & $add 'Dimaxis 資料來源（根尖片）' ([bool]$dsn) "32-bit ODBC DSN「$($site.DimaxisDsn)」" '在「ODBC 資料來源 (32 位元)」建立同名的 DSN，指向 Dimaxis 的 SOLID 資料庫（見 README 安裝需求）。' $(if (Get-OdbcDriver -Name 'SOLID ODBC Driver 4.1 - (UNICODE)' -Platform '32-bit' -ErrorAction SilentlyContinue) { 'dimaxisdsn' })
+    } else {
+        # 'auto' found none (or several): the name to use is not known.
+        & $add 'Dimaxis 資料來源（根尖片）' $false '找不到用 SOLID 驅動的 32-bit 資料來源（或不只一個）' '在啟動視窗按「位置設定」，在「根尖片資料庫」選 Dimaxis 的資料來源；還沒建立的話按「ODBC 設定」建立一個指向 Dimaxis SOLID 資料庫的 32-bit 資料來源（見 README 安裝需求）。'
+    }
     $dimCred = $false; try { [void](Get-WindowsCredential -Target 'DimaxisSolidDB'); $dimCred = $true } catch {}
     & $add 'Dimaxis 資料庫帳密' $dimCred 'Windows 認證管理員 DimaxisSolidDB' '執行 save_dimaxis_credential.ps1，或第一次執行工具時在跳出的視窗輸入。' 'dimaxiscred'
     # Really connecting, not only "the pieces are there" (2026-11-30, the clinic:

@@ -32,12 +32,14 @@ $state = @{
     ezdentHost      = $(if ($raw.ezdentHost) { [string]$raw.ezdentHost } else { 'auto' })
     ezdentFilesPath = $(if ($raw.ezdentFilesPath) { [string]$raw.ezdentFilesPath } else { 'auto' })
     cameraFolders   = [System.Collections.ArrayList]@($script:Site.CameraFolders)
+    photoCachePath  = $(if ($raw.photoCachePath) { [string]$raw.photoCachePath } else { 'local' })
+    perioFormsPath  = $(if ($raw.perioFormsPath) { [string]$raw.perioFormsPath } else { 'local' })
 }
 $script:dirty = $false
 
 $f = New-Object Windows.Forms.Form
 $f.Text = '位置設定'; $f.Font = $font; $f.StartPosition = 'CenterScreen'; $f.FormBorderStyle = 'FixedDialog'
-$f.MaximizeBox = $false; $f.MinimizeBox = $false; $f.ClientSize = New-Object Drawing.Size(700, 690); $f.BackColor = [Drawing.Color]::White; $f.TopMost = $true
+$f.MaximizeBox = $false; $f.MinimizeBox = $false; $f.ClientSize = New-Object Drawing.Size(700, 800); $f.BackColor = [Drawing.Color]::White; $f.TopMost = $true
 try { $f.Icon = [Drawing.Icon]::ExtractAssociatedIcon("$PSScriptRoot\健保附件工具.exe") } catch {}
 function Add-Label([string]$text, [int]$x, [int]$y, [int]$w = 660, [int]$h = 24, $color = $ink, [switch]$Bold) {
     $l = New-Object Windows.Forms.Label; $l.Text = $text; $l.Location = New-Object Drawing.Point($x, $y); $l.Size = New-Object Drawing.Size($w, $h); $l.ForeColor = $color; $l.AutoEllipsis = $true
@@ -95,8 +97,19 @@ $camList = New-Object Windows.Forms.ListBox; $camList.Location = New-Object Draw
 $camAdd = Add-Button '新增…' 570 448 110
 $camDel = Add-Button '移除' 570 486 110
 
-$msg = Add-Label '' 20 566 660 60
-$evalBtn = Add-Button 'P3601C 考評表…' 20 640 170
+# ---- shared data (2026-11-30: settable here, no longer only in the settings file) ----
+$null = Add-Label '多台電腦共用的資料（建議選 NAS 上的資料夾）' 20 566 660 26 -Bold
+$null = Add-Label 'AI 辨識紀錄' 40 600 110
+$cacheVal = Add-Label '' 150 600 330 24
+$cachePick = Add-Button '選擇…' 490 596 80
+$cacheLocal = Add-Button '只用這台' 576 596 104
+$null = Add-Label '牙周填表資料' 40 640 110
+$perioVal = Add-Label '' 150 640 330 24
+$perioPick = Add-Button '選擇…' 490 636 80
+$perioLocal = Add-Button '只用這台' 576 636 104
+
+$msg = Add-Label '' 20 680 660 56
+$evalBtn = Add-Button 'P3601C 考評表…' 20 750 170
 $evalBtn.Add_Click({
     # No console window, the way the launcher starts these windows. (Not -WindowStyle Hidden:
     # that hides the first window the new process shows -- the form itself.)
@@ -109,8 +122,8 @@ $evalBtn.Add_Click({
     }
     catch { Set-Msg "打不開 P3601C 考評表視窗：$($_.Exception.Message)" $false }
 })
-$saveBtn = Add-Button '儲存' 470 640 100; $saveBtn.BackColor = [Drawing.Color]::FromArgb(43, 123, 185); $saveBtn.ForeColor = [Drawing.Color]::White; $saveBtn.FlatStyle = 'Flat'
-$closeBtn = Add-Button '關閉' 580 640 100
+$saveBtn = Add-Button '儲存' 470 750 100; $saveBtn.BackColor = [Drawing.Color]::FromArgb(43, 123, 185); $saveBtn.ForeColor = [Drawing.Color]::White; $saveBtn.FlatStyle = 'Flat'
+$closeBtn = Add-Button '關閉' 580 750 100
 $f.AcceptButton = $saveBtn; $f.CancelButton = $closeBtn
 
 # 32-bit ODBC data sources (system and this user's): name -> driver.
@@ -156,6 +169,12 @@ function Update-ViewInner {
     else { $ok = $false; try { $ok = Test-Path -LiteralPath $state.ezdentFilesPath } catch {}; $filesVal.Text = "$($state.ezdentFilesPath)$(if (-not $ok) { '（連不到）' })"; $filesVal.ForeColor = $(if ($ok) { $ink } else { $bad }) }
     $camList.Items.Clear()
     foreach ($c in $state.cameraFolders) { $ok = $false; try { $ok = Test-Path -LiteralPath $c } catch {}; [void]$camList.Items.Add("$c$(if (-not $ok) { '　（連不到）' })") }
+    foreach ($row in @(@($cacheVal, $state.photoCachePath, $true), @($perioVal, $state.perioFormsPath, $false))) {
+        $lbl, $v, $isFile = $row
+        if ($v -eq 'local') { $lbl.Text = '只用這台電腦（存在程式資料夾裡）'; $lbl.ForeColor = $ink; continue }
+        $dir = $(if ($isFile) { Split-Path $v -Parent } else { $v }); $ok = $false; try { $ok = Test-Path -LiteralPath $dir } catch {}
+        $lbl.Text = "$(if ($isFile) { $dir } else { $v })$(if (-not $ok) { '（連不到）' })"; $lbl.ForeColor = $(if ($ok) { $ink } else { $bad })
+    }
 }
 $script:loading = $true
 
@@ -243,6 +262,22 @@ $camDel.Add_Click({
     $state.cameraFolders.RemoveAt($i); $script:dirty = $true; Update-View; Set-Msg '已移除。按「儲存」生效。'
 })
 
+# The AI reading record is one file (photo_cache.json) inside the folder chosen; the perio data is the folder itself.
+$cachePick.Add_Click({
+    $p = Select-Folder '選放 AI 辨識紀錄的資料夾（建議選各台電腦都連得到的 NAS 資料夾：一張照片只辨識、付費一次）。裡面會有一個 photo_cache.json。'
+    if (-not $p) { return }
+    $state.photoCachePath = Join-Path $p 'photo_cache.json'; $script:dirty = $true; Update-View
+    Set-Msg "AI 辨識紀錄改放在 $p。原本的紀錄不會自動搬過去（之後新照片會重新辨識）；要沿用的話，先把舊的 photo_cache.json 複製過去。按「儲存」生效。"
+})
+$cacheLocal.Add_Click({ $state.photoCachePath = 'local'; $script:dirty = $true; Update-View; Set-Msg 'AI 辨識紀錄改成只存在這台電腦。按「儲存」生效。' })
+$perioPick.Add_Click({
+    $p = Select-Folder '選放牙周填表資料的資料夾（建議選各台電腦都連得到的 NAS 資料夾：換一台電腦也能接著填）。'
+    if (-not $p) { return }
+    $state.perioFormsPath = $p; $script:dirty = $true; Update-View
+    Set-Msg "牙周填表資料改放在 $p。原本填的資料不會自動搬過去；要沿用的話，先把舊資料夾裡的檔案複製過去。按「儲存」生效。"
+})
+$perioLocal.Add_Click({ $state.perioFormsPath = 'local'; $script:dirty = $true; Update-View; Set-Msg '牙周填表資料改成只存在這台電腦。按「儲存」生效。' })
+
 $saveBtn.Add_Click({
     if ($state.cameraFolders.Count -eq 0) { Set-Msg '至少要有一個照片資料夾。' $false; return }
     Set-SiteSetting -Name cooperRoot -Value $state.cooperRoot
@@ -250,6 +285,8 @@ $saveBtn.Add_Click({
     Set-SiteSetting -Name ezdentHost -Value $(if ($state.ezdentHost) { $state.ezdentHost } else { 'auto' })
     Set-SiteSetting -Name ezdentFilesPath -Value $state.ezdentFilesPath
     Set-SiteSetting -Name cameraFolders -Value ([string[]]@($state.cameraFolders))
+    Set-SiteSetting -Name photoCachePath -Value $state.photoCachePath
+    Set-SiteSetting -Name perioFormsPath -Value $state.perioFormsPath
     $script:dirty = $false
     Set-Msg '已儲存。關閉這個視窗後會自動重新檢查這台電腦。'
 })
