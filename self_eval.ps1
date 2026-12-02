@@ -67,7 +67,13 @@ function Get-SelfEvalFiles([string]$Doctor) {
 }
 
 function Find-SelfEvalAttachments {
-    param([Parameter(Mandatory)][datetime]$StartDate, [Parameter(Mandatory)][datetime]$EndDate)
+    # LookbackDays (2026-12-02): also go back this many days before StartDate for
+    # P3601C visits whose pages never went in -- a run made before Cooper's upload
+    # list for that day existed could not attach them (the clinic: 「P3601C 有時候
+    # 會沒有附上醫師的考評表」; 115/12/01 was found at 11:45, the list made 15:48).
+    # Those earlier visits count only once they are in the upload list, and a
+    # doctor without forms is reported for the requested days only.
+    param([Parameter(Mandatory)][datetime]$StartDate, [Parameter(Mandatory)][datetime]$EndDate, [int]$LookbackDays = 0)
     $found = New-Object System.Collections.ArrayList; $missing = New-Object System.Collections.ArrayList
     $empty = [pscustomobject]@{ Matches = @(); Missing = @() }
     $root = $script:Site.CooperRoot
@@ -77,7 +83,9 @@ function Find-SelfEvalAttachments {
     if ($EndDate -lt $StartDate) { return $empty }
     $visits = @{}
     $keys = [System.Collections.Generic.HashSet[string]]::new()
-    foreach ($v in [FastDbf]::Scan((Join-Path $root 'operate.DBF'), [string[]]@('病歷編號', '就診次數', '就診日期', '醫師代號'), '就診日期', (ConvertTo-RocDateString $StartDate), (ConvertTo-RocDateString $EndDate), $null, $null)) {
+    $scanFrom = $StartDate.Date.AddDays(-[Math]::Max(0, $LookbackDays))
+    $rangeFrom = ConvertTo-RocDateString $StartDate
+    foreach ($v in [FastDbf]::Scan((Join-Path $root 'operate.DBF'), [string[]]@('病歷編號', '就診次數', '就診日期', '醫師代號'), '就診日期', (ConvertTo-RocDateString $scanFrom), (ConvertTo-RocDateString $EndDate), $null, $null)) {
         $k = "$($v[0].Trim())|$([int]$v[1])"; [void]$keys.Add($k)
         $visits[$k] = [pscustomobject]@{ Pid = $v[0].Trim(); VisitNo = [int]$v[1]; Roc = $v[2].Trim(); DocCode = $v[3].Trim() }
     }
@@ -86,23 +94,43 @@ function Find-SelfEvalAttachments {
     foreach ($o in [FastDbf]::Scan((Join-Path $root 'op_opasm.DBF'), [string[]]@('病歷編號', '就診次數', '處置代號'), $null, $null, $null, [string[]]@('病歷編號', '就診次數'), $keys)) {
         if ($o[2].Trim() -eq $script:SelfEvalCode) { [void]$hit.Add("$($o[0].Trim())|$([int]$o[1])") }
     }
-    Write-Host "申報 $($script:SelfEvalCode) 的就診：$($hit.Count) 筆"
-    if ($hit.Count -eq 0) { return $empty }
+    if ($hit.Count -eq 0) { Write-Host "申報 $($script:SelfEvalCode) 的就診：0 筆"; return $empty }
+    # Earlier days: only visits already in Cooper's upload list (E_rc11).
+    $early = @($hit | Where-Object { $visits[$_].Roc -lt $rangeFrom })
+    if ($early.Count) {
+        $listed = [System.Collections.Generic.HashSet[string]]::new()
+        foreach ($r in [FastDbf]::Scan((Join-Path $script:Site.CooperDataRoot 'E_rc11.DBF'), [string[]]@('病歷編號', '就診次數'), $null, $null, $null, [string[]]@('病歷編號', '就診次數'), [System.Collections.Generic.HashSet[string]]::new([string[]]$early))) { [void]$listed.Add("$($r[0].Trim())|$([int]$r[1])") }
+        foreach ($k in $early) { if (-not $listed.Contains($k)) { [void]$hit.Remove($k) } }
+    }
+    if ($hit.Count -eq 0) { Write-Host "申報 $($script:SelfEvalCode) 的就診：0 筆"; return $empty }
+    Write-Host "申報 $($script:SelfEvalCode) 的就診：$(@($hit | Where-Object { $visits[$_].Roc -ge $rangeFrom }).Count) 筆$(if ($LookbackDays -gt 0) { "（另外往前 $LookbackDays 天補查沒附到考評表的）" })"
 
     $doctorOf = @{}
     foreach ($e in (Get-SelfEvalDoctors).GetEnumerator()) { foreach ($c in $e.Value) { $doctorOf[$c] = $e.Key } }
-    $attached = @{}
-    foreach ($r in [FastDbf]::Scan((Join-Path $script:Site.CooperDataRoot 'E_rc13.DBF'), [string[]]@('病歷編號', '就診次數', '檔名'), $null, $null, $null, [string[]]@('病歷編號', '就診次數'), $hit)) {
+    # What the visit already has: file names and file sizes. A page counts as
+    # attached when a row has its name or its exact size -- the assistant's own
+    # attachments are the same files under other names (checked 2026-12-02: of
+    # 485 P3601C visits 115/01-12/01, every page of the 483 that have the form
+    # matched by size, and none of the 2 without it). Counting attachments, as
+    # before, also counted films and photos.
+    # A doctor who replaces the form's pages: visits that already carry the
+    # older pages match none of the new ones. Those older pages are the same
+    # files reused visit after visit, so their sizes recur on several visits,
+    # which a film or photo never does: a visit with that many recurring-size
+    # images counts as done.
+    $attached = @{}; $attachedSize = @{}; $sizeVisits = @{}
+    foreach ($r in [FastDbf]::Scan((Join-Path $script:Site.CooperDataRoot 'E_rc13.DBF'), [string[]]@('病歷編號', '就診次數', '檔名', 'FILE_SIZE'), $null, $null, $null, [string[]]@('病歷編號', '就診次數'), $hit)) {
         $k = "$($r[0].Trim())|$([int]$r[1])"
-        if (-not $attached.ContainsKey($k)) { $attached[$k] = [System.Collections.Generic.HashSet[string]]::new() }
+        if (-not $attached.ContainsKey($k)) { $attached[$k] = [System.Collections.Generic.HashSet[string]]::new(); $attachedSize[$k] = [System.Collections.Generic.HashSet[long]]::new() }
         [void]$attached[$k].Add($r[2].Trim().ToUpper())
+        $sz = 0L; if ([long]::TryParse("$($r[3])".Trim(), [ref]$sz) -and $attachedSize[$k].Add($sz)) { $sizeVisits[$sz] = 1 + [int]$sizeVisits[$sz] }
     }
     $nameOf = @{}
     $pids = [System.Collections.Generic.HashSet[string]]::new([string[]]@($hit | ForEach-Object { ($_ -split '\|')[0] }))
     foreach ($r in [FastDbf]::Scan((Join-Path $root 'PATIENT.DBF'), [string[]]@('病歷編號', '病患姓名'), $null, $null, $null, [string[]]@('病歷編號'), $pids)) { $nameOf[$r[0].Trim()] = ($r[1] -replace '\s', '') }
     if ($script:Site.SelfEvalFallback) { Write-Warning "連不到共用的考評表資料夾，這次改用這台電腦的 $($script:Site.SelfEvalPath)。" }
 
-    $filesOf = @{}; $done = 0
+    $filesOf = @{}; $done = 0; $late = 0; $older = 0
     foreach ($k in ($hit | Sort-Object { $visits[$_].Roc }, { $_ })) {
         $v = $visits[$k]
         $doctor = $doctorOf[$v.DocCode]
@@ -110,32 +138,38 @@ function Find-SelfEvalAttachments {
         $day = [datetime]::ParseExact(('{0}{1}' -f ([int]$v.Roc.Substring(0, 3) + 1911), $v.Roc.Substring(3)), 'yyyyMMdd', $null)
         $display = $day.ToString('yyyy/MM/dd')
         $baseId = '{0}_{1}_{2:D3}_e' -f $v.Pid, $v.Roc, $v.VisitNo
+        $isEarly = $v.Roc -lt $rangeFrom
         if (-not $doctor) {
+            if ($isEarly) { continue }
             [void]$missing.Add([pscustomobject]@{ Id = $baseId; Name = $name; VisitDate = $display; Code = $script:SelfEvalCode; Note = "Cooper 的醫師名單裡找不到這次看診醫師（代號 $($v.DocCode)），不知道要附誰的自我考評表。" })
             continue
         }
         if (-not $filesOf.ContainsKey($doctor)) { $filesOf[$doctor] = @(Get-SelfEvalFiles $doctor) }
         $files = $filesOf[$doctor]
         if ($files.Count -eq 0) {
+            if ($isEarly) { continue }
             [void]$missing.Add([pscustomobject]@{ Id = $baseId; Name = $name; VisitDate = $display; Code = $script:SelfEvalCode; Note = "還沒有「$doctor」醫師的自我考評表：請在啟動視窗按「位置設定」→「P3601C 考評表」，選這位醫師、上傳考評表的圖片。" })
             continue
         }
-        $have = $attached[$k]
-        # Already attached by hand (other file names): as many images as the form has pages, or more.
-        if ($have -and $have.Count -ge $files.Count) { $done++; continue }
+        $have = $attached[$k]; $haveSize = $attachedSize[$k]
+        $todo = @($files | Where-Object { -not ($have -and ($have.Contains($_.Name.ToUpper()) -or $haveSize.Contains([long]$_.Length))) })
+        if ($todo.Count -eq 0) { $done++; continue }
+        if ($todo.Count -eq $files.Count -and $haveSize -and @($haveSize | Where-Object { [int]$sizeVisits[$_] -ge 3 }).Count -ge $files.Count - 1) { $done++; $older++; continue }
+        if ($isEarly) { $late++ }
         $i = 0
         foreach ($f in $files) {
             $i++
-            if ($have -and $have.Contains($f.Name.ToUpper())) { continue }
+            if ($todo -notcontains $f) { continue }
             [void]$found.Add([pscustomobject]@{
                 Id = "$baseId$i"; Name = $name; VisitDate = $display; Code = $script:SelfEvalCode; DocType = 'self_eval'
                 Via = "「$doctor」醫師的自我考評表（第 $i／$($files.Count) 張）"
                 Confidence = 'high'; Source = $f.FullName; PhotoPath = $f.FullName
-                Status = "P3601C 申報：附上看診醫師的自我考評表"
+                Status = "P3601C 申報：附上看診醫師的自我考評表$(if ($isEarly) { '（補附：之前找片時這次就診還沒進 Cooper 上傳清單）' })"
                 IdentityVerified = $true
             })
         }
     }
-    Write-Host ("自我考評表：要附 {0} 張；已經附過的就診 {1} 筆；還缺考評表的 {2} 筆" -f $found.Count, $done, $missing.Count)
+    Write-Host ("自我考評表：要附 {0} 張{3}；已經附過的就診 {1} 筆；還缺考評表的 {2} 筆" -f $found.Count, $done, $missing.Count, $(if ($late) { "（其中 $late 次是前幾天沒附到的）" } else { '' }))
+    if ($older) { Write-Host "  其中 $older 次就診附的是考評表的舊版本（跟資料夾裡現在的圖不同），不重複附。" }
     return [pscustomobject]@{ Matches = $found.ToArray(); Missing = $missing.ToArray() }
 }

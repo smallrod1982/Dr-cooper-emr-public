@@ -170,7 +170,9 @@ function Stop-ReviewServer {
 # Blocks, running $OnUpload / $OnUndo (with the list of ids) every time the
 # page asks for one. Ends when the window is closed / Ctrl+C.
 function Wait-ReviewUploads {
-    param([Parameter(Mandatory)]$Server, [Parameter(Mandatory)][scriptblock]$OnUpload, [scriptblock]$OnUndo, [scriptblock]$OnSettings, [scriptblock]$OnPick, [scriptblock]$OnEdit)
+    # OnIdle: called about every IdleSeconds while nothing else is going on (P3601C pages waiting for Cooper's list).
+    param([Parameter(Mandatory)]$Server, [Parameter(Mandatory)][scriptblock]$OnUpload, [scriptblock]$OnUndo, [scriptblock]$OnSettings, [scriptblock]$OnPick, [scriptblock]$OnEdit, [scriptblock]$OnIdle, [int]$IdleSeconds = 30)
+    $idleClock = [Diagnostics.Stopwatch]::StartNew()
     while ($true) {
         while ($OnEdit -and $Server.State.EditQueue.Count -gt 0) {
             $req = $Server.State.EditQueue[0]; $Server.State.EditQueue.RemoveAt(0)
@@ -195,6 +197,10 @@ function Wait-ReviewUploads {
                 if ($Server.State.Request -eq 'undo') { if ($OnUndo) { & $OnUndo $ids } } else { & $OnUpload $ids }
             } catch { $Server.State.Message = "處理時發生錯誤：$($_.Exception.Message)" }
             $Server.State.Phase = 'done'
+        }
+        if ($OnIdle -and $idleClock.Elapsed.TotalSeconds -ge $IdleSeconds) {
+            $idleClock.Restart()
+            try { & $OnIdle } catch { Write-Host "背景檢查失敗：$($_.Exception.Message)" -ForegroundColor Yellow }
         }
         Start-Sleep -Milliseconds 300
     }

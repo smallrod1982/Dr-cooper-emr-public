@@ -600,15 +600,30 @@ async function setCode(id, code){
     startPolling();
   } catch(e) { say(OFFLINE, 'bad'); }
 }
-// Under a visit with several X 光 codes: how many films each code has, against its 總量.
+// Every code of the visit that asks for an attachment (item.vcodes =
+// "90015C|8584|1|film;90012C|85|1|photo;P3601C||0|doc": code, 牙位, how many,
+// kind; 0 = no fixed number). 2026-12-02: a visit with 90015C, 90012C and
+// 90018C showed 90015C only.
+function visitCodes(items){
+  const it = items.find(i => i.vcodes) || {};
+  return (it.vcodes || '').split(';').filter(Boolean).map(s => { const p = s.split('|'); return { code: p[0], tooth: p[1] || '', qty: parseInt(p[2], 10) || 0, kind: p[3] || 'film' }; });
+}
+// At the top of a visit with two or more such codes: how many images on this page go under each.
 function codeChipsHtml(items){
   const opts = codeOptions(items.find(i => (i.codes || '').includes(';')) || {});
-  if (opts.length < 2) return '';
+  let list = visitCodes(items);
+  if (!list.length) list = opts.map(o => Object.assign({ kind: 'film' }, o));
+  if (list.length < 2) return '';
   const vk = visitKey(items[0].id);
-  const all = allItems().filter(m => visitKey(m.id) === vk && !isRej(m) && m.codes);
-  return '<div class="codechips">' + opts.map(o => {
-    const n = all.filter(m => isCurOpt(m, o)).length;
-    return `<span class="codechip ${n !== o.qty ? 'short' : ''}" title="Cooper 這次就診 ${esc(o.code)} 打勾 X 光，總量 ${o.qty}">${esc(o.code)}${o.tooth ? '（' + esc(o.tooth) + '）' : ''}：${n}／${o.qty} 張</span>`;
+  const all = allItems().filter(m => visitKey(m.id) === vk && !isRej(m));
+  const kindWhat = { film: 'X 光片', photo: '口內照片', doc: '記錄表' };
+  const byCode = { P7102C: '塗牙菌斑照片', P3601C: '考評表' };
+  return '<div class="codechips">' + list.map(o => {
+    const what = { [o.kind]: byCode[o.code] || kindWhat[o.kind] };
+    const n = all.filter(m => m.codes && o.kind === 'film' ? isCurOpt(m, o) : codeOf(m) === o.code).length;
+    const short = o.qty ? n !== o.qty : n === 0;
+    const tip = o.kind === 'film' ? `Cooper 這次就診 ${o.code} 打勾 X 光${o.qty ? '，要 ' + o.qty + ' 張' : ''}` : `${o.code} 要附${what[o.kind]}${o.qty ? ' ' + o.qty + ' 張' : ''}`;
+    return `<span class="codechip ${short ? 'short' : ''}" title="${esc(tip)}（只算這個頁面上的，之前已經附進 Cooper 的不算）">${esc(o.code)}${o.tooth ? '（' + esc(o.tooth) + '）' : ''} ${what[o.kind]}：${n}${o.qty ? '／' + o.qty : ''} 張</span>`;
   }).join('') + '</div>';
 }
 function tileHtml(item, listName){

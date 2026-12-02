@@ -2,7 +2,8 @@
 # For visits in the given date range that need an attachment (Cooper's
 # OPERASMC.DBF 內含X光/檢附X光 flags) and were triggered by a code whose
 # real evidence is a same-day clinic photo rather than an X-ray --
-# currently only 90012C (rubber dam), see memory
+# 90012C (rubber dam) and, since 2026-12-02, P7102C (teeth with plaque
+# disclosing stain; nhi_rules.ps1 $photoEvidenceCodes), see memory
 # project-xray-evidence-rules -- this finds the matching shot group from
 # the camera NAS, identifies who's in it via photo_identify.ps1, and
 # feeds the results into the existing review tool (build_review_tool.ps1)
@@ -10,7 +11,8 @@
 #
 # Visits already covered by xray_export.ps1 (periapical/panoramic) are
 # a different evidence type entirely and are not touched here -- this
-# script only looks at the 90012C-triggered subset.
+# script only looks at the photo-code subset. A visit with both codes is
+# searched once for each: each code gets a photo of its own.
 
 param(
     [Parameter(Mandatory)][datetime]$StartDate,
@@ -38,7 +40,9 @@ Assert-CooperReachable
 # any other "needs attachment" code is out of scope here by design (see
 # that memory's "How to apply" note -- unrecognized codes should be
 # flagged for manual review, never guessed).
-$script:PhotoEvidenceCodes = @('90012C')
+# (nhi_rules.ps1). P7102C takes only a photo the AI saw the stain on.
+$script:PhotoEvidenceCodes = $photoEvidenceCodes
+$script:StainCodes = @('P7102C')
 
 function Roc7-ToYmd([string]$roc) {
     $roc = $roc.Trim()
@@ -81,16 +85,16 @@ $needsXrayCode = @{}
 foreach ($r in $rules) { $needsXrayCode[$r.醫令編號.Trim()] = ($r.'內含Ｘ光' -eq 'Y') -or ($r.'檢附Ｘ光' -eq 'Y') }
 
 # Visits that need an attachment AND were triggered (at least in part)
-# by a photo-evidence code.
+# by a photo-evidence code. P7102C counts by itself: Cooper's OPERASMC does
+# not flag it for an X-ray, its upload-list line ticks 附件.
 $photoVisitKeys = [System.Collections.Generic.HashSet[string]]::new()
+$photoCodesByVisit = @{}
 foreach ($k in $codesByVisit.Keys) {
     $codes = $codesByVisit[$k]
     $needsXray = $false
     foreach ($c in $codes) { if ($needsXrayCode.ContainsKey($c) -and $needsXrayCode[$c]) { $needsXray = $true } }
-    if (-not $needsXray) { continue }
-    $hasPhotoCode = $false
-    foreach ($c in $codes) { if ($script:PhotoEvidenceCodes -contains $c) { $hasPhotoCode = $true } }
-    if ($hasPhotoCode) { [void]$photoVisitKeys.Add($k) }
+    $want = @($script:PhotoEvidenceCodes | Where-Object { $codes -contains $_ -and ($needsXray -or $_ -in $script:StainCodes) })
+    if ($want.Count) { [void]$photoVisitKeys.Add($k); $photoCodesByVisit[$k] = $want }
 }
 Write-Host "photo-evidence visit keys: $($photoVisitKeys.Count)"
 
@@ -106,7 +110,7 @@ $attachedFiles = [System.Collections.Generic.HashSet[string]]::new()
 foreach ($r in $rcRows) { $k = Key $r[0] $r[1]; $attachCount[$k] = 1 + [int]$attachCount[$k]; [void]$attachedFiles.Add($r[2].Trim().ToUpper()) }
 
 $missingKeys = $photoVisitKeys | Where-Object { [int]$attachCount[$_] -lt (Get-RequiredEvidence -Codes @($codesByVisit[$_])).Total }
-$missingVisits = foreach ($k in $missingKeys) { $visitByKey[$k] }
+$missingVisits = foreach ($k in $missingKeys) { $visitByKey[$k] | Add-Member -NotePropertyName PhotoCodes -NotePropertyValue $photoCodesByVisit[$k] -Force -PassThru }
 Write-Host "visits still needing a photo: $(($missingVisits | Measure-Object).Count)"
 
 if (-not $missingVisits -or ($missingVisits | Measure-Object).Count -eq 0) {
@@ -119,7 +123,7 @@ if (-not $missingVisits -or ($missingVisits | Measure-Object).Count -eq 0) {
 # launcher window shows the progress and the review page opens by itself at
 # the end, so this step's own page is not opened: it looked like a dead end.
 $reviewUrl = [string]$env:DRCOOPER_REVIEW_URL
-Start-ProgressWebUI -Title "90012C 照片比對 $($StartDate.ToString('yyyy/MM/dd'))~$($EndDate.ToString('yyyy/MM/dd'))" -NoBrowser:([bool]$reviewUrl)
+Start-ProgressWebUI -Title "$($script:PhotoEvidenceCodes -join '／') 照片比對 $($StartDate.ToString('yyyy/MM/dd'))~$($EndDate.ToString('yyyy/MM/dd'))" -NoBrowser:([bool]$reviewUrl)
 Set-ProgressStatus -Total (($missingVisits | Measure-Object).Count)
 
 $patientIds = $missingVisits | Select-Object -ExpandProperty 病歷編號 -Unique
@@ -176,24 +180,44 @@ foreach ($dateGroup in $visitsByDate) {
         return $false
     }
 
+    # P7102C wants the stained teeth: readings made before the AI was asked
+    # about the stain (prompt version 3) are read once more -- only the day's
+    # intraoral photos, and only on a day with a P7102C visit.
+    $stainDay = @($dateGroup.Group | Where-Object { @($_.PhotoCodes | Where-Object { $_ -in $script:StainCodes }).Count }).Count -gt 0
+    if ($stainDay) {
+        foreach ($c in @($candidates)) {
+            if ($c.Identity.IsIntraoral -ne $false -and -not $c.Identity.NoAi -and $c.Identity.FromCache -and [int]$c.Identity.PromptVersion -lt 3) {
+                $c.Identity = Get-PhotoPatientIdentityCached -ImagePath $c.Shot.Files[0] -Fresh
+            }
+        }
+    }
+
     foreach ($v in $dateGroup.Group) {
         $i++
         $pid_ = $v.病歷編號.Trim()
         $pt = $patientById[$pid_]
         $name = if ($pt) { $pt.病患姓名.Trim() } else { $pid_ }
         $visitNo = [int]$v.就診次數
-        $baseId = "{0}_{1}_{2:D3}" -f $pid_, $rocDate, $visitNo
         Write-Host ("[{0}/{1}] {2} ({3}) {4} 第{5}次 ..." -f $i, $total, $name, $pid_, $dateDisplay, $visitNo)
         Set-ProgressStatus -Current $i -Message "$name ($pid_) $dateDisplay 第$visitNo次 ..."
+        foreach ($code in @($v.PhotoCodes)) {
+        # 90012C keeps the ids it always had; another code's items carry its code ("..._P7102C").
+        $baseId = "{0}_{1}_{2:D3}" -f $pid_, $rocDate, $visitNo
+        if ($code -ne '90012C') { $baseId += "_$code" }
+        $isStain = $code -in $script:StainCodes
+        $what = $(if ($isStain) { '塗牙菌斑顯示劑的口內照片' } else { '口內照片' })
+        # A photo fits the code: intraoral, and for P7102C stained (not known = still offered to a person).
+        $fits = { param($c) ($c.Identity.IsIntraoral -ne $false) -and (-not $isStain -or $c.Identity.PlaqueStained -ne $false) }
 
         if (-not $candidates -or $candidates.Count -eq 0) {
-            $missing.Add([pscustomobject]@{ Id=$baseId; Name=$name; VisitDate=$dateDisplay; Code='90012C'; Note="$dateDisplay 相機資料夾沒有任何照片，請確認是否忘記拍照或照片存在別處。" })
+            $missing.Add([pscustomobject]@{ Id=$baseId; Name=$name; VisitDate=$dateDisplay; Code=$code; Note="$dateDisplay 相機資料夾沒有任何照片，請確認是否忘記拍照或照片存在別處。" })
             Add-ProgressMissingRow -Columns ([ordered]@{ 姓名=$name; 病歷號=$pid_; 就診日期=$dateDisplay; 原因='當天相機資料夾沒有照片' })
-            Add-ProgressResultRow -Columns ([ordered]@{ 就診日期=$dateDisplay; 姓名=$name; 申報處置='90012C'; 是否已上傳X光片或照片='❌ 未上傳（找不到照片）' })
+            Add-ProgressResultRow -Columns ([ordered]@{ 就診日期=$dateDisplay; 姓名=$name; 申報處置=$code; 是否已上傳X光片或照片='❌ 未上傳（找不到照片）' })
             continue
         }
 
-        $exact = @($candidates | Where-Object { $_.Identity.Name -and ($_.Identity.Name.Trim() -eq $name.Trim()) -and ($_.Identity.IsIntraoral -ne $false) })
+        # 90012C next to P7102C on one visit: the unstained photo first, the stained one is P7102C's.
+        $exact = @($candidates | Where-Object { $_.Identity.Name -and ($_.Identity.Name.Trim() -eq $name.Trim()) -and (& $fits $_) } | Sort-Object { if (-not $isStain -and $_.Identity.PlaqueStained -eq $true) { 1 } else { 0 } })
         if ($exact.Count -ge 1) {
             $c = $exact[0]
             # Second check before a photo may be uploaded without a person
@@ -214,7 +238,7 @@ foreach ($dateGroup in $visitsByDate) {
             $idOk = [bool]($recId -and $cardId -and $cardId -eq $recId)
             $birthOk = [bool]($recBirth -and $cardBirth -and $cardBirth -eq $recBirth)
             $conflict = [bool](($recId -and $cardId -and -not $idOk) -or ($recBirth -and $cardBirth -and -not $birthOk))
-            $verified = ($exact.Count -eq 1) -and ($c.Identity.IsIntraoral -eq $true) -and ($idOk -or $birthOk) -and -not $conflict
+            $verified = ($exact.Count -eq 1) -and ($c.Identity.IsIntraoral -eq $true) -and (-not $isStain -or $c.Identity.PlaqueStained -eq $true) -and ($idOk -or $birthOk) -and -not $conflict
             $second = if ($conflict) { '⚠ 第二道核對不符：健保卡上的身分證字號或生日跟病歷資料不一樣，請仔細確認是不是同名的別人。' }
                       elseif ($exact.Count -gt 1) { '第二道核對未通過：當天有不只一組照片讀到這個姓名。' }
                       elseif ($idOk -and $birthOk) { '第二道核對通過：身分證字號、生日都跟病歷相符。' }
@@ -222,16 +246,17 @@ foreach ($dateGroup in $visitsByDate) {
                       elseif ($birthOk) { '第二道核對通過：生日跟病歷相符。' }
                       else { '第二道核對未通過：健保卡上讀不到身分證字號或生日。' }
             if ($verified -eq $false -and ($idOk -or $birthOk) -and $c.Identity.IsIntraoral -ne $true) { $second = '第二道核對未通過：無法確定這張是口內照片。' }
+            elseif ($verified -eq $false -and ($idOk -or $birthOk) -and $isStain -and $c.Identity.PlaqueStained -ne $true) { $second = '第二道核對未通過：無法確定牙齒上有塗牙菌斑顯示劑。' }
             $matches.Add([pscustomobject]@{
-                Id = $baseId; Name = $name; VisitDate = $dateDisplay; Code = '90012C'
-                Via = "NAS照片 OCR 姓名與病患姓名完全相符"
+                Id = $baseId; Name = $name; VisitDate = $dateDisplay; Code = $code
+                Via = "NAS照片 OCR 姓名與病患姓名完全相符$(if ($isStain) { '（AI 看到牙菌斑顯示劑染色）' })"
                 Confidence = $(if ($conflict) { 'low' } else { Map-Confidence $c.Identity.Confidence })
                 Source = $c.Shot.Files[0]
                 Status = "辨識備註：$($c.Identity.Note)　$second"
                 PhotoPath = $c.Shot.Files[0]
                 IdentityVerified = [bool]$verified
             })
-            Add-ProgressResultRow -Columns ([ordered]@{ 就診日期=$dateDisplay; 姓名=$name; 申報處置='90012C'; 是否已上傳X光片或照片="✅ 已配對（信心：$($c.Identity.Confidence)），待審核頁面確認後上傳" })
+            Add-ProgressResultRow -Columns ([ordered]@{ 就診日期=$dateDisplay; 姓名=$name; 申報處置=$code; 是否已上傳X光片或照片="✅ 已配對（信心：$($c.Identity.Confidence)），待審核頁面確認後上傳" })
         } else {
             # No exact name match -- surface every shot group taken that
             # day as a candidate (capped) so a human can still visually
@@ -243,22 +268,22 @@ foreach ($dateGroup in $visitsByDate) {
             # here rather than shown as low-confidence options.
             # Without an API key nothing was read, so every shot group of the
             # day is equally likely: list more of them (in shooting order).
-            $intraoralAll = @($candidates | Where-Object { $_.Identity.IsIntraoral -ne $false })
+            $intraoralAll = @($candidates | Where-Object { & $fits $_ })
             # This visit had no exact match, so a photo carrying one of the day's
             # names is another patient's: leave it (and photos already in Cooper) out.
             $intraoralCandidates = @($intraoralAll | Where-Object { -not (& $isClaimed $_) })
             $noAiDay = @($candidates | Where-Object { $_.Identity.NoAi }).Count -gt 0
             $capped = @($intraoralCandidates | Select-Object -First $(if ($noAiDay) { 15 } else { 5 }))
             if ($capped.Count -eq 0 -and $intraoralAll.Count -gt 0) {
-                $missing.Add([pscustomobject]@{ Id=$baseId; Name=$name; VisitDate=$dateDisplay; Code='90012C'; Note="$dateDisplay 相機資料夾裡的口內照片（$($intraoralAll.Count) 組）都是別的病患的：健保卡姓名是當天另一位病患，或已經附在別的就診。沒有可用的候選，請確認是否忘記拍照；如果其實有，請在最下面的缺件表按「自己選檔案」。" })
+                $missing.Add([pscustomobject]@{ Id=$baseId; Name=$name; VisitDate=$dateDisplay; Code=$code; Note="$dateDisplay 相機資料夾裡的$what（$($intraoralAll.Count) 組）都是別的病患的：健保卡姓名是當天另一位病患，或已經附在別的就診。沒有可用的候選，請確認是否忘記拍照；如果其實有，請在最下面的缺件表按「自己選檔案」。" })
                 Add-ProgressMissingRow -Columns ([ordered]@{ 姓名=$name; 病歷號=$pid_; 就診日期=$dateDisplay; 原因='當天的口內照片都是別的病患的' })
-                Add-ProgressResultRow -Columns ([ordered]@{ 就診日期=$dateDisplay; 姓名=$name; 申報處置='90012C'; 是否已上傳X光片或照片='❌ 未上傳（當天的口內照片都是別的病患的）' })
+                Add-ProgressResultRow -Columns ([ordered]@{ 就診日期=$dateDisplay; 姓名=$name; 申報處置=$code; 是否已上傳X光片或照片="❌ 未上傳（當天的$what都是別的病患的）" })
                 continue
             }
             if ($capped.Count -eq 0) {
-                $missing.Add([pscustomobject]@{ Id=$baseId; Name=$name; VisitDate=$dateDisplay; Code='90012C'; Note="$dateDisplay 相機資料夾裡的照片都不是口內照片（例如技工單、純健保卡），沒有可用的候選，請確認是否忘記拍照或照片存在別處。" })
-                Add-ProgressMissingRow -Columns ([ordered]@{ 姓名=$name; 病歷號=$pid_; 就診日期=$dateDisplay; 原因='當天相機資料夾沒有口內照片' })
-                Add-ProgressResultRow -Columns ([ordered]@{ 就診日期=$dateDisplay; 姓名=$name; 申報處置='90012C'; 是否已上傳X光片或照片='❌ 未上傳（找不到口內照片）' })
+                $missing.Add([pscustomobject]@{ Id=$baseId; Name=$name; VisitDate=$dateDisplay; Code=$code; Note="$dateDisplay 相機資料夾裡的照片都不是$what$(if ($isStain) { '（AI 沒有看到牙菌斑顯示劑的染色）' } else { '（例如技工單、純健保卡）' })，沒有可用的候選，請確認是否忘記拍照或照片存在別處。" })
+                Add-ProgressMissingRow -Columns ([ordered]@{ 姓名=$name; 病歷號=$pid_; 就診日期=$dateDisplay; 原因="當天相機資料夾沒有$what" })
+                Add-ProgressResultRow -Columns ([ordered]@{ 就診日期=$dateDisplay; 姓名=$name; 申報處置=$code; 是否已上傳X光片或照片="❌ 未上傳（找不到$what）" })
                 continue
             }
             $gi = 0
@@ -266,15 +291,16 @@ foreach ($dateGroup in $visitsByDate) {
                 $gi++
                 $ocrName = if ($c.Identity.Name) { $c.Identity.Name } else { '(無法辨識)' }
                 $matches.Add([pscustomobject]@{
-                    Id = "${baseId}_g$gi"; Name = $name; VisitDate = $dateDisplay; Code = '90012C'
-                    Via = $(if ($c.Identity.NoAi) { "沒有 AI 辨識：當天第 $gi 組照片，請看健保卡姓名人工比對" } else { "姓名不符，請人工比對（OCR讀到：$ocrName）" })
+                    Id = "${baseId}_g$gi"; Name = $name; VisitDate = $dateDisplay; Code = $code
+                    Via = $(if ($c.Identity.NoAi) { "沒有 AI 辨識：當天第 $gi 組照片，請看健保卡姓名人工比對" } else { "姓名不符，請人工比對（OCR讀到：$ocrName）$(if ($isStain) { $(if ($c.Identity.PlaqueStained -eq $true) { '，AI 看到牙菌斑顯示劑染色' } else { '，AI 不確定有沒有染色' }) })" })
                     Confidence = 'low'
                     Source = $c.Shot.Files[0]
                     Status = "辨識備註：$($c.Identity.Note)"
                     PhotoPath = $c.Shot.Files[0]
                 })
             }
-            Add-ProgressResultRow -Columns ([ordered]@{ 就診日期=$dateDisplay; 姓名=$name; 申報處置='90012C'; 是否已上傳X光片或照片="⚠️ 待確認（$(if ($noAiDay) { '沒有 AI 辨識' } else { '姓名不符' })，$($capped.Count)個候選，未上傳）" })
+            Add-ProgressResultRow -Columns ([ordered]@{ 就診日期=$dateDisplay; 姓名=$name; 申報處置=$code; 是否已上傳X光片或照片="⚠️ 待確認（$(if ($noAiDay) { '沒有 AI 辨識' } else { '姓名不符' })，$($capped.Count)個候選，未上傳）" })
+        }
         }
     }
 }
@@ -286,7 +312,7 @@ Write-Host ("AI 辨識：這次實際送出 {0} 張，沿用之前的辨識紀�
 if ($script:PhotoNoAi) { Write-Host ("沒有 AI 辨識（沒有 API key）：{0} 組照片列為候選，請在審核頁面人工比對" -f $script:PhotoNoAi) -ForegroundColor Yellow }
 
 $summary = "完成：共 $total 筆看診，$($matches.Count) 個配對/候選項目，$($missing.Count) 筆完全找不到照片"
-if ($reviewUrl) { Complete-ProgressWebUI -Summary $summary -Next '這頁只是「90012C 照片」這一步的結果。程式接著找記錄表照片，全部做完會自動開啟審核頁面，在那裡逐張確認、按上傳（進度看「健保附件工具」視窗）。' -NextUrl $reviewUrl }
+if ($reviewUrl) { Complete-ProgressWebUI -Summary $summary -Next '這頁只是「口內照片」這一步的結果。程式接著找記錄表照片，全部做完會自動開啟審核頁面，在那裡逐張確認、按上傳（進度看「健保附件工具」視窗）。' -NextUrl $reviewUrl }
 else { Complete-ProgressWebUI -Summary $summary -Next '這是單獨執行的照片比對。要確認、上傳，請用「健保附件工具」按「開始找片，開啟審核頁面」。' }
 
 if ($PassThru) { return [pscustomobject]@{ Matches = $matches.ToArray(); Missing = $missing.ToArray() } }

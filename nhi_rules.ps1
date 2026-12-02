@@ -35,8 +35,12 @@ $difficultCase3FilmCodes = @('90095C', '90096C', '90097C')
 
 $periapicalOnlyCodes = $periapicalCodes + @($rootCanalPreOpCode) + $rootCanalPostOpCodes + $difficultCase2FilmCodes + $difficultCase3FilmCodes
 
-# Evidence is a same-day intraoral photo, not a film.
-$photoEvidenceCodes = @('90012C')
+# Evidence is a same-day intraoral photo, not a film. 90012C: the rubber dam.
+# P7102C (the clinic, 2026-12-02: 「P7102C 要附上口內塗牙菌斑的照片」): the
+# teeth with plaque disclosing agent on them. Cooper ticks 附件 on its line, not
+# X 光 (all 86 P7102C lines 115/06-12/01). Each code is one photo of its own.
+$photoEvidenceCodes = @('90012C', 'P7102C')
+$photoLabelByCode = @{ '90012C' = '口內照片'; 'P7102C' = '塗牙菌斑顯示劑的口內照片' }
 
 # The claim itself includes a panoramic film taken at that visit (Cooper's own
 # text: 「感染管制環口全景X光片診察費含齒顎全景X光*1」), so the evidence is
@@ -116,8 +120,7 @@ function Get-RequiredEvidence {
         $panoCounts = $films -ge 1 -and @($Codes | Where-Object { $_ -in $periapicalOnlyCodes }).Count -eq 0
         if (-not $panoCounts) { $films = $films + 1 }
     }
-    $photos = 0
-    if (@($Codes | Where-Object { $_ -in $photoEvidenceCodes }).Count -gt 0) { $photos = 1 }
+    $photos = @($Codes | Where-Object { $_ -in $photoEvidenceCodes } | Select-Object -Unique).Count
     $docTypes = @(Get-RequiredDocTypes -Codes $Codes)
     $docs = $docTypes.Count
     if ($films + $photos + $docs -eq 0) { $films = 1 }

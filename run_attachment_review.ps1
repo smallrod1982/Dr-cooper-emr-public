@@ -114,7 +114,8 @@ function Select-ForCode([string]$Kind, $Lines, [string]$FileName = '', [string]$
     $Lines = @($Lines | Where-Object { $_ })
     # A record sheet goes under the code that asks for it (doc_photo_match.ps1 says which).
     if ($Kind -eq 'doc') { return [string](@($Lines | Where-Object { $_.Code -eq $WantCode } | Select-Object -First 1).Code) }
-    if ($Kind -eq 'photo') { return [string](@($Lines | Where-Object { $_.Code -in $photoEvidenceCodes } | Select-Object -First 1).Code) }
+    # A photo goes under the code it was found for (90012C or P7102C), else the first photo code.
+    if ($Kind -eq 'photo') { return [string](@(@($Lines | Where-Object { $WantCode -and $_.Code -eq $WantCode }) + @($Lines | Where-Object { $_.Code -in $photoEvidenceCodes }) | Select-Object -First 1).Code) }
     # A panoramic film goes under the code that asks for one, if the visit has it.
     $priority = if ($FileName -match '_PAN_') { $sameDayPanoCodes + $perioXrayCodes + $panoRequiredCodes + $panoOkCodes + $filmCodePriority } else { $filmCodePriority }
     $code = @($priority | Where-Object { $Lines.Code -contains $_ } | Select-Object -First 1)
@@ -157,7 +158,8 @@ if ($doc) { $docMatches = @($doc.Matches); $docMissing = @($doc.Missing) }
 Write-Host "`n=== 找 P3601C 醫師自我考評表 ===" -ForegroundColor Cyan
 . "$PSScriptRoot\self_eval.ps1"
 $evalMissing = @()
-try { $ev = Find-SelfEvalAttachments -StartDate $StartDate -EndDate $EndDate; $docMatches += @($ev.Matches); $evalMissing = @($ev.Missing) }
+# 30 days back as well: a visit whose pages could not go in because Cooper's upload list for it was not there yet.
+try { $ev = Find-SelfEvalAttachments -StartDate $StartDate -EndDate $EndDate -LookbackDays 30; $docMatches += @($ev.Matches); $evalMissing = @($ev.Missing) }
 catch { Write-Host "[提醒] 找 P3601C 自我考評表時出錯，這次不附考評表：$($_.Exception.Message)" }
 
 # ---- 2. look every visit up in Cooper once ----
@@ -215,9 +217,28 @@ function Get-FilmLineOptions($Lines) {
     # One option per line: a visit can bill 34001C twice with different teeth (UALA x2 and LL x1).
     foreach ($l in @($Lines | Where-Object { $_ -and $_.XRay -eq 'T' -and $_.Code -notin $photoEvidenceCodes })) {
         if ($seen.ContainsKey("$($l.Code)@$($l.Tooth)")) { continue }; $seen["$($l.Code)@$($l.Tooth)"] = 1
-        [void]$out.Add([pscustomobject]@{ Code = $l.Code; Tooth = $l.Tooth; Qty = [Math]::Max(1, [int]$l.Qty) })
+        # 總量 is the number of films only for 34001C/34002C; for the others it is
+        # the number of teeth (90015C on 85 and 84 is 總量 2, one film shows both).
+        [void]$out.Add([pscustomobject]@{ Code = $l.Code; Tooth = $l.Tooth; Qty = $(if ($l.Code -in $periapicalCodes) { [Math]::Max(1, [int]$l.Qty) } else { 1 }) })
     }
     return $out.ToArray()
+}
+# Every code of the visit that asks for something attached -- X_RAY or 附件
+# ticked in Cooper's list, or one of this tool's own rules -- for the line at
+# the top of the visit's card (2026-12-02, the clinic: one visit billed 90015C,
+# 90012C and 90018C and the page showed 90015C only). "code|牙位|張數|kind;..."
+# with kind film, photo or doc; 張數 0 = as many as there are (P3601C's pages).
+function Get-VisitCodeList($Lines) {
+    $out = New-Object System.Collections.ArrayList; $seen = @{}
+    foreach ($o in @(Get-FilmLineOptions $Lines)) { $seen["$($o.Code)@$($o.Tooth)"] = 1; [void]$out.Add(('{0}|{1}|{2}|film' -f $o.Code, $o.Tooth, $o.Qty)) }
+    foreach ($l in @($Lines | Where-Object { $_ -and ($_.XRay -eq 'T' -or $_.Attach -eq 'T' -or $_.Code -in $evidenceRuleCodes) })) {
+        if ($seen.ContainsKey("$($l.Code)@$($l.Tooth)") -or $seen.ContainsKey($l.Code)) { continue }
+        $kind = $(if ($l.Code -in $photoEvidenceCodes) { 'photo' } elseif ($docTypesByCode.ContainsKey($l.Code) -or $l.Code -eq 'P3601C') { 'doc' } elseif ($l.Code -in $filmRuleCodes -or $l.XRay -eq 'T') { 'film' } else { 'doc' })
+        $qty = $(if ($kind -eq 'photo') { 1 } elseif ($docTypesByCode.ContainsKey($l.Code)) { @($docTypesByCode[$l.Code]).Count } elseif ($kind -eq 'doc') { 0 } else { 1 })
+        $seen["$($l.Code)@$($l.Tooth)"] = 1; if ($kind -ne 'film') { $seen[$l.Code] = 1 }
+        [void]$out.Add(('{0}|{1}|{2}|{3}' -f $l.Code, $l.Tooth, $qty, $kind))
+    }
+    return ($out -join ';')
 }
 # Dimaxis keeps no tooth or film type for these films (all XI80, tooth mask 0),
 # and their shape does not tell either: of the 38 visits 115/09-11 with both
@@ -234,10 +255,28 @@ $useFilmTypeAi = (Test-VisionReady) -and (Get-VisionSettings).FilmType
 foreach ($k in @($candidates | Where-Object { $_.Kind -eq 'film' } | ForEach-Object { "$($_.PatientId)|$($_.VisitNo)" } | Select-Object -Unique)) {
     if (-not $oikeyByKey.ContainsKey($k)) { continue }
     $opts = @(Get-FilmLineOptions $linesByOIKey[$oikeyByKey[$k]])
+    $films = @($candidates | Where-Object { $_.Kind -eq 'film' -and "$($_.PatientId)|$($_.VisitNo)" -eq $k -and $_.Path -and $_.Path -notmatch '_PAN_' -and (Test-Path -LiteralPath $_.Path) } | ForEach-Object { $_.Path })
+    # 90015C with a completion code (90018C, 90001C ...) on one visit: the pre-op
+    # film goes under 90015C, the post-op film under the completion code
+    # (nhi_rules.ps1, the clinic 2026-11-27). xray_export.ps1 has had the AI say
+    # which film is which (判讀); without that the films stay on 90015C.
+    $endoPre = @($opts | Where-Object { $_.Code -eq $rootCanalPreOpCode })[0]
+    $endoPost = @($opts | Where-Object { $_.Code -in $rootCanalPostOpCodes })[0]
+    if ($endoPre -and $endoPost) {
+        $moved = 0
+        foreach ($c in @($candidates | Where-Object { $_.Kind -eq 'film' -and "$($_.PatientId)|$($_.VisitNo)" -eq $k -and $_.Path })) {
+            $leaf = Split-Path $c.Path -Leaf
+            $stg = [string](@(([string]$c.Row.判讀) -split '\|' | Where-Object { $_ -like "$leaf=*" }) | Select-Object -First 1)
+            $to = $(if ($leaf -match '_PAN_' -or $stg -match 'AI 判讀：術前') { $endoPre } elseif ($stg -match 'AI 判讀：術後') { $endoPost } else { $null })
+            if ($to) { $filmAssign[$c.Path] = @{ Code = $to.Code; Tooth = $to.Tooth }; $moved++ }
+        }
+        $filmSplitNote[$k] = "這次就診同時申報 $($endoPre.Code)（附術前片）和 $($endoPost.Code)（附術後片）：$(if ($moved) { '已依 AI 判讀的術前／術後先分好，' })術前那張掛 $($endoPre.Code)、術後那張掛 $($endoPost.Code)，不對就在大圖按 C（或用代碼選單）改。"
+        continue
+    }
     $needsSplit = (@($opts | Where-Object { $_.Code -eq '34002C' }).Count -ge 1 -and $opts.Count -ge 2) -or @($opts | Where-Object { $_.Code -eq '34001C' }).Count -ge 2
     if (-not $needsSplit) { continue }
     $what = ($opts | ForEach-Object { "$($_.Code)（$($_.Tooth)，$($_.Qty) 張）" }) -join '、'
-    $films = @($candidates | Where-Object { $_.Kind -eq 'film' -and "$($_.PatientId)|$($_.VisitNo)" -eq $k -and $_.Path -and $_.Path -notmatch '_PAN_' -and (Test-Path -LiteralPath $_.Path) } | ForEach-Object { $_.Path })
+
     $done = $false
     if ($useFilmTypeAi -and $films.Count) {
         $default = Select-ForCode 'film' $linesByOIKey[$oikeyByKey[$k]] 'x.jpg'
@@ -273,7 +312,7 @@ foreach ($c in $candidates) {
     if (-not $oikeyByKey.ContainsKey($k)) {
         $warn = '⚠ 這次就診不在 Cooper 上傳清單，要先對該日期執行「1.資料轉入選取」才能寫入。'
     } else {
-        $forCode = Select-ForCode $c.Kind $linesByOIKey[$oikeyByKey[$k]] $leaf $(if ($c.Kind -eq 'doc') { $c.Row.Code } else { '' })
+        $forCode = Select-ForCode $c.Kind $linesByOIKey[$oikeyByKey[$k]] $leaf $(if ($c.Kind -ne 'film') { $c.Row.Code } else { '' })
         if (-not $forCode) { $warn = '⚠ Cooper 這次就診的治療明細裡找不到這張圖對應的代碼，無法寫入。' }
         $tooth = Get-ForCodeTooth $forCode $linesByOIKey[$oikeyByKey[$k]]
     }
@@ -281,6 +320,7 @@ foreach ($c in $candidates) {
     $codeOpts = @()
     if ($c.Kind -eq 'film' -and $oikeyByKey.ContainsKey($k)) { $codeOpts = @(Get-FilmLineOptions $linesByOIKey[$oikeyByKey[$k]]) }
     $codesText = ($codeOpts | ForEach-Object { '{0}|{1}|{2}' -f $_.Code, $_.Tooth, $_.Qty }) -join ';'
+    $vcodes = $(if ($oikeyByKey.ContainsKey($k)) { Get-VisitCodeList $linesByOIKey[$oikeyByKey[$k]] } else { '' })
     # Several lines to choose from: the film carries one line's own 牙位 (the page's menu and the upload go by it).
     $forTooth = ''
     if ($c.Kind -eq 'film' -and $filmAssign.ContainsKey($c.Path)) { $forCode = $filmAssign[$c.Path].Code; $forTooth = $filmAssign[$c.Path].Tooth; $tooth = $forTooth }
@@ -301,20 +341,20 @@ foreach ($c in $candidates) {
             Confidence = $(if ($pick -or $filmSplitNote.ContainsKey($k)) { 'mid' } else { 'high' }); Source = $c.Path
             Status = (@($filmAiNote[$c.Path], $stage, $c.Row.備註, $filmSplitNote[$k], $warn) | Where-Object { $_ }) -join '　'
             PhotoPath = $c.Path
-            Pick = $pick; Tooth = $tooth; Codes = $codesText
+            Pick = $pick; Tooth = $tooth; Codes = $codesText; VCodes = $vcodes
         }
     } else {
         $id = $c.Row.Id
         $item = [pscustomobject]@{
             Id = $id; Name = $c.Row.Name; VisitDate = $c.Row.VisitDate; Code = $c.Row.Code; Via = $c.Row.Via; Confidence = $c.Row.Confidence
-            Source = $c.Row.Source; Status = (@($c.Row.Status, $warn) | Where-Object { $_ }) -join '　'; PhotoPath = $c.Row.PhotoPath; Tooth = $tooth
+            Source = $c.Row.Source; Status = (@($c.Row.Status, $warn) | Where-Object { $_ }) -join '　'; PhotoPath = $c.Row.PhotoPath; Tooth = $tooth; VCodes = $vcodes
         }
     }
     # A copy turned or flipped on an earlier run is what gets shown and uploaded (Source stays the original).
     $useFile = $c.Path; $edited = Get-EditedPath $id $leaf
     if (Test-Path -LiteralPath $edited) { $useFile = $edited; $item.PhotoPath = $edited; $item.Status = (@('↻ 已調整過方向，上傳的是調整後的圖', $item.Status) | Where-Object { $_ }) -join '　' }
     $items.Add($item)
-    $script:Manifest[$id] = [pscustomobject]@{ PatientId = $c.PatientId; VisitNo = $c.VisitNo; SourceFile = $useFile; OrigFile = $c.Path; ForCode = $forCode; Name = $item.Name; Kind = $c.Kind; WantCode = $(if ($c.Kind -eq 'doc') { [string]$c.Row.Code } else { '' }); Block = ($warn -replace '^⚠\s*', ''); AutoOk = [bool](($c.Kind -eq 'film' -and -not $c.Row.需挑選 -and -not $filmSplitNote.ContainsKey($k)) -or ($c.Kind -ne 'film' -and $c.Row.IdentityVerified)); CodeOptions = $codeOpts; ForTooth = $forTooth }
+    $script:Manifest[$id] = [pscustomobject]@{ PatientId = $c.PatientId; VisitNo = $c.VisitNo; SourceFile = $useFile; OrigFile = $c.Path; ForCode = $forCode; Name = $item.Name; Kind = $c.Kind; WantCode = $(if ($c.Kind -ne 'film') { [string]$c.Row.Code } else { '' }); Block = ($warn -replace '^⚠\s*', ''); AutoOk = [bool](($c.Kind -eq 'film' -and -not $c.Row.需挑選 -and -not $filmSplitNote.ContainsKey($k)) -or ($c.Kind -ne 'film' -and $c.Row.IdentityVerified)); CodeOptions = $codeOpts; ForTooth = $forTooth }
 }
 
 Write-Host ("`n待確認項目：{0}（X 光片 {1}、口內照片候選 {2}、記錄表照片 {3}、P3601C 考評表 {4}）" -f $items.Count, @($items | Where-Object { $_.Id -match '_x\d+$' }).Count, @($items | Where-Object { $_.Id -notmatch '_x\d+$' -and $_.Id -notmatch '_d(consent|chart|plaque)' -and $_.Id -notmatch '_e\d+$' }).Count, @($items | Where-Object { $_.Id -match '_d(consent|chart|plaque)' }).Count, @($items | Where-Object { $_.Id -match '_e\d+$' }).Count)
@@ -390,6 +430,16 @@ function Update-ReviewHistory {
     $st.DynVersion = 1 + [int]$st.DynVersion
 }
 
+# P3601C 自我考評表 pages go in by themselves even with automatic upload off
+# (self_eval.ps1 Get-SelfEvalAutoUpload; the clinic, 2026-12-02): ids ending _e<n>.
+. "$PSScriptRoot\self_eval.ps1"    # also on 「繼續上次的審核」, where the search part (which loads it) is skipped
+$script:EvalAuto = $false; try { $script:EvalAuto = Get-SelfEvalAutoUpload } catch {}
+# Pages held back because their visit was not in Cooper's upload list yet, and not uploaded since.
+function Get-BlockedEvalIds {
+    $ok = [System.Collections.Generic.HashSet[string]]::new([string[]]@($script:Server.State.Items | Where-Object { $_.state -eq 'ok' } | ForEach-Object { [string]$_.id }))
+    return @($script:Manifest.Keys | Where-Object { $_ -match '_e\d+$' -and $script:Manifest[$_].Kind -eq 'doc' -and $script:Manifest[$_].Block -and -not $ok.Contains($_) } | Sort-Object)
+}
+
 # Notices at the top of the page: is the upload function still verified against
 # this Cooper version, and is Cooper's upload list there (and complete) for
 # each day. Refreshed after every upload, so running 「1.資料轉入選取」 in
@@ -404,6 +454,13 @@ function Update-ReviewNotices {
     try { foreach ($n in (Get-CooperListNotices -StartDate $script:RangeStart -EndDate $script:RangeEnd)) { [void]$list.Add($n) } }
     catch { [void]$list.Add([ordered]@{ level = 'bad'; text = "無法檢查 Cooper 上傳清單：$($_.Exception.Message)" }) }
     if (-not (Test-VisionReady)) { [void]$list.Add([ordered]@{ level = 'warn'; text = $script:NoAiText }) }
+    if ($script:EvalAuto) {
+        $held = @(Get-BlockedEvalIds)
+        if ($held.Count) {
+            $visitsHeld = @($held | ForEach-Object { $_.Substring(0, 21) } | Select-Object -Unique).Count
+            [void]$list.Add([ordered]@{ level = 'warn'; text = "P3601C 考評表 $($held.Count) 張（$visitsHeld 次就診）還沒附上：那次就診還不在 Cooper 的上傳清單。請在 Cooper 對那一天執行「1.資料轉入選取」；這個視窗開著的話，清單一出現就會自動補附，關掉的話下次找片（30 天內）也會補附。" })
+        }
+    }
     $script:Server.State.Notices.Clear()
     foreach ($n in $list) { [void]$script:Server.State.Notices.Add($n) }
     foreach ($n in $list) { if ($n.level -ne 'ok') { Write-Host ("[提醒] " + $n.text) -ForegroundColor Yellow } }
@@ -694,14 +751,33 @@ $settingsPath = "$PSScriptRoot\attachment_settings.json"
 if (-not $auto -and (Test-Path -LiteralPath $settingsPath)) {
     try { $auto = [bool]([IO.File]::ReadAllText($settingsPath, [Text.Encoding]::UTF8) | ConvertFrom-Json).autoUpload } catch { Write-Host "attachment_settings.json 讀不懂，當作沒有開啟自動上傳。" -ForegroundColor Yellow }
 }
-# P3601C 自我考評表 pages go in by themselves even with automatic upload off
-# (self_eval.ps1 Get-SelfEvalAutoUpload; the clinic, 2026-12-02): ids ending _e<n>.
-. "$PSScriptRoot\self_eval.ps1"    # also on 「繼續上次的審核」, where the search part (which loads it) is skipped
-$evalAuto = $false; try { $evalAuto = Get-SelfEvalAutoUpload } catch {}
+# P3601C 考評表 (self_eval.ps1, $script:EvalAuto above): the ones whose visit is in Cooper's list go in now.
+$evalAuto = $script:EvalAuto
 $evalIds = @(if ($evalAuto) { $script:Manifest.Keys | Where-Object { $_ -match '_e\d+$' -and $script:Manifest[$_].Kind -eq 'doc' -and -not $script:Manifest[$_].Block } | Sort-Object })
+# The rest wait for the list: checked every 30 seconds while this window is open
+# (only when E_rc11 has been written since the last look), and uploaded once their
+# visit is in it -- before 2026-12-02 they were only mentioned in this window and
+# never tried again (the 115/12/01 visit found at 11:45, its list made at 15:48).
+$script:EvalListStamp = $null
+$onIdle = {
+    if (-not $script:EvalAuto -or $script:Server.State.Phase -in 'queued', 'running') { return }
+    $held = @(Get-BlockedEvalIds)
+    if ($held.Count -eq 0) { return }
+    $stamp = (Get-Item -LiteralPath (Join-Path $script:CooperDataRoot 'E_rc11.DBF')).LastWriteTimeUtc
+    if ($stamp -eq $script:EvalListStamp) { return }
+    $script:EvalListStamp = $stamp
+    $want = [System.Collections.Generic.HashSet[string]]::new([string[]]@($held | ForEach-Object { $m = $script:Manifest[$_]; "$($m.PatientId)|$([int]$m.VisitNo)" }))
+    $listed = [System.Collections.Generic.HashSet[string]]::new()
+    foreach ($r in [FastDbf]::Scan((Join-Path $script:CooperDataRoot 'E_rc11.DBF'), [string[]]@('病歷編號', '就診次數'), $null, $null, $null, [string[]]@('病歷編號', '就診次數'), $want)) { [void]$listed.Add("$($r[0].Trim())|$([int]$r[1])") }
+    $ready = @($held | Where-Object { $m = $script:Manifest[$_]; $listed.Contains("$($m.PatientId)|$([int]$m.VisitNo)") })
+    if ($ready.Count -eq 0) { return }
+    Write-Host ("`nCooper 上傳清單出現了：自動補附 P3601C 考評表 {0} 張" -f $ready.Count) -ForegroundColor Cyan
+    $script:Server.State.Phase = 'running'; $script:AutoRun = $true
+    try { & $onUpload $ready } catch { $script:Server.State.Message = "自動補附考評表時發生錯誤：$($_.Exception.Message)" } finally { $script:AutoRun = $false; $script:Server.State.Phase = 'done' }
+}
 if ($evalAuto) {
-    $evalBlocked = @($script:Manifest.Keys | Where-Object { $_ -match '_e\d+$' -and $script:Manifest[$_].Kind -eq 'doc' -and $script:Manifest[$_].Block }).Count
-    if ($evalBlocked) { Write-Host "[提醒] 有 $evalBlocked 張 P3601C 考評表還不能自動附上（那次就診不在 Cooper 的上傳清單裡）：先在 Cooper 對那一天執行「1.資料轉入選取」，下次找片就會自動附上。" }
+    $evalBlocked = @(Get-BlockedEvalIds).Count
+    if ($evalBlocked) { Write-Host "[提醒] 有 $evalBlocked 張 P3601C 考評表還不能附上（那次就診不在 Cooper 的上傳清單裡）：在 Cooper 對那一天執行「1.資料轉入選取」，這個視窗開著就會自動補附。" }
 }
 if ($auto -or $evalIds.Count -gt 0) {
     $autoIds = @(@(if ($auto) { $script:Manifest.Keys | Where-Object { $script:Manifest[$_].AutoOk -and -not $script:Manifest[$_].Block } }) + $evalIds | Sort-Object -Unique)
@@ -721,4 +797,4 @@ if ($auto -or $evalIds.Count -gt 0) {
 Write-Host "`n審核頁面已就緒。$(if ($auto) { '已自動上傳的請掃過一遍，有錯按「撤回」；其餘' } elseif ($evalIds.Count) { 'P3601C 考評表已經自動附上（在頁面最上面，有錯可以按「撤回」）；其餘' } else { '' })逐筆確認後按「上傳已確認的項目到 Cooper」。期間請不要關這個視窗；全部做完後關閉視窗就結束。" -ForegroundColor Cyan
 if ($SimulateUpload) { Write-Host "目前是模擬模式（-SimulateUpload）：不會寫入 Cooper。" -ForegroundColor Yellow }
 if (-not $NoAutoOpen) { Start-Process $script:Server.Url }
-Wait-ReviewUploads -Server $script:Server -OnUpload $onUpload -OnUndo $onUndo -OnSettings $onSettings -OnPick $onPick -OnEdit $onEdit
+Wait-ReviewUploads -Server $script:Server -OnUpload $onUpload -OnUndo $onUndo -OnSettings $onSettings -OnPick $onPick -OnEdit $onEdit -OnIdle $onIdle

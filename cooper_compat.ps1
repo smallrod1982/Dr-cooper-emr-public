@@ -181,7 +181,13 @@ function Test-CooperReplay {
         }
         if ($null -eq $new) { return [pscustomobject]@{ Result = 'Fail'; Detail = "重寫後在複本裡找不到新記錄（$($ref.Name)）" } }
         $diff = 0
-        for ($b = 1; $b -lt $layout.RecLen; $b++) { if ($ref.Bytes[$b] -ne $all2[$new + $b]) { $diff++ } }
+        # FILE_PATH starts with the drive letter the writing PC sees Cooper under
+        # (Y: on one PC, Z: on another); the reference row may come from another
+        # PC, so that one letter is not compared (2026-12-02: a row written at
+        # Z: failed the test on a Y: PC by exactly that byte).
+        $driveByte = $fld['FILE_PATH'].Offset
+        $sameDriveForm = [char]$ref.Bytes[$driveByte + 1] -eq ':' -and [char]$all2[$new + $driveByte + 1] -eq ':'
+        for ($b = 1; $b -lt $layout.RecLen; $b++) { if ($b -eq $driveByte -and $sameDriveForm) { continue }; if ($ref.Bytes[$b] -ne $all2[$new + $b]) { $diff++ } }
         if ($diff -ne 0) { return [pscustomobject]@{ Result = 'Fail'; Detail = "跟 Cooper 自己寫的記錄（$($ref.Name)）有 $diff 個 byte 不同" } }
         return [pscustomobject]@{ Result = 'Pass'; Detail = "跟 Cooper 自己寫的記錄（$($ref.RocDate) $($ref.Name)）逐位元組相同" }
     } finally {
