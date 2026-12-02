@@ -190,10 +190,10 @@ if ($keys.Count -gt 0) {
     foreach ($r in [FastDbf]::Scan((Join-Path $script:CooperDataRoot 'E_rc11.DBF'), [string[]]@('病歷編號', '就診次數', 'O_IKEY'), $null, $null, $null, [string[]]@('病歷編號', '就診次數'), $keys)) { $oikeyByKey["$($r[0].Trim())|$([int]$r[1])"] = $r[2].Trim() }
     $oikeys = [System.Collections.Generic.HashSet[string]]::new([string[]]@($oikeyByKey.Values))
     if ($oikeys.Count -gt 0) {
-        foreach ($r in [FastDbf]::Scan((Join-Path $script:CooperDataRoot 'E_rc12.DBF'), [string[]]@('O_IKEY', '代號', 'X_RAY', '牙位'), $null, $null, $null, [string[]]@('O_IKEY'), $oikeys)) {
+        foreach ($r in [FastDbf]::Scan((Join-Path $script:CooperDataRoot 'E_rc12.DBF'), [string[]]@('O_IKEY', '代號', 'X_RAY', '牙位', '總量', '附件'), $null, $null, $null, [string[]]@('O_IKEY'), $oikeys)) {
             # ArrayList, not List[object]: Windows PowerShell 5.1 throws "引數類型不相容" on @() around a List[object].
             if (-not $linesByOIKey.ContainsKey($r[0])) { $linesByOIKey[$r[0]] = New-Object System.Collections.ArrayList }
-            [void]$linesByOIKey[$r[0]].Add([pscustomobject]@{ Code = $r[1].Trim(); XRay = $r[2].Trim(); Tooth = $r[3].Trim() })
+            [void]$linesByOIKey[$r[0]].Add([pscustomobject]@{ Code = $r[1].Trim(); XRay = $r[2].Trim(); Tooth = $r[3].Trim(); Qty = [int]("$($r[4])".Trim() -as [double]); Attach = $r[5].Trim() })
         }
     }
     foreach ($r in [FastDbf]::Scan((Join-Path $script:CooperDataRoot 'E_rc13.DBF'), [string[]]@('病歷編號', '就診次數', '檔名'), $null, $null, $null, [string[]]@('病歷編號', '就診次數'), $keys)) {
@@ -204,6 +204,61 @@ if ($keys.Count -gt 0) {
 }
 
 # ---- 3. build the review items ----
+# Every treatment line Cooper ticks for an X-ray (X_RAY) is a code a film can
+# go under (2026-12-02, the clinic: 「X ray 或 附件 有打勾的 就要把健保代碼
+# 列出來並且找出附件或X光片」). The image goes in with that line's 牙位 (FDI),
+# which is how Cooper ties it to the line -- one visit's 34001C（UA）and
+# 34002C（3646, 總量 2）used to get all three films as UA. The page lets a person
+# change a film's code from these options.
+function Get-FilmLineOptions($Lines) {
+    $out = New-Object System.Collections.ArrayList; $seen = @{}
+    # One option per line: a visit can bill 34001C twice with different teeth (UALA x2 and LL x1).
+    foreach ($l in @($Lines | Where-Object { $_ -and $_.XRay -eq 'T' -and $_.Code -notin $photoEvidenceCodes })) {
+        if ($seen.ContainsKey("$($l.Code)@$($l.Tooth)")) { continue }; $seen["$($l.Code)@$($l.Tooth)"] = 1
+        [void]$out.Add([pscustomobject]@{ Code = $l.Code; Tooth = $l.Tooth; Qty = [Math]::Max(1, [int]$l.Qty) })
+    }
+    return $out.ToArray()
+}
+# Dimaxis keeps no tooth or film type for these films (all XI80, tooth mask 0),
+# and their shape does not tell either: of the 38 visits 115/09-11 with both
+# 34001C and 34002C, the landscape films matched 34002C's 總量 in only 11
+# (checked 2026-12-02). So when a visit bills 34002C next to another X-ray
+# line, or 34001C on two lines with different teeth, the AI says which film is
+# a bitewing and which a periapical (periapical_read.ps1 Get-FilmCodeAssignment,
+# switch 「AI 判斷咬翼片／根尖片」 in AI 設定); without it the films stay on the
+# first code. Either way a person checks (C in the big viewer, or the code
+# menu) and nothing of it uploads by itself.
+. "$PSScriptRoot\periapical_read.ps1"
+$filmSplitNote = @{}; $filmAssign = @{}; $filmAiNote = @{}
+$useFilmTypeAi = (Test-VisionReady) -and (Get-VisionSettings).FilmType
+foreach ($k in @($candidates | Where-Object { $_.Kind -eq 'film' } | ForEach-Object { "$($_.PatientId)|$($_.VisitNo)" } | Select-Object -Unique)) {
+    if (-not $oikeyByKey.ContainsKey($k)) { continue }
+    $opts = @(Get-FilmLineOptions $linesByOIKey[$oikeyByKey[$k]])
+    $needsSplit = (@($opts | Where-Object { $_.Code -eq '34002C' }).Count -ge 1 -and $opts.Count -ge 2) -or @($opts | Where-Object { $_.Code -eq '34001C' }).Count -ge 2
+    if (-not $needsSplit) { continue }
+    $what = ($opts | ForEach-Object { "$($_.Code)（$($_.Tooth)，$($_.Qty) 張）" }) -join '、'
+    $films = @($candidates | Where-Object { $_.Kind -eq 'film' -and "$($_.PatientId)|$($_.VisitNo)" -eq $k -and $_.Path -and $_.Path -notmatch '_PAN_' -and (Test-Path -LiteralPath $_.Path) } | ForEach-Object { $_.Path })
+    $done = $false
+    if ($useFilmTypeAi -and $films.Count) {
+        $default = Select-ForCode 'film' $linesByOIKey[$oikeyByKey[$k]] 'x.jpg'
+        $a = Get-FilmCodeAssignment -Options $opts -Films $films -DefaultCode $default
+        foreach ($p in $a.Assigned.Keys) { $filmAssign[$p] = $a.Assigned[$p] }
+        $typeName = @{ bitewing = '咬翼片'; periapical = '根尖片'; other = '不是根尖片或咬翼片'; unclear = '看不出來' }
+        foreach ($p in $films) { $r = $a.Readings[$p]; if ($r -and -not $r.NoAi) { $filmAiNote[$p] = "AI 判斷：$($typeName[[string]$r.Type])（信心 $($r.Confidence)）" } }
+        # No film read with low confidence and every line getting exactly its 總量: the AI's split is likely right.
+        # ("medium" counts as sure: in the 2026-12-02 test half the films came back medium and the counts were still right.)
+        $counts = @{}; foreach ($v in $a.Assigned.Values) { $counts["$($v.Code)@$($v.Tooth)"] = 1 + [int]$counts["$($v.Code)@$($v.Tooth)"] }
+        $exact = $a.Assigned.Count -eq $films.Count -and @($opts | Where-Object { [int]$counts["$($_.Code)@$($_.Tooth)"] -ne $_.Qty }).Count -eq 0
+        $sure = @($a.Readings.Values | Where-Object { $_.Confidence -notin 'high', 'medium' }).Count -eq 0
+        if ($a.Assigned.Count) {
+            $done = $true
+            $filmSplitNote[$k] = "這次就診有 $what 都打勾 X 光：AI 已依咬翼片／根尖片先分好$(if ($exact -and $sure) { '' } else { '，但張數對不上或有片子 AI 不確定' })，請確認每張掛的代碼，不對就在大圖按 C（或用代碼選單）改。"
+        }
+    }
+    if (-not $done) { $filmSplitNote[$k] = "這次就診有 $what 都打勾 X 光：請在大圖按 C（或用代碼選單）把每張片子分到對的代碼，卡片上會顯示每個代碼分到幾張。" }
+}
+if ($useFilmTypeAi -and ($script:FilmAiCalls -or $script:FilmCacheHits)) { Write-Host ("AI 判斷咬翼片／根尖片：新判讀 {0} 張、沿用之前的 {1} 張" -f $script:FilmAiCalls, $script:FilmCacheHits) }
+
 $script:Manifest = @{}
 $items = New-Object System.Collections.Generic.List[object]
 $filmSeq = @{}
@@ -222,6 +277,14 @@ foreach ($c in $candidates) {
         if (-not $forCode) { $warn = '⚠ Cooper 這次就診的治療明細裡找不到這張圖對應的代碼，無法寫入。' }
         $tooth = Get-ForCodeTooth $forCode $linesByOIKey[$oikeyByKey[$k]]
     }
+    # The codes a person may move this film to (the visit's X_RAY-ticked lines), "code|牙位|總量;...".
+    $codeOpts = @()
+    if ($c.Kind -eq 'film' -and $oikeyByKey.ContainsKey($k)) { $codeOpts = @(Get-FilmLineOptions $linesByOIKey[$oikeyByKey[$k]]) }
+    $codesText = ($codeOpts | ForEach-Object { '{0}|{1}|{2}' -f $_.Code, $_.Tooth, $_.Qty }) -join ';'
+    # Several lines to choose from: the film carries one line's own 牙位 (the page's menu and the upload go by it).
+    $forTooth = ''
+    if ($c.Kind -eq 'film' -and $filmAssign.ContainsKey($c.Path)) { $forCode = $filmAssign[$c.Path].Code; $forTooth = $filmAssign[$c.Path].Tooth; $tooth = $forTooth }
+    elseif ($codeOpts.Count -ge 2 -and $forCode) { $o = @($codeOpts | Where-Object { $_.Code -eq $forCode })[0]; if ($o) { $forTooth = $o.Tooth; $tooth = $o.Tooth } }
 
     if ($c.Kind -eq 'film') {
         $filmSeq[$k] = 1 + [int]$filmSeq[$k]
@@ -235,10 +298,10 @@ foreach ($c in $candidates) {
         $item = [pscustomobject]@{
             Id = $id; Name = ([string]$c.Name).Trim(); VisitDate = (ConvertTo-DisplayDate $c.RocDate); Code = $(if ($forCode) { $forCode } else { '—' })
             Via = $(if ($isPano) { '環口片：病歷編號相符' } else { 'Dimaxis 根尖片：病歷編號與就診當天日期相符' })
-            Confidence = $(if ($pick) { 'mid' } else { 'high' }); Source = $c.Path
-            Status = (@($stage, $c.Row.備註, $warn) | Where-Object { $_ }) -join '　'
+            Confidence = $(if ($pick -or $filmSplitNote.ContainsKey($k)) { 'mid' } else { 'high' }); Source = $c.Path
+            Status = (@($filmAiNote[$c.Path], $stage, $c.Row.備註, $filmSplitNote[$k], $warn) | Where-Object { $_ }) -join '　'
             PhotoPath = $c.Path
-            Pick = $pick; Tooth = $tooth
+            Pick = $pick; Tooth = $tooth; Codes = $codesText
         }
     } else {
         $id = $c.Row.Id
@@ -251,7 +314,7 @@ foreach ($c in $candidates) {
     $useFile = $c.Path; $edited = Get-EditedPath $id $leaf
     if (Test-Path -LiteralPath $edited) { $useFile = $edited; $item.PhotoPath = $edited; $item.Status = (@('↻ 已調整過方向，上傳的是調整後的圖', $item.Status) | Where-Object { $_ }) -join '　' }
     $items.Add($item)
-    $script:Manifest[$id] = [pscustomobject]@{ PatientId = $c.PatientId; VisitNo = $c.VisitNo; SourceFile = $useFile; OrigFile = $c.Path; ForCode = $forCode; Name = $item.Name; Kind = $c.Kind; WantCode = $(if ($c.Kind -eq 'doc') { [string]$c.Row.Code } else { '' }); Block = ($warn -replace '^⚠\s*', ''); AutoOk = [bool](($c.Kind -eq 'film' -and -not $c.Row.需挑選) -or ($c.Kind -ne 'film' -and $c.Row.IdentityVerified)) }
+    $script:Manifest[$id] = [pscustomobject]@{ PatientId = $c.PatientId; VisitNo = $c.VisitNo; SourceFile = $useFile; OrigFile = $c.Path; ForCode = $forCode; Name = $item.Name; Kind = $c.Kind; WantCode = $(if ($c.Kind -eq 'doc') { [string]$c.Row.Code } else { '' }); Block = ($warn -replace '^⚠\s*', ''); AutoOk = [bool](($c.Kind -eq 'film' -and -not $c.Row.需挑選 -and -not $filmSplitNote.ContainsKey($k)) -or ($c.Kind -ne 'film' -and $c.Row.IdentityVerified)); CodeOptions = $codeOpts; ForTooth = $forTooth }
 }
 
 Write-Host ("`n待確認項目：{0}（X 光片 {1}、口內照片候選 {2}、記錄表照片 {3}、P3601C 考評表 {4}）" -f $items.Count, @($items | Where-Object { $_.Id -match '_x\d+$' }).Count, @($items | Where-Object { $_.Id -notmatch '_x\d+$' -and $_.Id -notmatch '_d(consent|chart|plaque)' -and $_.Id -notmatch '_e\d+$' }).Count, @($items | Where-Object { $_.Id -match '_d(consent|chart|plaque)' }).Count, @($items | Where-Object { $_.Id -match '_e\d+$' }).Count)
@@ -383,7 +446,8 @@ $onUpload = {
                 if (-not $m.ForCode) { throw "Cooper 這次就診的治療明細裡找不到這張圖對應的代碼，無法寫入。" }
                 $m.Block = ''
             }
-            $r = Add-CooperAttachment -PatientId $m.PatientId -VisitNo $m.VisitNo -SourceFile $m.SourceFile -ForCode $m.ForCode -WhatIf:$script:Simulate
+            $forTooth = $(if ($m.PSObject.Properties['ForTooth']) { [string]$m.ForTooth } else { '' })
+            $r = Add-CooperAttachment -PatientId $m.PatientId -VisitNo $m.VisitNo -SourceFile $m.SourceFile -ForCode $m.ForCode -ForTooth $forTooth -WhatIf:$script:Simulate
             $msg = "$($r.Record['檔名'])，掛在 $($m.ForCode)（牙位 $($r.Record['FDI'])）"
             if ($script:Simulate) { $msg = "【模擬，沒有真的寫入】$msg" }
             Set-UploadItem $id $m.Name 'ok' $msg
@@ -536,7 +600,22 @@ $onEdit = {
     param($req)
     $st = $script:Server.State; $id = [string]$req.id; $m = $script:Manifest[$id]
     if (-not $m -or $m.Kind -eq 'history') { return }
-    if (@($st.Items | Where-Object { $_.id -eq $id -and $_.state -eq 'ok' }).Count) { $st.PickMessage = '這張已經上傳了，要調整方向請先按「撤回」。'; return }
+    if (@($st.Items | Where-Object { $_.id -eq $id -and $_.state -eq 'ok' }).Count) { $st.PickMessage = '這張已經上傳了，要調整請先按「撤回」。'; return }
+    $prev = $st.Edits[$id]
+    if ([string]$req.op -like 'code:*') {
+        # Move the film to another X-ray line ticked on this visit ("code:34002C@3646"); it is written with that line's 牙位.
+        $code, $tooth = ([string]$req.op).Substring(5) -split '@', 2
+        $opt = @($m.CodeOptions | Where-Object { $_.Code -eq $code -and ($null -eq $tooth -or $_.Tooth -eq $tooth) })[0]
+        if (-not $opt) { $st.PickMessage = "這次就診沒有打勾 X 光的 $code，不能改掛。"; return }
+        $m.ForCode = $code
+        if ($m.PSObject.Properties['ForTooth']) { $m.ForTooth = $opt.Tooth } else { $m | Add-Member -NotePropertyName ForTooth -NotePropertyValue $opt.Tooth }
+        $e = [ordered]@{ v = 1 + [int]$(if ($prev) { $prev.v }); edited = [bool]$(if ($prev) { $prev.edited }); code = $code; tooth = $opt.Tooth }
+        if ($prev -and $prev.photo) { $e.photo = $prev.photo }
+        $st.Edits[$id] = $e
+        $st.DynVersion = 1 + [int]$st.DynVersion
+        Write-Host ("改掛代碼：{0} → {1}（牙位 {2}）" -f (Split-Path $m.OrigFile -Leaf), $code, $opt.Tooth)
+        return
+    }
     if (-not $m.PSObject.Properties['OrigFile']) { $m | Add-Member -NotePropertyName OrigFile -NotePropertyValue $m.SourceFile }
     $dst = Get-EditedPath $id (Split-Path $m.OrigFile -Leaf)
     $isEdited = $true
@@ -548,8 +627,8 @@ $onEdit = {
         $m.SourceFile = $dst
     }
     $st.ImagePaths[$id] = $m.SourceFile
-    $prev = $st.Edits[$id]
     $st.Edits[$id] = [ordered]@{ photo = ('data:image/jpeg;base64,' + (Convert-ImageToReviewThumbnail -ImagePath $m.SourceFile)); v = 1 + [int]$(if ($prev) { $prev.v }); edited = $isEdited }
+    if ($prev -and $prev.code) { $st.Edits[$id].code = $prev.code; $st.Edits[$id].tooth = $prev.tooth }
     $st.DynVersion = 1 + [int]$st.DynVersion
     Write-Host ("調整圖片方向：{0}（{1}）" -f (Split-Path $m.OrigFile -Leaf), @{ hflip = '左右翻轉'; vflip = '上下翻轉'; cw = '向右轉 90 度'; ccw = '向左轉 90 度'; reset = '還原' }[[string]$req.op])
 }

@@ -102,6 +102,10 @@
   .mark.m-yes{background:#1a7f37}.mark.m-no{background:#c0292e}
   .noimg{color:#9aa0ab;font-size:12px}
   .tcode{font-size:13px;font-weight:600;margin-top:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .tcode select{font:inherit;font-weight:700;padding:1px 4px;border-radius:6px;border:1px solid var(--accent);color:var(--accent);background:transparent}
+  .codechips{display:flex;gap:6px;flex-wrap:wrap;margin:-2px 0 10px}
+  .codechip{padding:2px 10px;border-radius:999px;font-size:12px;font-weight:700;border:1px solid var(--good);color:var(--good)}
+  .codechip.short{border-color:var(--warn);color:var(--warn);background:var(--warn-bg)}
   .shot{margin-top:8px;font-size:16px;font-weight:800;letter-spacing:.5px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
   .shot .shotSame,.shot .shotOld{font-size:12px;font-weight:700;padding:1px 8px;border-radius:999px}
   .shot .shotSame{color:var(--good);background:var(--good-bg)}
@@ -215,6 +219,40 @@
   .vtools button.main{border-color:#60a5fa;color:#bfdbfe;font-weight:700}
   .vtools button:disabled{opacity:.45}
   .vtools .edited{margin-top:8px;font-size:13px;color:#fbbf24}
+  /* ---- 2026-12-02: viewer side panel in two columns, nothing below the fold ---- */
+  .vnav{width:44px;font-size:34px}
+  .vside{width:clamp(480px,50vw,780px);padding:10px 12px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;overflow:hidden}
+  .vinfo{min-height:0;overflow:auto;padding-right:4px}
+  .vact{min-height:0;overflow:auto;display:flex;flex-direction:column;gap:8px}
+  .vtop{display:flex;justify-content:space-between;align-items:center;gap:8px}
+  .vtop .vpos{margin-left:0;font-size:13px;color:#9aa0ab}
+  .vtop button{font-size:13px;padding:4px 10px;background:#1e2128;color:#eceef1;border-color:#3a3e48}
+  .vwho{margin-bottom:8px;padding-bottom:6px}
+  .vwho b{font-size:24px}
+  .vcode{font-size:16px;font-weight:700;margin:6px 0;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+  .vcode select{font:inherit;padding:2px 6px;border-radius:6px;background:#1e2128;color:#bfdbfe;border:1px solid #60a5fa}
+  .vside .lbl{margin-top:8px}
+  .vsrc{word-break:break-all;font-size:11px;color:#9aa0ab}
+  .vside .vbtns{margin-top:0;flex-direction:row}
+  .vside .vbtns button{flex:1;font-size:15px;font-weight:700;padding:12px 6px}
+  #vCodePick .row{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+  #vCodePick button{flex:1 1 45%;font-size:14px;padding:8px 6px;background:#1e2128;color:#eceef1;border-color:#3a3e48}
+  #vCodePick button.main{background:#1d3a66;border-color:#60a5fa;color:#fff;font-weight:700}
+  #vCodePick .lbl{margin-top:0}
+  .vtools{margin-top:0;padding-top:8px}
+  .vtools .row{grid-template-columns:1fr 1fr;margin-top:4px}
+  .vtools button{font-size:13px;padding:7px 4px}
+  .vside .keys{margin-top:0;font-size:12px;line-height:1.45;display:grid;grid-template-columns:auto 1fr auto 1fr;gap:3px 6px;align-items:center}
+  .vside .keys .full{margin-top:2px}
+  .codechips{margin:6px 0 0}
+  .vside .vbtns button{white-space:nowrap}
+  .vside .keys .kk{white-space:nowrap;text-align:right}
+  .vside .keys span{white-space:nowrap}
+  .vside .keys .full{grid-column:1 / -1}
+  .vstrip{padding:6px 12px}
+  .vthumb{height:60px;min-width:60px}
+  /* a narrow window: one column, the panel scrolls as a whole */
+  @media (max-width:1100px){ .vside{width:340px;grid-template-columns:1fr;overflow:auto} .vinfo,.vact{overflow:visible} }
   .tedit{margin-top:6px;font-size:12px;font-weight:700;color:var(--warn)}
   .tread{margin-top:6px;font-size:13px;font-weight:700;color:var(--warn);background:var(--warn-bg);border-radius:7px;padding:5px 8px;border-left:4px solid var(--warn)}
   .tread b{font-size:18px;font-weight:800;margin-left:6px;color:var(--text);letter-spacing:1px}
@@ -309,27 +347,34 @@
 </div>
 
 <div class="viewer" id="viewer">
-  <div class="vbar">
-    <div class="vtitle"></div>    <!-- the patient's name moved to the top of the side panel (2026-11-28) -->
-    <div><span class="vpos" id="vPos"></span> <button id="vClose">關閉（Esc）</button></div>
-  </div>
+  <!-- No top bar since 2026-12-02: 第幾張 and 關閉 sit at the top of the right column. -->
   <div class="vmain">
     <button class="vnav" id="vPrev" title="上一張（←）">‹</button>
     <div class="vimgwrap" id="vWrap"><img id="vImg" src="" alt=""></div>
     <button class="vnav" id="vNext" title="下一張（→）">›</button>
+    <!-- 2026-12-02: a wider side panel in two columns, so the code, the buttons and
+         the shortcut keys are all in view without scrolling (the user: 「盡量改成不需要
+         上下拖動網頁才能看到其他內容」). Left: what this image is; right: what to do. -->
     <div class="vside">
-      <!-- Who this image is for: read together with the date and the code right below. -->
-      <div class="vwho"><b id="vName"></b><div id="vMeta"></div></div>
-      <div id="vShot"></div>
-      <div id="vCode" style="font-size:15px;font-weight:700"></div>
-      <div class="lbl">配對依據</div><div id="vVia"></div><div id="vRead"></div>
-      <div class="lbl">說明</div><div id="vStatus"></div>
-      <div class="lbl">來源檔案</div><div id="vSource" style="word-break:break-all"></div>
-      <div id="vUp" style="margin-top:10px"></div>
-      <!-- 翻轉／旋轉: what is uploaded is the image as it looks after these. -->
-      <div class="vtools" id="vTools"></div>
-      <div class="vbtns" id="vBtns"></div>
-      <div class="keys" id="vKeys"></div>
+      <div class="vinfo">
+        <!-- Who this image is for: read together with the date and the code right below. -->
+        <div class="vwho"><b id="vName"></b><div id="vMeta"></div></div>
+        <div id="vCode" class="vcode"></div>
+        <div id="vShot"></div>
+        <div id="vRead"></div>
+        <div id="vUp"></div>
+        <div class="lbl">說明</div><div id="vStatus"></div>
+        <div class="lbl">配對依據</div><div id="vVia"></div>
+        <div class="lbl">來源檔案</div><div id="vSource" class="vsrc"></div>
+      </div>
+      <div class="vact">
+        <div class="vtop"><span class="vpos" id="vPos"></span><button id="vClose">關閉（Esc）</button></div>
+        <div class="vbtns" id="vBtns"></div>
+        <div id="vCodePick"></div>
+        <!-- 翻轉／旋轉: what is uploaded is the image as it looks after these. -->
+        <div class="vtools" id="vTools"></div>
+        <div class="keys" id="vKeys"></div>
+      </div>
     </div>
   </div>
   <div class="vstrip" id="vStrip"></div>
@@ -522,6 +567,50 @@ function shotHtml(item, cls){
 let edits = {};
 function photoOf(item){ const e = edits[item.id]; return (e && e.photo) || item.photo; }
 const isEdited = id => !!(edits[id] && edits[id].edited);
+// A film can be moved to another code with X 光 ticked on the same visit
+// (item.codes = "34001C|UA|1;34002C|3646|2": code, 申報牙位, 總量).
+function codeOf(item){ const e = edits[item.id]; return (e && e.code) || item.code; }
+function toothOf(item){ const e = edits[item.id]; return (e && e.code) ? (e.tooth || '') : item.tooth; }
+function codeOptions(item){
+  return (item.codes || '').split(';').filter(Boolean).map(s => { const p = s.split('|'); return { code: p[0], tooth: p[1] || '', qty: parseInt(p[2], 10) || 1 }; });
+}
+// The same code can be billed twice with different teeth (34001C UALA and LL), so an option is code@牙位.
+const optKey = o => o.code + '@' + o.tooth;
+const isCurOpt = (item, o) => o.code === codeOf(item) && (o.tooth === toothOf(item) || codeOptions(item).filter(x => x.code === o.code).length === 1);
+const optLabel = (opts, o) => opts.filter(x => x.code === o.code).length > 1 ? `${o.code}（${o.tooth}）` : o.code;
+function codeHtml(item, done){
+  const opts = codeOptions(item), c = codeOf(item);
+  if (done || !HAS_SERVER || opts.length < 2 || isRej(item))
+    return esc(c);
+  return `<select title="這張片子要掛在哪個代碼（上傳時用那個代碼的牙位）" onclick="event.stopPropagation()" onchange="setCode('${item.id}', this.value); this.blur()">`
+    + opts.map(o => `<option value="${esc(optKey(o))}" ${isCurOpt(item, o) ? 'selected' : ''}>${esc(optLabel(opts, o))}</option>`).join('') + '</select>';
+}
+function cycleCode(){
+  if (viewer.mode !== 'pending' || !HAS_SERVER) return;
+  const id = viewer.ids[viewer.idx], item = viewerItem(id);
+  if (!item || isUp(item) || isRej(item)) return;
+  const opts = codeOptions(item); if (opts.length < 2) return;
+  const i = opts.findIndex(o => isCurOpt(item, o));
+  setCode(id, optKey(opts[(i + 1) % opts.length]));
+}
+async function setCode(id, code){
+  try {
+    const r = await post('/transform', { id, op: 'code:' + code });
+    if (!r.ok){ const j = await r.json(); say(j.error || '要求被拒絕', 'bad'); return; }
+    startPolling();
+  } catch(e) { say(OFFLINE, 'bad'); }
+}
+// Under a visit with several X 光 codes: how many films each code has, against its 總量.
+function codeChipsHtml(items){
+  const opts = codeOptions(items.find(i => (i.codes || '').includes(';')) || {});
+  if (opts.length < 2) return '';
+  const vk = visitKey(items[0].id);
+  const all = allItems().filter(m => visitKey(m.id) === vk && !isRej(m) && m.codes);
+  return '<div class="codechips">' + opts.map(o => {
+    const n = all.filter(m => isCurOpt(m, o)).length;
+    return `<span class="codechip ${n !== o.qty ? 'short' : ''}" title="Cooper 這次就診 ${esc(o.code)} 打勾 X 光，總量 ${o.qty}">${esc(o.code)}${o.tooth ? '（' + esc(o.tooth) + '）' : ''}：${n}／${o.qty} 張</span>`;
+  }).join('') + '</div>';
+}
 function tileHtml(item, listName){
   const id = item.id, d = decisions[dkey(id)], done = isUp(item);
   const img = photoOf(item) ? `<img src="${photoOf(item)}" alt="">` : `<div class="noimg">無照片（已清除暫存）</div>`;
@@ -536,7 +625,7 @@ function tileHtml(item, listName){
   <div class="tile ${decisionClass(id)}" data-id="${id}">
     <div class="timg" title="點圖看大圖" onclick="openViewer('${id}','${listName}')">${img}${mark}</div>
     ${shotHtml(item, 'shot')}
-    <div class="tcode">${esc(item.code)}${item.tooth ? ` <span class="tooth" title="Cooper 治療明細上這個代碼申報的牙位">牙位 ${esc(item.tooth)}</span>` : ''} ${confBadge(item)}</div>
+    <div class="tcode">${codeHtml(item, done)}${toothOf(item) ? ` <span class="tooth" title="Cooper 治療明細上這個代碼申報的牙位">牙位 ${esc(toothOf(item))}</span>` : ''} ${confBadge(item)}</div>
     ${isEdited(id) ? '<div class="tedit">↻ 已調整方向（上傳的是調整後的圖）</div>' : ''}
     ${statusHtml(item)}
     ${readHtml(item, 'tread')}
@@ -575,6 +664,7 @@ function visitCardHtml(items, listName){
       ${pend ? pickHtml(vp.pid, vp.visitNo) : ""}
     </div>
     ${pend && pickNote && live ? `<div class="picknote">👉 請挑選：${esc(pickNote)}</div>` : ""}
+    ${pend ? codeChipsHtml(items) : ""}
     ${shown.length ? `<div class="strip">${shown.map(i => tileHtml(i, listName)).join("")}</div>` : ""}
     ${fold}
   </div>`;
@@ -713,7 +803,7 @@ function renderViewer(){
   document.getElementById('vName').textContent = item.name;
   document.getElementById('vMeta').textContent = `${vp.pid}　第 ${vp.visitNo} 次　${item.visitDate}`;
   document.getElementById('vPos').textContent = `第 ${viewer.idx + 1} 張，共 ${viewer.ids.length} 張`;
-  document.getElementById('vCode').innerHTML = (item.code ? '掛在 ' + esc(item.code) + ' ' : '') + (item.tooth ? `<span class="tooth" title="Cooper 治療明細上這個代碼申報的牙位">申報牙位 ${esc(item.tooth)}</span> ` : '') + (item.history ? '' : confBadge(item));
+  document.getElementById('vCode').innerHTML = (codeOf(item) ? '掛在 <b style="font-size:20px;color:#fff">' + esc(codeOf(item)) + '</b> ' : '') + (toothOf(item) ? `<span class="tooth" title="Cooper 治療明細上這個代碼申報的牙位">申報牙位 ${esc(toothOf(item))}</span> ` : '') + (item.history ? '' : confBadge(item));
   document.getElementById('vVia').textContent = viaParts(item.via).text;
   document.getElementById('vRead').innerHTML = readHtml(item, 'vread');
   document.getElementById('vStatus').innerHTML = statusHtml(item) + `<div style="margin-top:6px">${esc(statusParts(item).rest.join('　'))}</div>`;
@@ -730,24 +820,33 @@ function renderViewer(){
     full.onload = () => { if (viewer.ids[viewer.idx] === want && viewerEl.classList.contains('show') && ver === ((edits[want] && edits[want].v) || 0)) vImg.src = full.src; };
     full.src = `/image?id=${encodeURIComponent(id)}&t=${REVIEW_TOKEN}&v=${ver}`;
   }
-  const tools = document.getElementById('vTools');
-  if (viewer.mode === 'pending' && HAS_SERVER && !isUp(item)) {
+  const tools = document.getElementById('vTools'), pick = document.getElementById('vCodePick');
+  const canEdit = viewer.mode === 'pending' && HAS_SERVER && !isUp(item);
+  // Several X 光 codes on this visit: one button per code, the current one lit (C cycles).
+  const opts = codeOptions(item), multi = canEdit && opts.length > 1 && !isRej(item);
+  pick.innerHTML = multi ? `<div class="lbl">這張掛在哪個代碼（<kbd>C</kbd> 換下一個）</div><div class="row">`
+      + opts.map(o => `<button class="${isCurOpt(item, o) ? 'main' : ''}" onclick="setCode('${id}','${esc(optKey(o))}')" title="上傳時用這個代碼的牙位">${isCurOpt(item, o) ? '✓ ' : ''}${esc(o.code)}${o.tooth ? '（' + esc(o.tooth) + '）' : ''}</button>`).join('') + '</div>'
+      + codeChipsHtml(viewer.ids.map(viewerItem).filter(x => x && viewerVisitKey(x) === viewerVisitKey(item))) : '';
+  if (canEdit) {
     tools.innerHTML = `<div class="lbl">方向不對時（按一次轉一次）</div>
-      <div class="row"><button class="main" onclick="transformImage('cw')" title="順時鐘轉 90 度">↻ 順時鐘旋轉（4）</button><button class="main" onclick="transformImage('hflip')" title="左右對調，像照鏡子">⇋ 水平翻轉（6）</button></div>
-      <div class="row"><button onclick="transformImage('ccw')" title="逆時鐘轉 90 度">↺ 逆時鐘旋轉</button><button onclick="transformImage('vflip')" title="上下對調">⇅ 上下翻轉</button></div>
+      <div class="row"><button class="main" onclick="transformImage('cw')" title="順時鐘轉 90 度">↻ 順時鐘（4）</button><button class="main" onclick="transformImage('hflip')" title="左右對調，像照鏡子">⇋ 水平翻轉（6）</button>
+      <button onclick="transformImage('ccw')" title="逆時鐘轉 90 度">↺ 逆時鐘</button><button onclick="transformImage('vflip')" title="上下對調">⇅ 上下翻轉</button></div>
       ${isEdited(id) ? '<div class="edited">↻ 已調整方向：上傳的是現在看到的樣子。 <button onclick="transformImage(\'reset\')">還原</button></div>' : ''}`;
   } else { tools.innerHTML = ''; }
   const btns = document.getElementById('vBtns'), keys = document.getElementById('vKeys');
+  const k = (keysHtml, what) => `<span class="kk">${keysHtml}</span><span>${what}</span>`;
   if (viewer.mode === 'pending'){
     const d = decisions[dkey(id)];
     btns.innerHTML = `<button class="ok ${d==='confirmed'?'active':''}" onclick="viewerDecide('confirmed')">✓ 確認（Enter）</button>
-                      <button class="no ${d==='rejected'?'active':''}" onclick="viewerDecide('rejected')">✕ 配對有誤（Delete）</button>`;
+                      <button class="no ${d==='rejected'?'active':''}" onclick="viewerDecide('rejected')">✕ 有誤（Delete）</button>`;
     const left = pendingItems().filter(i => !decisions[dkey(i.id)]).length;
-    keys.innerHTML = `<kbd>←</kbd> <kbd>→</kbd> 換張　<kbd>Enter</kbd> 確認　<kbd>Delete</kbd> 有誤　<kbd>Ctrl</kbd>+<kbd>Z</kbd> 復原<br><kbd>Z</kbd> 或點圖：原尺寸　<kbd>Esc</kbd> 關閉<br><kbd>4</kbd> 順時鐘旋轉　<kbd>6</kbd> 水平翻轉` + (left ? `<div class="tcaution">還有 ${left} 張沒看</div>` : '<div class="tgood">✓ 全部看過了，按 Esc 回去按上傳</div>')
-      + `<div class="${practiceMode ? 'tcaution' : 'tai'}">${practiceMode ? '🧪 練習模式：不會寫入 Cooper' : '✍️ 正式模式：上傳會寫入 Cooper'}</div>`;
+    keys.innerHTML = k('<kbd>←</kbd><kbd>→</kbd>', '換張') + k('<kbd>Enter</kbd>', '確認') + k('<kbd>Delete</kbd>', '有誤') + k('<kbd>Ctrl</kbd>+<kbd>Z</kbd>', '復原')
+      + (multi ? k('<kbd>C</kbd>', '換代碼') : '') + k('<kbd>4</kbd>', '旋轉') + k('<kbd>6</kbd>', '翻轉') + k('<kbd>Z</kbd>', '原尺寸') + k('<kbd>Esc</kbd>', '關閉')
+      + (left ? `<div class="full tcaution">還有 ${left} 張沒看</div>` : '<div class="full tgood">✓ 全部看過了，按 Esc 回去按上傳</div>')
+      + `<div class="full ${practiceMode ? 'tcaution' : 'tai'}">${practiceMode ? '🧪 練習模式：不會寫入 Cooper' : '✍️ 正式模式：上傳會寫入 Cooper'}</div>`;
   } else {
     btns.innerHTML = '';
-    keys.innerHTML = `<kbd>←</kbd> <kbd>→</kbd> 換張　<kbd>Z</kbd> 或點圖：原尺寸　<kbd>Esc</kbd> 關閉`;
+    keys.innerHTML = k('<kbd>←</kbd><kbd>→</kbd>', '換張') + k('<kbd>Z</kbd>', '原尺寸') + k('<kbd>Esc</kbd>', '關閉');
   }
   // Every image of the same visit, to compare without leaving.
   const vk = viewerVisitKey(item);
@@ -790,6 +889,7 @@ document.addEventListener('keydown', ev => {
   else if (k === 'z' || k === 'Z') vWrap.classList.toggle('zoom');
   else if (k === '4') transformImage('cw');       // 順時鐘旋轉, once per press
   else if (k === '6') transformImage('hflip');    // 水平（鏡像）翻轉
+  else if (k === 'c' || k === 'C') cycleCode();   // 換到這次就診下一個打勾 X 光的代碼
   else return;
   ev.preventDefault();
 });

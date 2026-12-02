@@ -72,6 +72,7 @@ function New-ReviewToolHtml {
       status: "$(ConvertTo-JsString $m.Status)",
       pick: "$(ConvertTo-JsString ([string]$m.Pick))",
       tooth: "$(ConvertTo-JsString ([string]$m.Tooth))",
+      codes: "$(ConvertTo-JsString ([string]$m.Codes))",
       photo: $photoField
     }
 "@

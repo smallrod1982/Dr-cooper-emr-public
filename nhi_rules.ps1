@@ -95,14 +95,18 @@ $filmCodePriority = @($rootCanalPreOpCode) + $rootCanalPostOpCodes + $difficultC
 
 # How many films / photos a visit with these codes needs. A visit that is
 # flagged as needing an attachment but matches no rule here counts as 1 film.
+# -PeriapicalQty: the 總量 Cooper's upload list (E_rc12) bills for 34001C/34002C
+# on this visit -- that many films (2026-12-02: one visit billed 34001C x1 and
+# 34002C x2, and one attached film used to count as enough).
 function Get-RequiredEvidence {
-    param([string[]]$Codes)
+    param([string[]]$Codes, [int]$PeriapicalQty = 0)
     $hasPre = $Codes -contains $rootCanalPreOpCode
     $hasPost = @($Codes | Where-Object { $_ -in $rootCanalPostOpCodes }).Count -gt 0
     $films = 0
     if (@($Codes | Where-Object { $_ -in $difficultCase3FilmCodes }).Count -gt 0) { $films = 3 }
     elseif (($hasPre -and $hasPost) -or @($Codes | Where-Object { $_ -in $difficultCase2FilmCodes -or $_ -in $prePostFilmCodes }).Count -gt 0) { $films = 2 }
     elseif (@($Codes | Where-Object { $_ -in $periapicalOnlyCodes -or $_ -in $panoOkCodes }).Count -gt 0) { $films = 1 }
+    if ($PeriapicalQty -gt $films) { $films = $PeriapicalQty }
     # A panoramic film that is needed anyway (00315C, perio X-ray, 91008C) also
     # serves as one of the films of a code that accepts a panoramic (92014C
     # family, the pre/post pair), so it is not counted twice. Next to a code

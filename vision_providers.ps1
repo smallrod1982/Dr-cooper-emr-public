@@ -47,31 +47,35 @@ function Save-AttachmentSetting {
 # 「AI 設定」 window, ai_settings.ps1): everything then runs the no-key way.
 function Get-VisionSettings {
     $s = Read-AttachmentSettings
-    $provider = 'claude'; $model = ''; $enabled = $true; $models = @{}; $perioModels = @{}
+    $provider = 'claude'; $model = ''; $enabled = $true; $models = @{}; $perioModels = @{}; $filmType = $true
     if ($s.vision) {
         if ($s.vision.provider -and $script:VisionProviders.Contains([string]$s.vision.provider)) { $provider = [string]$s.vision.provider }
         if ($s.vision.model) { $model = [string]$s.vision.model }
         if ($s.vision.PSObject.Properties['enabled'] -and $s.vision.enabled -eq $false) { $enabled = $false }
+        # AI 判斷咬翼片／根尖片 (2026-12-02, asked by the clinic with a switch of its own); on unless turned off.
+        if ($s.vision.PSObject.Properties['filmType'] -and $s.vision.filmType -eq $false) { $filmType = $false }
         # The model last chosen for each service, so switching between services with keys keeps each one's choice.
         if ($s.vision.models) { foreach ($p in $s.vision.models.PSObject.Properties) { $models[$p.Name] = [string]$p.Value } }
         # The perio form's pano reading can use a model of its own (2026-11-30, the clinic asked to choose it); per service too.
         if ($s.vision.perioModels) { foreach ($p in $s.vision.perioModels.PSObject.Properties) { $perioModels[$p.Name] = [string]$p.Value } }
     }
     $models[$provider] = $model
-    return [pscustomobject]@{ Provider = $provider; Model = $model; Enabled = $enabled; Models = $models; PerioModel = [string]$perioModels[$provider]; PerioModels = $perioModels }
+    return [pscustomobject]@{ Provider = $provider; Model = $model; Enabled = $enabled; Models = $models; PerioModel = [string]$perioModels[$provider]; PerioModels = $perioModels; FilmType = $filmType }
 }
 
 # -PerioModel: the model for the perio pano reading ('' = its default); left out = keep what is saved.
+# -FilmType: AI 判斷咬翼片／根尖片 on or off; left out = keep what is saved.
 function Set-VisionSettings {
-    param([Parameter(Mandatory)][string]$Provider, [string]$Model = '', [Nullable[bool]]$Enabled = $null, [AllowNull()][string]$PerioModel = $null)
+    param([Parameter(Mandatory)][string]$Provider, [string]$Model = '', [Nullable[bool]]$Enabled = $null, [AllowNull()][string]$PerioModel = $null, [Nullable[bool]]$FilmType = $null)
     if (-not $script:VisionProviders.Contains($Provider)) { throw "不認得的辨識服務：$Provider" }
     $old = Get-VisionSettings
     if ($null -eq $Enabled) { $Enabled = $old.Enabled }
+    if ($null -eq $FilmType) { $FilmType = $old.FilmType }
     $models = [ordered]@{}; foreach ($k in $old.Models.Keys) { if ($old.Models[$k]) { $models[$k] = $old.Models[$k] } }
     $models[$Provider] = $Model
     $perio = [ordered]@{}; foreach ($k in $old.PerioModels.Keys) { if ($old.PerioModels[$k]) { $perio[$k] = $old.PerioModels[$k] } }
     if ($PSBoundParameters.ContainsKey('PerioModel')) { if ($PerioModel) { $perio[$Provider] = $PerioModel } else { $perio.Remove($Provider) } }
-    Save-AttachmentSetting -Name 'vision' -Value ([ordered]@{ provider = $Provider; model = $Model; enabled = [bool]$Enabled; models = $models; perioModels = $perio })
+    Save-AttachmentSetting -Name 'vision' -Value ([ordered]@{ provider = $Provider; model = $Model; enabled = [bool]$Enabled; models = $models; perioModels = $perio; filmType = [bool]$FilmType })
 }
 
 function Test-VisionApiKey {

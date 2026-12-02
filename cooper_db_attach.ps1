@@ -281,6 +281,8 @@ function Add-CooperAttachment {
         [Parameter(Mandatory)][int]$VisitNo,
         [Parameter(Mandatory)][string]$SourceFile,
         [Parameter(Mandatory)][string]$ForCode,
+        # Which line when the code is billed more than once with different teeth (34001C UALA and LL).
+        [string]$ForTooth = '',
         [string]$ReadRoot = $script:CooperDataRoot,
         [string]$WriteRoot = $script:CooperDataRoot,
         [switch]$WhatIf
@@ -293,7 +295,8 @@ function Add-CooperAttachment {
     if ($src.Extension -notmatch '^\.(jpg|jpeg)$') { throw "只支援 JPG 檔，這個檔案是 $($src.Extension)：$SourceFile" }
 
     $visit = Get-CooperVisitInfo -PatientId $PatientId -VisitNo $VisitNo -ReadRoot $ReadRoot
-    $line = Get-CooperTreatmentLines -OIKey $visit.OIKey -ReadRoot $ReadRoot | Where-Object { $_.Code -eq $ForCode } | Select-Object -First 1
+    $codeLines = @(Get-CooperTreatmentLines -OIKey $visit.OIKey -ReadRoot $ReadRoot | Where-Object { $_.Code -eq $ForCode })
+    $line = @($codeLines | Where-Object { $ForTooth -and $_.Tooth -eq $ForTooth }) + $codeLines | Select-Object -First 1
     if (-not $line) { throw "這次就診（O_IKEY $($visit.OIKey)）的治療明細裡沒有代碼 $ForCode，沒有寫入。" }
 
     $folder = Find-CooperVisitFolder -Visit $visit -Root $WriteRoot

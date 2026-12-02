@@ -132,32 +132,76 @@ function Get-AttachmentGaps {
     # The visits, their codes and which of them need an attachment: kept between calls (Get-GapsRangeBase).
     $base = Get-GapsRangeBase -StartDate $StartDate -EndDate $EndDate
     $dateByKey = $base.DateByKey; $needsCode = $base.NeedsCode; $codesByKey = $base.CodesByKey; $needKeys = $base.NeedKeys
-    if ($base.VisitKeys.Count -eq 0 -or $needKeys.Count -eq 0) { return @() }
+    if ($base.VisitKeys.Count -eq 0) { return @() }
 
-    $namesByKey = @{}
-    foreach ($r in [FastDbf]::Scan((Join-Path $script:GapsCooperDataRoot 'E_rc13.DBF'), [string[]]@('病歷編號', '就診次數', '檔名'), $null, $null, $null, [string[]]@('病歷編號', '就診次數'), $needKeys)) {
-        $k = "$($r[0].Trim())|$([int]$r[1])"
-        if (-not $namesByKey.ContainsKey($k)) { $namesByKey[$k] = New-Object System.Collections.Generic.List[string] }
-        $namesByKey[$k].Add($r[2].Trim())
-    }
+    # Every line of the upload list (E_rc12) with X 光 or 附件 ticked is checked
+    # (2026-12-02, the clinic: 「X ray 或 附件 有打勾的 就要把健保代碼列出來並且
+    # 找出附件或X光片」 -- a visit with 34001C x1 and 34002C x2 counted as done
+    # with one film). Its code joins the visit's codes even when Cooper's
+    # OPERASMC flag and the rules do not know it, and 34001C/34002C need as many
+    # films as their 總量.
     $inList = [System.Collections.Generic.HashSet[string]]::new()
-    foreach ($r in [FastDbf]::Scan((Join-Path $script:GapsCooperDataRoot 'E_rc11.DBF'), [string[]]@('病歷編號', '就診次數'), $null, $null, $null, [string[]]@('病歷編號', '就診次數'), $needKeys)) { [void]$inList.Add("$($r[0].Trim())|$([int]$r[1])") }
+    $keyByOIKey = @{}
+    foreach ($r in [FastDbf]::Scan((Join-Path $script:GapsCooperDataRoot 'E_rc11.DBF'), [string[]]@('病歷編號', '就診次數', 'O_IKEY'), $null, $null, $null, [string[]]@('病歷編號', '就診次數'), $base.VisitKeys)) {
+        $k = "$($r[0].Trim())|$([int]$r[1])"; [void]$inList.Add($k); $keyByOIKey[$r[2].Trim()] = $k
+    }
+    $flaggedByKey = @{}
+    if ($keyByOIKey.Count -gt 0) {
+        $oikeys = [System.Collections.Generic.HashSet[string]]::new([string[]]@($keyByOIKey.Keys))
+        foreach ($r in [FastDbf]::Scan((Join-Path $script:GapsCooperDataRoot 'E_rc12.DBF'), [string[]]@('O_IKEY', '代號', 'X_RAY', '附件', '牙位', '總量'), $null, $null, $null, [string[]]@('O_IKEY'), $oikeys)) {
+            if ($r[2].Trim() -ne 'T' -and $r[3].Trim() -ne 'T') { continue }
+            $k = $keyByOIKey[$r[0].Trim()]; if (-not $k) { continue }
+            if (-not $flaggedByKey.ContainsKey($k)) { $flaggedByKey[$k] = New-Object System.Collections.ArrayList }
+            [void]$flaggedByKey[$k].Add([pscustomobject]@{ Code = $r[1].Trim(); Tooth = $r[4].Trim(); Qty = [Math]::Max(1, [int]("$($r[5])".Trim() -as [double])); XRay = ($r[2].Trim() -eq 'T') })
+        }
+    }
+    $checkKeys = [System.Collections.Generic.HashSet[string]]::new([string[]]@($needKeys))
+    foreach ($k in $flaggedByKey.Keys) { [void]$checkKeys.Add($k) }
+    if ($checkKeys.Count -eq 0) { return @() }
 
-    $nameById = Get-GapsPatientNames -Ids ([string[]]@($needKeys | ForEach-Object { ($_ -split '\|')[0] } | Select-Object -Unique))
+    $namesByKey = @{}; $fdiByKey = @{}
+    foreach ($r in [FastDbf]::Scan((Join-Path $script:GapsCooperDataRoot 'E_rc13.DBF'), [string[]]@('病歷編號', '就診次數', '檔名', 'FDI'), $null, $null, $null, [string[]]@('病歷編號', '就診次數'), $checkKeys)) {
+        $k = "$($r[0].Trim())|$([int]$r[1])"
+        if (-not $namesByKey.ContainsKey($k)) { $namesByKey[$k] = New-Object System.Collections.Generic.List[string]; $fdiByKey[$k] = New-Object System.Collections.Generic.List[string] }
+        $namesByKey[$k].Add($r[2].Trim()); $fdiByKey[$k].Add($r[3].Trim())
+    }
 
-    $rows = foreach ($k in ($needKeys | Sort-Object { $dateByKey[$_] }, { $_ })) {
-        $codes = @($codesByKey[$k])
-        $req = Get-RequiredEvidence -Codes $codes
+    $nameById = Get-GapsPatientNames -Ids ([string[]]@($checkKeys | ForEach-Object { ($_ -split '\|')[0] } | Select-Object -Unique))
+
+    $rows = foreach ($k in ($checkKeys | Sort-Object { $dateByKey[$_] }, { $_ })) {
+        $flagged = @($flaggedByKey[$k] | Where-Object { $_ })
+        $flagCodes = @($flagged | ForEach-Object { $_.Code })
+        $codes = @(@($codesByKey[$k]) + $flagCodes | Where-Object { $_ } | Select-Object -Unique)
+        # Lines with only 附件 ticked and no rule of ours (P3601C 考評表, P7102C...)
+        # need one attachment each, not an X-ray film.
+        $attachOnly = @($flagged | Where-Object { -not $_.XRay -and $_.Code -notin $evidenceRuleCodes -and -not $needsCode[$_.Code] } | ForEach-Object { $_.Code } | Select-Object -Unique)
+        $xrayFlagged = @($flagged | Where-Object { $_.XRay } | ForEach-Object { $_.Code })
+        $ruleCodes = @($codes | Where-Object { $_ -notin $attachOnly -and ($_ -in $evidenceRuleCodes -or $needsCode[$_] -or $_ -in $xrayFlagged -or $_ -in $flagCodes) })
+        $paQty = 0; foreach ($l in $flagged) { if ($l.Code -in $periapicalCodes) { $paQty += $l.Qty } }
+        $req = Get-RequiredEvidence -Codes $ruleCodes -PeriapicalQty $paQty
+        $need = $(if ($ruleCodes.Count -gt 0) { $req.Total } else { 0 }) + $attachOnly.Count
+        $needText = @($(if ($ruleCodes.Count -gt 0) { $req.Text }); $(if ($attachOnly.Count) { "附件 $($attachOnly.Count) 件（$($attachOnly -join '、')）" })) -join '、'
         $names = @(); if ($namesByKey.ContainsKey($k)) { $names = @($namesByKey[$k]) }   # @($null) would count as 1
-        if ($names.Count -ge $req.Total) { continue }
+        if ($names.Count -ge $need) { continue }
+        # Which ticked lines look empty: no image with that line's 牙位 as its FDI.
+        # Only a hint -- assistants attaching by hand in Cooper often leave FDI on
+        # FM or a neighbouring tooth (Oct 2026: 115 of 311 visits), so the count
+        # above decides whether a visit is listed at all.
+        $fdis = @(); if ($fdiByKey.ContainsKey($k)) { $fdis = @($fdiByKey[$k]) }
+        $lineEmpty = @(foreach ($l in $flagged) {
+            if ($fdis -contains $l.Tooth) { continue }
+            $what = $(if ($l.Code -in $periapicalCodes) { "，$($l.Qty) 張" } else { '' })
+            $(if ($l.Tooth) { "$($l.Code)（牙位 $($l.Tooth)$what）" } else { $l.Code })
+        })
         $pid_, $visitNo = $k -split '\|'
         $note = if (-not $inList.Contains($k)) { '不在 Cooper 上傳清單，要先對這個日期執行「1.資料轉入選取」才能附圖' }
                 elseif ($names.Count -eq 0) { '還沒有任何附件' }
                 else { '已附的數量少於規則需要的數量，可能不齊全' }
-        $related = @($codes | Where-Object { $needsCode[$_] -or $_ -in $evidenceRuleCodes } | Select-Object -Unique)
+        if ($inList.Contains($k) -and $lineEmpty.Count -and $names.Count -gt 0) { $note += "；看起來還沒附：$($lineEmpty -join '、')" }
+        $related = @($codes | Where-Object { $needsCode[$_] -or $_ -in $evidenceRuleCodes -or $_ -in $flagCodes } | Select-Object -Unique)
         [ordered]@{
             就診日期 = (ConvertTo-DisplayDate $dateByKey[$k]); 姓名 = $nameById[$pid_]; 病歷號 = $pid_; 次數 = [int]$visitNo
-            相關代碼 = ($related -join '、'); 需要 = $req.Text
+            相關代碼 = ($related -join '、'); 需要 = $needText
             已附 = $(if ($names.Count) { "$($names.Count) 件（$($names -join '、')）" } else { '0 件' })
             說明 = $note
         }

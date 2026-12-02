@@ -103,7 +103,8 @@ function Start-ReviewServer {
                     } else {
                         $reader = New-Object IO.StreamReader($req.InputStream, [Text.Encoding]::UTF8)
                         $body = $reader.ReadToEnd() | ConvertFrom-Json
-                        if ($state.ValidIds -notcontains [string]$body.id -or [string]$body.op -notin 'hflip', 'vflip', 'cw', 'ccw', 'reset') {
+                        # "code:34002C@3646" moves a film to another X-ray line (code and 牙位) ticked on the same visit.
+                        if ($state.ValidIds -notcontains [string]$body.id -or ([string]$body.op -notin 'hflip', 'vflip', 'cw', 'ccw', 'reset' -and [string]$body.op -cnotmatch '^code:[A-Z0-9]{3,8}(@[A-Z0-9]{0,32})?$')) {
                             Send-Text $ctx 400 'application/json; charset=utf-8' '{"error":"不認得的項目或動作"}'
                         } else {
                             [void]$state.EditQueue.Add([pscustomobject]@{ id = [string]$body.id; op = [string]$body.op })
