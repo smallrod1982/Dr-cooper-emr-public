@@ -9,14 +9,35 @@
 # Cooper itself wrote, remove it from the copy, write it back with
 # Add-CooperAttachment, and compare the two rows byte for byte. Only a pass
 # re-enables writing. After an exe change the reference row must be one Cooper
-# wrote AFTER the change; if there is none yet, writing stays off until staff
-# attach one image through Cooper's own "選取圖檔".
+# wrote AFTER the change. If there is none yet:
+#   - only the exe changed, the tables did not: writing goes on "provisionally"
+#     (cooper_compat_pending.json) and the check is made again every run; when
+#     the updated Cooper's first own row appears it either passes (pending is
+#     cleared) or fails (writing stops, and what the tool wrote meanwhile is
+#     listed in cooper_backup\compat_check_<time>.csv). The clinic's choice,
+#     2026-12-02, over waiting for staff to attach an image by hand.
+#   - a table's layout changed too: writing stays off until staff attach one
+#     image through Cooper's own "選取圖檔".
 #
 # The check runs when this tool runs, not in the background.
 
 $script:CooperFingerprintPath = "$PSScriptRoot\cooper_fingerprint.json"
 $script:CooperAttachLogPath = "$PSScriptRoot\cooper_backup\attach_log.csv"
 $script:CooperCompatResult = $null
+# Cooper's program changed but its tables did not: uploads go on while waiting
+# for the updated Cooper's own first image to compare against (2026-12-02).
+$script:CooperCompatPendingPath = "$PSScriptRoot\cooper_compat_pending.json"
+function Read-CooperCompatPending {
+    if (-not (Test-Path -LiteralPath $script:CooperCompatPendingPath)) { return $null }
+    try { return ([IO.File]::ReadAllText($script:CooperCompatPendingPath, [Text.Encoding]::UTF8) | ConvertFrom-Json) } catch { return $null }
+}
+# The tool's own writes (attach_log.csv lines) at or after a time.
+function Get-CooperAttachLogSince([datetime]$Since) {
+    if (-not (Test-Path -LiteralPath $script:CooperAttachLogPath)) { return @() }
+    return @([IO.File]::ReadAllLines($script:CooperAttachLogPath, [Text.Encoding]::UTF8) | Where-Object {
+        $t = [datetime]::MinValue
+        $_ -and [datetime]::TryParseExact(($_ -split ',')[0], 'yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$t) -and $t -ge $Since })
+}
 
 function Get-DbfLayout {
     param([Parameter(Mandatory)][string]$Path)
@@ -188,13 +209,37 @@ function Test-CooperCompatibility {
         $notBefore = if ($f.CreationTime -gt $f.LastWriteTime) { $f.CreationTime } else { $f.LastWriteTime }
     }
     $what = $changes -join '；'
+    # Only Cooper's program changed, its tables did not (2026-12-02, the clinic chose
+    # this over waiting): uploads go on "provisionally" until the updated Cooper
+    # writes its first image itself; that row is then compared like any other, and
+    # a difference stops uploads and lists what was written meanwhile.
+    $exeOnly = [bool]($saved -and $notBefore -and @($changes | Where-Object { $_ -notmatch '程式變了' }).Count -eq 0)
+    $pending = Read-CooperCompatPending
     $rp = Test-CooperReplay -NotBefore $notBefore
     if ($rp.Result -eq 'Pass') {
         $out = [ordered]@{}
         foreach ($k in $cur.Fingerprint.Keys) { $out[$k] = $cur.Fingerprint[$k] }
         $out.verifiedAt = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'); $out.verifiedBy = $rp.Detail
         [IO.File]::WriteAllText($script:CooperFingerprintPath, ($out | ConvertTo-Json), (New-Object Text.UTF8Encoding($true)))
-        $script:CooperCompatResult = [pscustomobject]@{ Ok = $true; Changed = $true; Message = "偵測到變更：$what。已自動在複本上重測通過（$($rp.Detail)），上傳功能照常。" }
+        $meanwhile = ''
+        if ($pending) {
+            $n = @(Get-CooperAttachLogSince ([datetime]$pending.detectedAt)).Count
+            Remove-Item -LiteralPath $script:CooperCompatPendingPath -Force -ErrorAction SilentlyContinue
+            $meanwhile = "等待確認期間程式寫入的 $n 張圖，寫法也跟新版 Cooper 相同。"
+        }
+        $script:CooperCompatResult = [pscustomobject]@{ Ok = $true; Changed = $true; Message = "偵測到變更：$what。已自動在複本上重測通過（$($rp.Detail)），上傳功能照常。$meanwhile" }
+    } elseif ($rp.Result -eq 'NoReference' -and $exeOnly) {
+        if (-not $pending) {
+            $pending = [ordered]@{ detectedAt = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'); cooperSince = $notBefore.ToString('yyyy-MM-dd HH:mm:ss'); change = $what }
+            [IO.File]::WriteAllText($script:CooperCompatPendingPath, ($pending | ConvertTo-Json), (New-Object Text.UTF8Encoding($true)))
+        }
+        $n = @(Get-CooperAttachLogSince ([datetime]$pending.detectedAt)).Count
+        $script:CooperCompatResult = [pscustomobject]@{ Ok = $true; Changed = $true; Provisional = $true; Message = "偵測到 Cooper 程式更新（$what），資料表結構沒有變，上傳照常（從 $($pending.detectedAt) 起已寫入 $n 張）。新版 Cooper 自己附第一張圖之後（助理平常在 Cooper 用「選取圖檔」附任何一張 JPG 就可以），程式會自動再確認一次寫法；萬一不同，會立刻停用上傳並列出這段期間寫入的圖。" }
+    } elseif ($rp.Result -eq 'Fail' -and $pending) {
+        $rows = @(Get-CooperAttachLogSince ([datetime]$pending.detectedAt))
+        $list = Join-Path (Split-Path $script:CooperAttachLogPath -Parent) ('compat_check_' + (Get-Date -Format 'yyyyMMdd_HHmmss') + '.csv')
+        [IO.File]::WriteAllLines($list, [string[]](@('寫入時間,病歷編號,就診次數,檔名') + $rows), (New-Object Text.UTF8Encoding($true)))
+        $script:CooperCompatResult = [pscustomobject]@{ Ok = $false; Changed = $true; Message = "偵測到變更：$what。新版 Cooper 自己寫的第一筆記錄跟程式的寫法不同（$($rp.Detail)），上傳功能已停用。從 $($pending.detectedAt) 起程式寫入了 $($rows.Count) 張圖，清單在 $list；這些圖可以在審核頁面最下面的「上傳紀錄」撤回後，改用 Cooper 的「選取圖檔」重新附上。程式需要更新後才能再上傳。" }
     } elseif ($rp.Result -eq 'NoReference') {
         $script:CooperCompatResult = [pscustomobject]@{ Ok = $false; Changed = $true; Message = "偵測到變更：$what。$($rp.Detail)，所以無法確認上傳功能是否還正確，已先停用。請先在 Cooper 用「選取圖檔」手動上傳任一張圖，再重新執行本程式。" }
     } else {

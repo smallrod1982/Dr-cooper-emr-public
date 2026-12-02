@@ -19,7 +19,7 @@ $good = [Drawing.Color]::FromArgb(26, 127, 55); $bad = [Drawing.Color]::FromArgb
 
 $f = New-Object Windows.Forms.Form
 $f.Text = 'P3601C 醫師自我考評表'; $f.Font = $font; $f.StartPosition = 'CenterScreen'; $f.FormBorderStyle = 'FixedDialog'
-$f.MaximizeBox = $false; $f.MinimizeBox = $false; $f.ClientSize = New-Object Drawing.Size(640, 560); $f.BackColor = [Drawing.Color]::White; $f.TopMost = $true
+$f.MaximizeBox = $false; $f.MinimizeBox = $false; $f.ClientSize = New-Object Drawing.Size(640, 588); $f.BackColor = [Drawing.Color]::White; $f.TopMost = $true
 try { $f.Icon = [Drawing.Icon]::ExtractAssociatedIcon("$PSScriptRoot\健保附件工具.exe") } catch {}
 function Add-Label([string]$text, [int]$x, [int]$y, [int]$w = 600, [int]$h = 24, $color = $ink, [switch]$Bold) {
     $l = New-Object Windows.Forms.Label; $l.Text = $text; $l.Location = New-Object Drawing.Point($x, $y); $l.Size = New-Object Drawing.Size($w, $h); $l.ForeColor = $color; $l.AutoEllipsis = $true
@@ -45,8 +45,17 @@ $viewBtn = Add-Button '打開這位醫師的資料夾' 432 236 188
 $clearBtn = Add-Button '清除這位醫師的考評表' 432 276 188
 $null = Add-Label '上傳的圖片依選取的檔名順序編號（01、02…），附到 Cooper 時也照這個順序。只接受 JPG。' 432 318 190 110 $muted
 
-$msg = Add-Label '' 20 446 600 60
-$closeBtn = Add-Button '關閉' 520 514 100
+# On by default (the clinic, 2026-12-02): the pages are this doctor's own, picked here on purpose.
+$autoBox = New-Object Windows.Forms.CheckBox; $autoBox.Text = '找片時自動附上，不用逐張確認（有錯可以在審核頁面按「撤回」）'
+$autoBox.Location = New-Object Drawing.Point(20, 446); $autoBox.Size = New-Object Drawing.Size(600, 26); $f.Controls.Add($autoBox)
+try { $autoBox.Checked = Get-SelfEvalAutoUpload } catch { $autoBox.Checked = $true }
+$autoBox.Add_CheckedChanged({
+    try { Set-SelfEvalAutoUpload $autoBox.Checked; Set-Msg $(if ($autoBox.Checked) { '已設定：之後找片時，P3601C 的考評表會自動附上。' } else { '已設定：之後 P3601C 的考評表要在審核頁面逐張確認後才上傳。' }) }
+    catch { Set-Msg "沒有儲存：$($_.Exception.Message)" $false }
+})
+
+$msg = Add-Label '' 20 480 600 56
+$closeBtn = Add-Button '關閉' 520 540 100
 $f.CancelButton = $closeBtn
 
 $script:doctors = @()

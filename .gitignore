@@ -50,3 +50,4 @@ self_eval_forms/
 update_backup/
 installed_version.json
 *.exe.old
+cooper_compat_pending.json

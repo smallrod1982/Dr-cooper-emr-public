@@ -26,6 +26,27 @@
 
 $script:SelfEvalCode = 'P3601C'
 
+# Attached without a person confirming each page (the clinic, 2026-12-02:
+# 「這個是固定流程不需要審核，不然每次都要審核14張圖片很麻煩」). Whose form
+# it is comes from Cooper's own doctor code and the pages were put in that
+# doctor's folder on purpose, so there is nothing to compare by eye. On unless
+# attachment_settings.json says { "autoUploadSelfEval": false } (the checkbox
+# in the 「P3601C 考評表」 window). Separate from "autoUpload" (films and
+# photos), which stays off by default. Practice mode writes nothing either way.
+function Get-SelfEvalAutoUpload {
+    $path = "$PSScriptRoot\attachment_settings.json"
+    if (-not (Test-Path -LiteralPath $path)) { return $true }
+    try { $s = [IO.File]::ReadAllText($path, [Text.Encoding]::UTF8) | ConvertFrom-Json; if ($s.PSObject.Properties['autoUploadSelfEval']) { return [bool]$s.autoUploadSelfEval } } catch {}
+    return $true
+}
+function Set-SelfEvalAutoUpload([bool]$On) {
+    $path = "$PSScriptRoot\attachment_settings.json"
+    $s = New-Object psobject
+    if (Test-Path -LiteralPath $path) { $s = [IO.File]::ReadAllText($path, [Text.Encoding]::UTF8) | ConvertFrom-Json }
+    if ($s.PSObject.Properties['autoUploadSelfEval']) { $s.autoUploadSelfEval = $On } else { $s | Add-Member -NotePropertyName autoUploadSelfEval -NotePropertyValue $On }
+    [IO.File]::WriteAllText($path, ($s | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding($true)))
+}
+
 # Doctor name -> codes (Cooper keeps extra codes per doctor, "王醫師-3").
 function Get-SelfEvalDoctors {
     $byName = [ordered]@{}

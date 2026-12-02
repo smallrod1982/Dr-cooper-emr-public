@@ -615,9 +615,19 @@ $settingsPath = "$PSScriptRoot\attachment_settings.json"
 if (-not $auto -and (Test-Path -LiteralPath $settingsPath)) {
     try { $auto = [bool]([IO.File]::ReadAllText($settingsPath, [Text.Encoding]::UTF8) | ConvertFrom-Json).autoUpload } catch { Write-Host "attachment_settings.json 讀不懂，當作沒有開啟自動上傳。" -ForegroundColor Yellow }
 }
-if ($auto) {
-    $autoIds = @($script:Manifest.Keys | Where-Object { $script:Manifest[$_].AutoOk -and -not $script:Manifest[$_].Block } | Sort-Object)
-    Write-Host ("`n自動上傳：{0} 項（X 光片，以及通過第二道身分核對的照片）" -f $autoIds.Count) -ForegroundColor Cyan
+# P3601C 自我考評表 pages go in by themselves even with automatic upload off
+# (self_eval.ps1 Get-SelfEvalAutoUpload; the clinic, 2026-12-02): ids ending _e<n>.
+. "$PSScriptRoot\self_eval.ps1"    # also on 「繼續上次的審核」, where the search part (which loads it) is skipped
+$evalAuto = $false; try { $evalAuto = Get-SelfEvalAutoUpload } catch {}
+$evalIds = @(if ($evalAuto) { $script:Manifest.Keys | Where-Object { $_ -match '_e\d+$' -and $script:Manifest[$_].Kind -eq 'doc' -and -not $script:Manifest[$_].Block } | Sort-Object })
+if ($evalAuto) {
+    $evalBlocked = @($script:Manifest.Keys | Where-Object { $_ -match '_e\d+$' -and $script:Manifest[$_].Kind -eq 'doc' -and $script:Manifest[$_].Block }).Count
+    if ($evalBlocked) { Write-Host "[提醒] 有 $evalBlocked 張 P3601C 考評表還不能自動附上（那次就診不在 Cooper 的上傳清單裡）：先在 Cooper 對那一天執行「1.資料轉入選取」，下次找片就會自動附上。" }
+}
+if ($auto -or $evalIds.Count -gt 0) {
+    $autoIds = @(@(if ($auto) { $script:Manifest.Keys | Where-Object { $script:Manifest[$_].AutoOk -and -not $script:Manifest[$_].Block } }) + $evalIds | Sort-Object -Unique)
+    if ($auto) { Write-Host ("`n自動上傳：{0} 項（X 光片，以及通過第二道身分核對的照片）" -f ($autoIds.Count - $evalIds.Count)) -ForegroundColor Cyan }
+    if ($evalIds.Count) { Write-Host ("`nP3601C 考評表自動附上：{0} 張（{1} 次就診），不用逐張確認" -f $evalIds.Count, @($evalIds | ForEach-Object { $_.Substring(0, 21) } | Select-Object -Unique).Count) -ForegroundColor Cyan }
     if ($autoIds.Count -gt 0) {
         $script:Server.State.Phase = 'running'
         $script:AutoRun = $true
@@ -629,7 +639,7 @@ if ($auto) {
     Update-ReviewHistory
 }
 
-Write-Host "`n審核頁面已就緒。$(if ($auto) { '已自動上傳的請掃過一遍，有錯按「撤回」；其餘' } else { '' })逐筆確認後按「上傳已確認的項目到 Cooper」。期間請不要關這個視窗；全部做完後關閉視窗就結束。" -ForegroundColor Cyan
+Write-Host "`n審核頁面已就緒。$(if ($auto) { '已自動上傳的請掃過一遍，有錯按「撤回」；其餘' } elseif ($evalIds.Count) { 'P3601C 考評表已經自動附上（在頁面最上面，有錯可以按「撤回」）；其餘' } else { '' })逐筆確認後按「上傳已確認的項目到 Cooper」。期間請不要關這個視窗；全部做完後關閉視窗就結束。" -ForegroundColor Cyan
 if ($SimulateUpload) { Write-Host "目前是模擬模式（-SimulateUpload）：不會寫入 Cooper。" -ForegroundColor Yellow }
 if (-not $NoAutoOpen) { Start-Process $script:Server.Url }
 Wait-ReviewUploads -Server $script:Server -OnUpload $onUpload -OnUndo $onUndo -OnSettings $onSettings -OnPick $onPick -OnEdit $onEdit
