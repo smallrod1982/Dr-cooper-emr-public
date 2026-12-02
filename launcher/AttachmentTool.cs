@@ -93,7 +93,10 @@ namespace AttachmentTool
         readonly Button siteButton = new Button();
         readonly Button updateButton = new Button();
         bool restartAfterUpdate;
-        string updateNote = "";    // 「已經是最新版」 or 「已取消」 from update_program.ps1
+        string updateNote = "";
+        // A newer version found by the check made on start (StartUpdateCheck): its date, or "".
+        string updateAvailable = "";
+        bool updatePrompted, updatePromptPending;    // 「已經是最新版」 or 「已取消」 from update_program.ps1
         Process siteProc;
         readonly Button perioButton = new Button();
         readonly Button installButton = new Button();
@@ -248,7 +251,7 @@ namespace AttachmentTool
             FormClosing += OnClosing;
             ApplyArguments(Environment.GetCommandLineArgs());
             // Check this PC on every start (a few seconds), unless told to do something else.
-            Shown += delegate { if (proc == null && !skipAutoCheck) RunCheck(); };
+            Shown += delegate { if (proc == null && !skipAutoCheck) RunCheck(); if (!skipAutoCheck) StartUpdateCheck(); };
         }
         bool skipAutoCheck;
 
@@ -496,7 +499,47 @@ namespace AttachmentTool
         }
 
         // Replaces the program files with the newest public version (update_program.ps1 asks first).
-        void RunUpdate()
+        // On every start (2026-12-02, asked by the clinic): is there a newer version?
+        // Runs on its own, next to the PC check; says nothing when offline or up to date.
+        void StartUpdateCheck()
+        {
+            string script = Path.Combine(baseDir, "update_program.ps1");
+            if (!File.Exists(script) || !File.Exists(PowerShell32) || Directory.Exists(Path.Combine(baseDir, ".git"))) return;
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo(PowerShell32, "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\" -CheckOnly");
+                psi.WorkingDirectory = baseDir; psi.UseShellExecute = false; psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true; psi.RedirectStandardError = true; psi.StandardOutputEncoding = Encoding.UTF8;
+                Process cp = new Process(); cp.StartInfo = psi; cp.EnableRaisingEvents = true;
+                cp.OutputDataReceived += delegate(object s, DataReceivedEventArgs e)
+                {
+                    if (e.Data != null && e.Data.StartsWith("##update-available ")) { string when = e.Data.Substring(19).Trim(); Post(delegate { OnUpdateAvailable(when); }); }
+                };
+                cp.Exited += delegate { try { cp.Dispose(); } catch { } };
+                cp.Start(); cp.BeginOutputReadLine(); cp.BeginErrorReadLine();
+            }
+            catch { }
+        }
+        void OnUpdateAvailable(string when)
+        {
+            updateAvailable = when.Length > 0 ? when : "?";
+            updateButton.Text = "有新版本"; StyleButton(updateButton, Color.FromArgb(217, 119, 6), Color.White, Color.Empty);
+            tips.SetToolTip(updateButton, "有 " + updateAvailable + " 的新版本，按一下更新（只換程式檔，設定和資料不會動）");
+            MaybePromptUpdate();
+        }
+        // Asked once per start, and only when nothing is running.
+        void MaybePromptUpdate()
+        {
+            if (updateAvailable.Length == 0 || updatePrompted) return;
+            if (proc != null || (perioProc != null && !perioProc.HasExited)) { updatePromptPending = true; return; }
+            updatePrompted = true;
+            if (MessageBox.Show(this, "健保附件工具有新版本（" + updateAvailable + "）。\n\n要現在更新嗎？只換程式檔，這台電腦的設定、密碼和資料都不會動。\n\n（按「否」之後，也可以隨時按右上角的「有新版本」更新。）", "健保附件工具：有新版本", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                RunUpdate(true);
+        }
+
+        void RunUpdate() { RunUpdate(false); }
+        // confirmed: the person already said yes to the prompt above (the script then does not ask again).
+        void RunUpdate(bool confirmed)
         {
             if (proc != null || !File.Exists(Path.Combine(baseDir, "update_program.ps1"))) return;
             if (perioProc != null && !perioProc.HasExited) { MessageBox.Show("牙周填表頁面還開著。請先關掉牙周填表（填表頁面會自動存檔），再按「更新程式」。", "健保附件工具"); return; }
@@ -505,7 +548,7 @@ namespace AttachmentTool
             SetRunning(true);
             SetStatus("正在檢查有沒有新版本…", Color.FromArgb(37, 99, 235));
             hintLabel.Text = "有新版本會先跳出視窗問你；只換程式檔，這台電腦的設定、密碼和資料都不會動。";
-            try { proc = Launch("update_program.ps1", ""); }
+            try { proc = Launch("update_program.ps1", confirmed ? "-Yes" : ""); }
             catch (Exception ex) { SetRunning(false); SetStatus("無法啟動：" + ex.Message, Color.Firebrick); }
         }
 
@@ -663,10 +706,12 @@ namespace AttachmentTool
             try { p.Dispose(); } catch { }
             proc = null;
             SetRunning(false);
+            if (updatePromptPending) { updatePromptPending = false; Post(delegate { MaybePromptUpdate(); }); }    // after this run's result is on screen
             if (stoppedByUser) return;
             if (wasInstall) { RunCheck(); return; }    // show where things stand now
             if (wasUpdate)
             {
+                if (lastError.Length == 0) { updateAvailable = ""; updateButton.Text = "更新程式"; StyleButton(updateButton, Color.White, Blue, Color.Empty); tips.SetToolTip(updateButton, ""); }
                 if (lastError.Length > 0) { SetStatus(lastError.Trim(), Color.Firebrick); hintLabel.Text = "程式沒有更新，照常可以使用。可以晚點再試，或把這個畫面拍給管理的人。"; return; }
                 if (restartAfterUpdate)
                 {

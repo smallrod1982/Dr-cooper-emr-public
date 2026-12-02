@@ -51,7 +51,7 @@ try {
     $whenText = $when.ToString('yyyy/MM/dd HH:mm')
     if ($installed -and $installed.sha -eq $sha) { Write-Host "已經是最新版（$whenText）。"; return }
     Write-Host ("最新版本：{0}{1}" -f $whenText, $(if ($installed) { "（這台電腦目前是 $(([datetime]$installed.date).ToLocalTime().ToString('yyyy/MM/dd HH:mm'))）" } else { '' }))
-    if ($CheckOnly) { return }
+    if ($CheckOnly) { Write-Host "##update-available $whenText"; return }    # read by the launcher on start (2026-12-02)
     if (-not $Yes) {
         $owner = New-Object Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false }
         $a = [Windows.Forms.MessageBox]::Show($owner, "要把健保附件工具更新到 $whenText 的版本嗎？`n`n只會換掉程式檔；這台電腦的設定、密碼、辨識紀錄、牙周表單和其他資料都不會動。換下來的舊檔會留一份備份。", '健保附件工具：更新程式', 'YesNo', 'Question')
