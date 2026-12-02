@@ -69,6 +69,10 @@ $docTypesByCode = @{
     '91023C' = @('perio_consent', 'perio_chart', 'plaque_record')
     '91008C' = @('perio_chart')
     '91016C' = @('plaque_record', 'perio_chart')
+    # The clinic, 2026-12-02: 「91018C 要附上牙周囊袋檢查表」, then 「91018C 牙菌斑
+    # 表格也要」. Cooper does not flag it at all; of its 163 visits 115/06-12/01,
+    # 93 carry two images (renamed photos -- these two sheets), 62 none.
+    '91018C' = @('perio_chart', 'plaque_record')
 }
 $docTypeLabel = @{ perio_consent = '基本資料／確認單'; perio_chart = '牙周病檢查（囊袋深度）記錄表'; plaque_record = '牙菌斑控制記錄表' }
 
