@@ -1217,7 +1217,7 @@ DBF**：
   這段期間 Cooper 沒有單獨申報 34004C 的處置，環口片都在初診的 012711 裡。
 - 當天的就診也會列（標「今天」），醫師可能還沒寫完。
 
-### X 光 finding 填寫頁面：直接寫進 Cooper 病歷（2026-12-04，還在練習模式）
+### X 光 finding 填寫頁面：直接寫進 Cooper 病歷（2026-12-04，正式寫入已確認）
 
 使用者：「幫我想辦法可以從程式輸入好嗎？程式可以多一個病例輸入視窗 左邊顯示X光片
 右邊輸入病例 然後直接寫入cooper」。
@@ -1236,8 +1236,10 @@ condition 前面，有填才會寫進病歷（`finding_form.html` 的 `EXTRA_FIE
   已經附在 Cooper 的圖。存在 `xray_staging\finding_films`。
 - **練習模式是預設**：寫到 `xray_staging\finding_practice` 的 `op_opasm` 複本，不碰
   Cooper。頁面右上角切換成正式寫入（存在 `attachment_settings.json` 的
-  `findingWriteLive`，每台電腦各自設）。**第一次正式寫入要使用者同意，寫完到 Cooper
-  看那位病人的病歷確認。**
+  `findingWriteLive`，每台電腦各自設）。**每台電腦第一次正式寫入，寫完到 Cooper 看
+  那位病人的病歷確認。**
+- **正式寫入已確認（2026-12-04）**：使用者在原始診所的電腦切成正式模式寫了幾筆環口片
+  的 finding，到 Cooper 看診畫面確認「寫入正確，cooper裡面有跑出來」。
 
 **Cooper 自己存病歷時做了什麼（2026-12-04 實測）**：使用者在 Cooper 看診畫面補了一篇
 11/03 的 finding，存檔前後比對最近 100 天的 5,215 行醫令和所有資料表的大小：
@@ -1264,6 +1266,30 @@ condition 前面，有填才會寫進病歷（`finding_form.html` 的 `EXTRA_FIE
 那一行的 `處置病歷O`、`異動日期14`、`異動方式14='M'`、`更新OK14=F`。`異動人員14`
 不動（程式沒有 Cooper 登入代號），不排同步要求（下次在 Cooper 存這次就診時才會再
 送），鎖定紀錄是 Cooper 自己的。
+
+**寫入方法（要寫 Cooper 病歷文字的其他功能照這個做）**：
+1. 32-bit PowerShell，`Provider=VFPOLEDB.1;Data Source=<Cooper 資料夾>;Collating
+   Sequence=machine;`（跟寫圖檔記錄 `E_rc13` 同一個驅動）。
+2. 先讀那一行：`SELECT RECNO() AS RN, 病歷編號, 就診次數, 處置代號, 處置病歷O,
+   異動日期14 FROM op_opasm WHERE IKEY = ?`。`IKEY` 是每一行醫令自己的編號（唯一）；
+   `RECNO()` 留著給寫完後直接讀檔用。**結果要用欄位順序讀**，驅動傳回的中文欄名是亂碼。
+3. 做完上面的檢查後寫入：
+   ```sql
+   UPDATE op_opasm SET 處置病歷O = ?, 異動日期14 = ?, 異動方式14 = 'M', 更新OK14 = .F.
+   WHERE IKEY = ? AND 病歷編號 = ? AND 就診次數 = ? AND 異動日期14 = ?
+   ```
+   參數依序：新文字（`OleDbType.LongVarChar`，換行用 CR LF、結尾不留空行）、現在時間
+   `yyyyMMddHHmmss`、`IKEY`（Integer）、病歷編號、就診次數（Integer）、第 2 步讀到的
+   `異動日期14`（中間有人改過就會改到 0 筆）。改到的筆數一定要是 1。
+4. 寫完不經驅動讀回：`op_opasm.DBF` 的第 `RN` 筆（檔頭長度＋(RN−1)×記錄長度），取
+   `處置病歷O` 的 4-byte 區塊編號，到 `op_opasm.FPT` 讀那個區塊（區塊大小在檔頭第
+   6～7 byte，每個區塊前 8 bytes 是類型和長度，都是 big-endian），用 Big5 解出來要跟
+   寫的一模一樣（`Read-ChartLineRaw`）。
+5. 病歷的其他欄位在同一張表：`處置病歷S`（看診畫面的「主訴」）、`處置病歷O`
+   （「檢查項目及結果」，這次實測的就是它）、`處置病歷A`（「診斷或病名」）；
+   「治療處置」「其他應記載事項」是 `處置病歷`、`處置病歷P`、`處置病歷R` 其中的
+   欄位，哪個對哪個還沒逐一確認。範本在 `operasm` 的 `對應病歷`／`對應病歷S/O/A/R`。
+   目前程式只寫 O 欄。
 
 **每次寫入前的檢查（寫在寫入程式裡，不只在頁面上）**：
 1. 只寫 O 欄還是範本（或空白）的那一筆，已經有醫師寫過字的絕不覆蓋。
