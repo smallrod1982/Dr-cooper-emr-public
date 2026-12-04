@@ -1,4 +1,4 @@
-// AttachmentTool.cs -- the window assistants double-click instead of a terminal.
+﻿// AttachmentTool.cs -- the window assistants double-click instead of a terminal.
 // It only starts the PowerShell scripts that sit in the same folder (in the
 // 32-bit PowerShell they need), shows what they are doing, and stops them when
 // the window is closed. All the real work stays in the .ps1 files.
@@ -104,6 +104,16 @@ namespace AttachmentTool
         // The perio form page runs on its own, next to (or without) a review run.
         Process perioProc;
         bool perioReady;
+        // 「X 光 finding 還沒填」 (xray_finding_check.ps1): read-only list, its own dates.
+        readonly Button findingButton = new Button();
+        readonly DateTimePicker findFrom = new DateTimePicker();
+        readonly DateTimePicker findTo = new DateTimePicker();
+        Process findingProc;
+        // 「填寫 finding」 (finding_server.ps1): films on the left, the template to fill in on the right.
+        readonly Button fillButton = new Button();
+        Process fillProc;
+        bool fillReady;
+        const string FillUrl = "http://localhost:8790/";
         readonly Label statusLabel = new Label();
         readonly Label hintLabel = new Label();
         readonly Panel statusStripe = new Panel();
@@ -137,8 +147,8 @@ namespace AttachmentTool
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
             try { File.Delete(Application.ExecutablePath + ".old"); } catch { }    // left by 「更新程式」 when it replaced this running file
             Font = new Font("Microsoft JhengHei UI", 10f);
-            ClientSize = new Size(900, 660);
-            MinimumSize = new Size(920, 600);    // room for the four header buttons beside the subtitle
+            ClientSize = new Size(900, 744);
+            MinimumSize = new Size(920, 684);    // room for the four header buttons beside the subtitle
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = PageBg;
             DoubleBuffered = true;
@@ -212,8 +222,28 @@ namespace AttachmentTool
             perioButton.Click += delegate { StartPerio(); };
             perioCard.Controls.AddRange(new Control[] { h2, d2, perioButton });
 
+            // ---- card 3: X-ray lines whose finding is still the bare template ----
+            Card findCard = new Card(); findCard.Location = new Point(20, 364); findCard.Size = new Size(780, 78);
+            findCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            Label h3 = CardTitle("X 光 finding 還沒填", Color.FromArgb(124, 58, 237)); h3.Location = new Point(18, 12);
+            Label f1 = new Label(); f1.Text = "就診日期：從"; f1.AutoSize = true; f1.ForeColor = Ink; f1.Location = new Point(20, 48);
+            findFrom.Format = DateTimePickerFormat.Custom; findFrom.CustomFormat = "yyyy/MM/dd"; findFrom.Width = 130; findFrom.Location = new Point(110, 44);
+            findFrom.MaxDate = DateTime.Today; findFrom.Value = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1).AddMonths(-1);    // the whole of last month and this month so far
+            Label f2 = new Label(); f2.Text = "到"; f2.AutoSize = true; f2.ForeColor = Ink; f2.Location = new Point(250, 48);
+            findTo.Format = DateTimePickerFormat.Custom; findTo.CustomFormat = "yyyy/MM/dd"; findTo.Width = 130; findTo.Location = new Point(278, 44);
+            findTo.MaxDate = DateTime.Today; findTo.Value = DateTime.Today;
+            findingButton.Text = "列出還沒填的"; findingButton.Size = new Size(150, 42); findingButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            findingButton.Location = new Point(780 - 150 - 18, 18);
+            StyleButton(findingButton, Color.White, Color.FromArgb(124, 58, 237), Color.FromArgb(124, 58, 237));
+            findingButton.Click += delegate { StartFindingCheck(); };
+            fillButton.Text = "填寫 finding"; fillButton.Size = new Size(150, 42); fillButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            fillButton.Location = new Point(findingButton.Left - 150 - 8, 18);
+            StyleButton(fillButton, Color.FromArgb(124, 58, 237), Color.White, Color.Empty);
+            fillButton.Click += delegate { StartFill(); };
+            findCard.Controls.AddRange(new Control[] { h3, f1, findFrom, f2, findTo, fillButton, findingButton });
+
             // ---- status ----
-            statusCard.Location = new Point(20, 364); statusCard.Size = new Size(780, 98);
+            statusCard.Location = new Point(20, 454); statusCard.Size = new Size(780, 98);
             busyBar.Style = ProgressBarStyle.Marquee; busyBar.MarqueeAnimationSpeed = 28; busyBar.Location = new Point(6, 88); busyBar.Size = new Size(774, 10);
             busyBar.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom; busyBar.Visible = false;
             statusCard.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -230,21 +260,24 @@ namespace AttachmentTool
 
             // ---- messages ----
             Label logTitle = new Label(); logTitle.Text = "執行訊息"; logTitle.AutoSize = true; logTitle.ForeColor = Muted; logTitle.Font = new Font(Font.FontFamily, 9f, FontStyle.Bold);
-            logTitle.Location = new Point(22, 472);
-            Card logCard = new Card(); logCard.Location = new Point(20, 494); logCard.Size = new Size(780, 148);
+            logTitle.Location = new Point(22, 562);
+            Card logCard = new Card(); logCard.Location = new Point(20, 584); logCard.Size = new Size(780, 142);
             logCard.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             logBox.Multiline = true; logBox.ReadOnly = true; logBox.ScrollBars = RichTextBoxScrollBars.Vertical; logBox.WordWrap = true; logBox.DetectUrls = false; logBox.TabStop = false;
             logBox.BorderStyle = BorderStyle.None; logBox.Font = new Font("Microsoft JhengHei UI", 9.5f); logBox.BackColor = Color.White; logBox.ForeColor = Color.FromArgb(51, 65, 85);
-            logBox.Location = new Point(12, 10); logBox.Size = new Size(756, 128);
+            logBox.Location = new Point(12, 10); logBox.Size = new Size(756, 122);
             logBox.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             logCard.Controls.Add(logBox);
 
-            Controls.AddRange(new Control[] { runCard, perioCard, statusCard, logTitle, logCard, header });
+            Controls.AddRange(new Control[] { runCard, perioCard, findCard, statusCard, logTitle, logCard, header });
             // Lay the date row out from the labels' real widths (they vary with the screen's text scaling).
             fromPicker.Left = l1.Left + l1.PreferredWidth + 6;
             l2.Left = fromPicker.Right + 8;
             toPicker.Left = l2.Left + l2.PreferredWidth + 6;
             l3.Left = toPicker.Right + 12;
+            findFrom.Left = f1.Left + f1.PreferredWidth + 6;
+            f2.Left = findFrom.Right + 8;
+            findTo.Left = f2.Left + f2.PreferredWidth + 6;
             SetStatus("選好日期後按「開始找片，開啟審核頁面」。", Ink);
             hintLabel.Text = "程式會找出這段日期還缺 X 光片、照片或記錄表的就診，把找到的圖列在審核頁面上讓你確認，確認後才會寫入 Cooper。";
             RefreshPageButton(false);
@@ -390,6 +423,61 @@ namespace AttachmentTool
             else if (line.Contains("執行中斷：")) MessageBox.Show("牙周填表沒有啟動：\n\n" + line.Replace("執行中斷：", ""), "健保附件工具", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
+        // X 光 finding 還沒填: xray_finding_check.ps1 reads Cooper (read-only), writes the list and opens it.
+        void StartFindingCheck()
+        {
+            if (findingProc != null) return;
+            if (!File.Exists(Path.Combine(baseDir, "xray_finding_check.ps1")) || !File.Exists(PowerShell32)) { ScriptsPresent(); return; }
+            if (findFrom.Value.Date > findTo.Value.Date) { MessageBox.Show("開始日期不能晚於結束日期。", "健保附件工具", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            findingButton.Enabled = false; findingButton.Text = "讀取病歷中…";
+            AppendLog("=== X 光 finding 還沒填 ===");
+            string args = "-StartDate " + findFrom.Value.ToString("yyyy-MM-dd") + " -EndDate " + findTo.Value.ToString("yyyy-MM-dd");
+            try { findingProc = LaunchSide("xray_finding_check.ps1", args, OnFindingLine, OnFindingExited); }
+            catch (Exception ex) { findingProc = null; findingButton.Enabled = true; findingButton.Text = "列出還沒填的"; MessageBox.Show("無法啟動：" + ex.Message, "健保附件工具"); }
+        }
+
+        void OnFindingLine(string line)
+        {
+            if (line.StartsWith("##progress")) return;
+            AppendLog("[finding] " + line);
+            if (line.Contains("執行中斷：")) MessageBox.Show("沒有列出來：\n\n" + line.Replace("執行中斷：", ""), "健保附件工具", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+
+        void OnFindingExited(Process p)
+        {
+            if (p != findingProc) return;
+            try { p.Dispose(); } catch { }
+            findingProc = null;
+            findingButton.Enabled = true; findingButton.Text = "列出還沒填的";
+        }
+
+        // 填寫 finding: start finding_server.ps1 once; while it runs the button just reopens the page.
+        void StartFill()
+        {
+            if (fillProc != null) { if (fillReady) OpenUrl(FillUrl); return; }
+            if (!File.Exists(Path.Combine(baseDir, "finding_server.ps1")) || !File.Exists(PowerShell32)) { ScriptsPresent(); return; }
+            fillReady = false;
+            fillButton.Text = "啟動中…";
+            AppendLog("=== 填寫 X 光 finding ===");
+            try { fillProc = LaunchSide("finding_server.ps1", "", OnFillLine, OnFillExited); }
+            catch (Exception ex) { fillProc = null; fillButton.Text = "填寫 finding"; MessageBox.Show("無法啟動：" + ex.Message, "健保附件工具"); }
+        }
+
+        void OnFillLine(string line)
+        {
+            AppendLog("[finding] " + line);
+            if (line.Contains("finding 填寫頁面已就緒")) { fillReady = true; fillButton.Text = "開啟填寫頁面"; }
+            else if (line.Contains("執行中斷：")) MessageBox.Show("填寫頁面沒有啟動：\n\n" + line.Replace("執行中斷：", ""), "健保附件工具", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+
+        void OnFillExited(Process p)
+        {
+            if (p != fillProc) return;
+            try { p.Dispose(); } catch { }
+            fillProc = null; fillReady = false;
+            fillButton.Text = "填寫 finding";
+        }
+
         void OnPerioExited(Process p)
         {
             if (p != perioProc) return;
@@ -443,6 +531,28 @@ namespace AttachmentTool
                 p.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) Post(delegate { OnLine(e.Data); }); };
                 p.Exited += delegate { Post(delegate { OnExited(p); }); };
             }
+            p.Start();
+            p.BeginOutputReadLine();
+            p.BeginErrorReadLine();
+            return p;
+        }
+
+        // A script beside the main run, with its own line and exit handlers.
+        Process LaunchSide(string script, string args, Action<string> onLine, Action<Process> onExit)
+        {
+            ProcessStartInfo psi = new ProcessStartInfo();
+            psi.FileName = PowerShell32;
+            psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(baseDir, script) + "\" " + args;
+            psi.WorkingDirectory = baseDir;
+            psi.UseShellExecute = false; psi.CreateNoWindow = true;
+            psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
+            psi.StandardOutputEncoding = Encoding.UTF8; psi.StandardErrorEncoding = Encoding.UTF8;
+            Process p = new Process();
+            p.StartInfo = psi;
+            p.EnableRaisingEvents = true;
+            p.OutputDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) Post(delegate { onLine(e.Data); }); };
+            p.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) Post(delegate { onLine(e.Data); }); };
+            p.Exited += delegate { Post(delegate { onExit(p); }); };
             p.Start();
             p.BeginOutputReadLine();
             p.BeginErrorReadLine();
@@ -775,6 +885,8 @@ namespace AttachmentTool
             }
             StopRun(true);
             KillTree(perioProc); perioProc = null;
+            KillTree(findingProc); findingProc = null;
+            KillTree(fillProc); fillProc = null;
         }
     }
 }

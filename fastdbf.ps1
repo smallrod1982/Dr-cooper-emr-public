@@ -49,6 +49,9 @@ public static class FastDbf
             case 'L':
                 char c = (char)rec[f.Offset];
                 return c.ToString();
+            case 'M':
+                // VFP memo: the block number in the .FPT (0 = empty); read the text with ReadMemos.
+                return f.Len == 4 ? BitConverter.ToInt32(rec, f.Offset).ToString() : Encoding.ASCII.GetString(rec, f.Offset, f.Len).Trim();
             default:
                 return Encoding.ASCII.GetString(rec, f.Offset, f.Len).Trim();
         }
@@ -153,6 +156,36 @@ public static class FastDbf
         }
 
         return results;
+    }
+
+    // Memo texts of a table's .FPT by block number (as Scan returns them for 'M' fields).
+    // Reads the file once; block 0 and bad numbers give "".
+    public static Dictionary<int, string> ReadMemos(string fptPath, IEnumerable<int> blocks)
+    {
+        var enc950 = Encoding.GetEncoding(950);
+        var res = new Dictionary<int, string>();
+        byte[] all;
+        using (var fs = new FileStream(fptPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 20))
+        {
+            all = new byte[fs.Length];
+            int pos = 0;
+            while (pos < all.Length) { int n = fs.Read(all, pos, Math.Min(1 << 20, all.Length - pos)); if (n <= 0) break; pos += n; }
+        }
+        if (all.Length < 8) return res;
+        int bs = (all[6] << 8) | all[7];
+        foreach (int b in blocks)
+        {
+            if (res.ContainsKey(b)) continue;
+            string v = "";
+            long p = (long)b * bs;
+            if (b > 0 && p + 8 <= all.Length)
+            {
+                int len = (all[p + 4] << 24) | (all[p + 5] << 16) | (all[p + 6] << 8) | all[p + 7];
+                if (len > 0 && p + 8 + len <= all.Length) v = enc950.GetString(all, (int)p + 8, len);
+            }
+            res[b] = v;
+        }
+        return res;
     }
 }
 '@

@@ -51,3 +51,6 @@ update_backup/
 installed_version.json
 *.exe.old
 cooper_compat_pending.json
+
+# X 光 finding 還沒填的清單 (xray_finding_check.ps1) -- patient names.
+finding_reports/
