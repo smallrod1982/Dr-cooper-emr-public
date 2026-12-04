@@ -113,6 +113,10 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let rows = [], live = false, cur = null, films = [], filmIdx = 0;
 const done = new Set(), drafts = {};
+// What was written for a patient here; they can change it and write again, which replaces it
+// (2026-12-04, the clinic: 「寫入過 如果再按一次寫入 可以覆蓋過去 不用提示已寫入」).
+const written = {};
+const changed = r => !done.has(r.id) || compose(r) !== written[r.id];
 const view = { scale: 1, x: 0, y: 0, fitScale: 1, inv: false };
 
 async function api(path, body){
@@ -160,6 +164,14 @@ function drawList(){
 // ---- the template as a form ----
 // Lines ending in a colon get a text box; "[]word" become tick boxes; the rest is shown as it is.
 function parseTemplate(text){
+  const parts = parseLines(text);
+  // "x-ray finding :" with items under it (missing, caries ...) is a heading, not a box to fill
+  // (2026-12-04, the clinic, on the pano form: 「xray finding 後面不用填寫」). Where it is the
+  // only line to fill (the bitewing template) it stays a box.
+  parts.forEach((p, i) => { if (p.type === 'field' && /finding/i.test(p.label) && parts.slice(i + 1).some(q => q.type !== 'text')) p.type = 'text'; });
+  return parts;
+}
+function parseLines(text){
   return text.replace(/\r\n/g, '\n').replace(/\s+$/, '').split('\n').map(line => {
     if (/\[\s*\]/.test(line)) {
       const opts = []; const re = /\[\s*\]\s*([^\[\]]*)/g; let m;
@@ -207,7 +219,7 @@ function select(id){
 function drawForm(){
   const r = cur, d = drafts[r.id], isDone = done.has(r.id);
   const notes = [];
-  if (isDone) notes.push(`<div class="note good">✓ ${live ? '已寫入 Cooper。' : '練習模式：已寫到複本（Cooper 沒有變）。'}</div>`);
+  if (isDone) notes.push(`<div class="note good">✓ ${live ? '已寫入 Cooper。' : '練習模式：已寫到複本（Cooper 沒有變）。'}要改可以直接改，再按寫入就會蓋過去。</div>`);
   if (r.today) notes.push('<div class="note warn">這是今天的就診。Cooper 的看診畫面如果還開著這位病人，要先關掉才能寫入。</div>');
   if (r.sign) notes.push(`<div class="note bad">這次就診的電子病歷已經送到待簽區（${esc(r.sign)}），程式不會再改它的病歷。要補寫請在 Cooper 處理。</div>`);
   else if (r.inList) notes.push('<div class="note info">這次就診已經在 Cooper 的健保上傳清單裡。寫入後 Cooper 的病歷會更新，但清單裡那一份病歷文字是產生清單時複製的，不會自動跟著改。</div>');
@@ -215,17 +227,17 @@ function drawForm(){
   if (r.state.startsWith('O 欄是空的')) notes.push('<div class="note warn">Cooper 裡這一筆的「檢查項目及結果」是空的（範本被刪掉了），這裡用範本重新帶出來。</div>');
   let fields = '';
   d.parts.forEach((p, i) => {
-    if (p.type === 'field') fields += `<div class="frow"><span class="lb">${esc(p.label)}</span><input type="text" data-i="${i}" value="${esc(d.values[i] || '')}" ${isDone ? 'disabled' : ''}></div>`;
-    else if (p.type === 'opts') fields += `<div class="frow">${p.prefix ? `<span class="lb">${esc(p.prefix)}</span>` : '<span class="lb"></span>'}<span class="opts">${p.opts.map((o, k) => `<label class="opt ${(d.checks[i] || [])[k] ? 'on' : ''}"><input type="checkbox" data-i="${i}" data-k="${k}" ${(d.checks[i] || [])[k] ? 'checked' : ''} ${isDone ? 'disabled' : ''}>${esc(o)}</label>`).join('')}</span></div>`;
+    if (p.type === 'field') fields += `<div class="frow"><span class="lb">${esc(p.label)}</span><input type="text" data-i="${i}" value="${esc(d.values[i] || '')}"></div>`;
+    else if (p.type === 'opts') fields += `<div class="frow">${p.prefix ? `<span class="lb">${esc(p.prefix)}</span>` : '<span class="lb"></span>'}<span class="opts">${p.opts.map((o, k) => `<label class="opt ${(d.checks[i] || [])[k] ? 'on' : ''}"><input type="checkbox" data-i="${i}" data-k="${k}" ${(d.checks[i] || [])[k] ? 'checked' : ''}>${esc(o)}</label>`).join('')}</span></div>`;
     else if (p.line.trim()) fields += `<div class="static">${esc(p.line)}</div>`;
   });
   $('form').innerHTML = `
     <div id="top"><div style="flex:1;min-width:0"><div id="who">${esc(r.name || '')}<small>${esc(r.pid)}</small></div>
     <div id="meta">${esc(r.date)}${r.today ? '（今天）' : ''}　·　${esc(r.doctor)} 醫師<br>${esc(r.code)} ${esc(r.codeName)}${r.tooth ? '　牙位 ' + esc(r.tooth) : ''}</div></div>
-    <button id="writeBtn" class="${live ? 'live' : ''}" ${isDone || r.sign ? 'disabled' : ''} title="游標不在輸入框裡時按 X；在輸入框裡按 Ctrl+Enter">${live ? '寫入 Cooper' : '寫入（練習）'}<kbd>X</kbd></button></div>
+    <button id="writeBtn" class="${live ? 'live' : ''}" ${r.sign ? 'disabled' : ''} title="游標不在輸入框裡時按 X；在輸入框裡按 Ctrl+Enter">${live ? '寫入 Cooper' : '寫入（練習）'}<kbd>X</kbd></button></div>
     ${notes.join('')}
     <div id="fields">${fields}</div>
-    <div><h4>其他補充（會加在最後面，可以不填）</h4><textarea id="extra" rows="2" ${isDone ? 'disabled' : ''}>${esc(d.extra)}</textarea></div>
+    <div><h4>其他補充（會加在最後面，可以不填）</h4><textarea id="extra" rows="2">${esc(d.extra)}</textarea></div>
     <div><h4>會寫進 Cooper「檢查項目及結果」的內容</h4><pre id="preview"></pre></div>
     <div id="actions">
       <button id="prevBtn">◂ 上一位<kbd>←</kbd></button>
@@ -244,7 +256,8 @@ function drawForm(){
   $('writeBtn').onclick = () => write(); $('nextBtn').onclick = () => move(1); $('prevBtn').onclick = () => move(-1);
   $('copyBtn').onclick = async () => { try { await navigator.clipboard.writeText(compose(cur)); toast('已複製，可以貼到 Cooper。'); } catch (e) { toast('複製失敗：' + e.message, true); } };
   drawPreview();
-  const first = $('fields').querySelector('input[type=text]:not([disabled])'); if (first) first.focus();
+  const first = $('fields').querySelector('input[type=text]:not([disabled])');
+  if (first) { first.focus(); first.setSelectionRange(first.value.length, first.value.length); }    // cursor after what is already there
 }
 function drawPreview(){ $('preview').textContent = compose(cur); }
 // After a write: the next patient still to do (wraps round).
@@ -268,9 +281,9 @@ function move(n){
 let asking = null;
 function leave(toId){
   const r = cur;
-  if (r && toId !== r.id && !done.has(r.id) && !r.sign && hasInput(r)) {
+  if (r && toId !== r.id && !r.sign && hasInput(r) && changed(r)) {
     asking = toId;
-    $('askTitle').textContent = `${r.name || r.pid} 的 finding 還沒寫入`;
+    $('askTitle').textContent = `${r.name || r.pid} 的 finding ${done.has(r.id) ? '改過了，還沒寫入' : '還沒寫入'}`;
     $('askText').textContent = live ? '要先寫進 Cooper 再換病人嗎？' : '要先寫入（練習模式，不會動到 Cooper）再換病人嗎？';
     $('askYes').innerHTML = (live ? '寫入 Cooper，再換' : '寫入（練習），再換') + '<kbd>Enter</kbd>';
     $('askYes').className = live ? 'live' : '';
@@ -285,12 +298,16 @@ $('askNo').onclick = () => { const to = asking; closeAsk(); select(to); };
 $('askStay').onclick = () => { closeAsk(); const f = $('fields') && $('fields').querySelector('input[type=text]:not([disabled])'); if (f) f.focus(); };
 // thenId: where to go after the write (the patient the doctor was heading for); else the next one still to do.
 async function write(thenId){
-  const r = cur; if (!r || done.has(r.id) || r.sign) return;
+  const r = cur; if (!r || r.sign) return;
   if (!hasInput(r)) { toast('還沒有填任何內容。', true); return; }
+  const text = compose(r);
+  // Written already and nothing changed since: nothing to do, just move on.
+  if (!changed(r)) { if (thenId) select(thenId); else if (mine().some(x => !done.has(x.id))) step(1); else toast('內容沒有改，不用再寫。'); return; }
   const btn = $('writeBtn'); btn.disabled = true; btn.textContent = '寫入中…';
   try {
-    await api('/api/write', { id: r.id, expectedOld: r.text, text: compose(r), by: $('doctor').value, live });
-    done.add(r.id);
+    // Writing again replaces what was written here (the server checks the chart still holds exactly that).
+    await api('/api/write', { id: r.id, expectedOld: done.has(r.id) ? written[r.id] : r.text, text, by: $('doctor').value, live });
+    done.add(r.id); written[r.id] = text;
     toast(live ? `已寫入 Cooper：${r.name || r.pid}` : `練習寫入完成（Cooper 沒有變）：${r.name || r.pid}`);
     const left = mine().filter(x => !done.has(x.id));
     if (thenId) select(thenId); else if (left.length) step(1); else { drawList(); drawForm(); }

@@ -24,7 +24,11 @@
 #
 # Rules, all checked here and not only on the page:
 #   - only a line whose O field is still the bare template (or empty) is
-#     written -- text a doctor already wrote is never replaced
+#     written -- text a doctor already wrote is never replaced. One exception
+#     (2026-12-04, the clinic: 「寫入過 如果再按一次寫入 可以覆蓋過去 不用提示已寫入」):
+#     a line that still reads exactly what this tool last wrote into it (by this
+#     PC's write log) may be written again, so a doctor can correct what they
+#     just entered here. Anything changed in Cooper since is left alone.
 #   - the line must still read exactly what the page showed (someone may have
 #     written it in Cooper meanwhile)
 #   - not while the visit is open in a Cooper 看診畫面 (OPE_LOCK_LOG: 上鎖時間
@@ -152,6 +156,22 @@ function Get-CooperSignState {
     return [string]$script:ChartSign.States["$PatientId|$VisitNo"]
 }
 
+# What this tool last wrote into a line, from this PC's write log (this month's and last month's), or $null.
+function Get-LastToolWrite {
+    param([Parameter(Mandatory)][int]$LineIkey, [bool]$Practice)
+    $last = $null
+    foreach ($m in @((Get-Date).AddMonths(-1), (Get-Date))) {
+        $f = Join-Path $script:ChartLogDir ($m.ToString('yyyyMM') + '.jsonl')
+        if (-not (Test-Path -LiteralPath $f)) { continue }
+        foreach ($l in [IO.File]::ReadAllLines($f, [Text.Encoding]::UTF8)) {
+            if ($l.IndexOf("`"lineIkey`":$LineIkey,") -lt 0) { continue }
+            try { $e = $l | ConvertFrom-Json } catch { continue }
+            if ([int]$e.lineIkey -eq $LineIkey -and $e.result -eq 'written' -and [bool]$e.practice -eq $Practice) { $last = [string]$e.new }
+        }
+    }
+    return $last
+}
+
 # CR LF line ends, no trailing blank lines (as Cooper stores them).
 function ConvertTo-ChartText([string]$Text) { return ((($Text -replace "`r`n", "`n" -replace "`r", "`n").TrimEnd() -split "`n" | ForEach-Object { $_.TrimEnd() }) -join "`r`n") }
 
@@ -176,7 +196,14 @@ function Set-CooperFinding {
     }
     $line = Get-CooperChartLine -LineIkey $LineIkey -Root $root
     if ((ConvertTo-ChartText $line.O) -cne (ConvertTo-ChartText $ExpectedOld)) { throw '這一筆病歷在 Cooper 裡已經被改過了（跟頁面上看到的不一樣）。請重新整理清單再看。' }
-    if ($line.O.Trim() -and (Get-FindingResidue $line.O $Template)) { throw '這一筆已經有人寫過內容了，程式只填還沒寫的，不會蓋掉。' }
+    $rewrite = $false
+    if ($line.O.Trim() -and (Get-FindingResidue $line.O $Template)) {
+        # Written already: only this tool's own last text, untouched since, may be replaced.
+        $own = Get-LastToolWrite -LineIkey $LineIkey -Practice ([bool]$Practice)
+        if ($own -and (ConvertTo-ChartText $own) -ceq (ConvertTo-ChartText $line.O)) { $rewrite = $true }
+        else { throw '這一筆已經有人在 Cooper 寫過（或改過）內容了，程式不會蓋掉。要改請在 Cooper 改。' }
+    }
+    if ($rewrite -and (ConvertTo-ChartText $line.O) -ceq $new) { throw '內容跟已經寫入的一樣，不用再寫。' }
     $sign = Get-CooperSignState -PatientId $line.Pid -VisitNo $line.VisitNo    # the real list, in practice mode too
     if ($sign) { throw "這次就診的電子病歷已經送到待簽區（$sign），程式不再改它的病歷。要補寫請在 Cooper 處理。" }
     $lock = Get-CooperVisitLock -PatientId $line.Pid -VisitNo $line.VisitNo    # the real lock table, in practice mode too
@@ -185,7 +212,7 @@ function Set-CooperFinding {
     $stamp = (Get-Date).ToString('yyyyMMddHHmmss')
     if (-not (Test-Path -LiteralPath $script:ChartLogDir)) { New-Item -ItemType Directory -Path $script:ChartLogDir -Force | Out-Null }
     $log = Join-Path $script:ChartLogDir ((Get-Date).ToString('yyyyMM') + '.jsonl')
-    $entry = [ordered]@{ at = $stamp; practice = [bool]$Practice; pc = $env:COMPUTERNAME; winUser = $env:USERNAME; by = $By; pid = $line.Pid; visitNo = $line.VisitNo; lineIkey = $LineIkey; recNo = $line.RecNo; code = $line.Code; oldStamp = $line.Stamp; old = $line.O; new = $new; result = 'started' }
+    $entry = [ordered]@{ at = $stamp; practice = [bool]$Practice; pc = $env:COMPUTERNAME; winUser = $env:USERNAME; by = $By; pid = $line.Pid; visitNo = $line.VisitNo; lineIkey = $LineIkey; rewrite = $rewrite; recNo = $line.RecNo; code = $line.Code; oldStamp = $line.Stamp; old = $line.O; new = $new; result = 'started' }
     [IO.File]::AppendAllText($log, (($entry | ConvertTo-Json -Compress) + "`r`n"), (New-Object Text.UTF8Encoding($false)))
 
     $conn = Open-ChartVfpConnection $root
@@ -209,5 +236,5 @@ function Set-CooperFinding {
     $entry.result = $(if ($ok) { 'written' } else { 'readback-differs' })
     [IO.File]::AppendAllText($log, (($entry | ConvertTo-Json -Compress) + "`r`n"), (New-Object Text.UTF8Encoding($false)))
     if (-not $ok) { throw "寫入後讀回來的內容跟要寫的不一樣，請到 Cooper 看這位病人的病歷。原本的內容記在 $log" }
-    return [pscustomobject]@{ Written = $true; Practice = [bool]$Practice; Pid = $line.Pid; VisitNo = $line.VisitNo; Stamp = $stamp; Log = $log }
+    return [pscustomobject]@{ Written = $true; Rewrite = $rewrite; Practice = [bool]$Practice; Pid = $line.Pid; VisitNo = $line.VisitNo; Stamp = $stamp; Log = $log }
 }

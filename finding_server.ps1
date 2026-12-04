@@ -204,7 +204,7 @@ while ($listener.IsListening) {
             try {
                 $w = Set-CooperFinding -LineIkey $r.LineIkey -ExpectedOld ([string]$body.expectedOld) -NewText ([string]$body.text) -Template ([string]$r.Template) -By ([string]$body.by) -Practice:(-not $live)
             } catch { Send-Json $ctx 400 @{ error = $_.Exception.Message }; continue }
-            Write-Host ("{0}：{1} {2} {3}（{4}）" -f $(if ($live) { '已寫入 Cooper' } else { '練習寫入（複本）' }), $r.Date, $r.Pid, $r.Code, [string]$body.by)
+            Write-Host ("{0}{5}：{1} {2} {3}（{4}）" -f $(if ($live) { '已寫入 Cooper' } else { '練習寫入（複本）' }), $r.Date, $r.Pid, $r.Code, [string]$body.by, $(if ($w.Rewrite) { '（改寫剛才寫的）' } else { '' }))
             Send-Json $ctx 200 @{ ok = $true; live = $live }
         } else {
             Send-Json $ctx 404 @{ error = 'not found' }
