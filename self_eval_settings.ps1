@@ -93,7 +93,8 @@ $upBtn.Add_Click({
         $dlg = New-Object Windows.Forms.OpenFileDialog; $dlg.Title = "選「$d」醫師的自我考評表圖片（可以一次選多張）"
         $dlg.Filter = 'JPG 圖片 (*.jpg;*.jpeg)|*.jpg;*.jpeg'; $dlg.Multiselect = $true
         if ($dlg.ShowDialog($f) -ne 'OK') { return }
-        $picked = @($dlg.FileNames | Sort-Object)
+        # By the numbers in the names ("-5" before "-10"), not as text.
+        $picked = @($dlg.FileNames | Sort-Object { Get-NaturalKey ([IO.Path]::GetFileName($_)) })
         $dir = Get-SelfEvalFolder $d
         $old = @(Get-SelfEvalFiles $d)
         if ($old.Count) {

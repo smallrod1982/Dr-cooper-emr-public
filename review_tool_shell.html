@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
@@ -269,6 +269,14 @@
   .card.allrej .name{font-size:15px}
   .card.allrej .rejfold{margin-top:8px}
   .tauto{margin-top:6px;font-size:13px;font-weight:700;color:var(--bad)}
+  /* 2026-12-04: a doctor's P3601C 考評表 pages fold into one tile */
+  .evalfold .timg,.vthumb{position:relative}
+  .vthumb .stack{position:absolute;right:2px;bottom:2px;background:rgba(0,0,0,.75);color:#fff;font-size:11px;font-weight:700;padding:0 6px;border-radius:999px}
+  .evalfold .stack{position:absolute;right:8px;bottom:8px;background:rgba(0,0,0,.72);color:#fff;font-size:13px;font-weight:700;padding:2px 9px;border-radius:999px}
+  .evalfold .tsum{margin-top:6px;font-size:13px;font-weight:700}
+  .evalfold .tsum.ok{color:var(--good)}
+  .evalfold .tsum.part{color:var(--warn)}
+  .evalfold .open{width:100%;margin-top:8px}
   .vside .tauto{font-size:14px;color:#fca5a5}
 </style>
 </head>
@@ -415,6 +423,57 @@ function saveAuto(){ try { localStorage.setItem(AUTO_KEY, JSON.stringify(autoRej
 const pidOf = id => id.slice(0, 9);
 // Not for a doctor's P3601C 自我考評表 (ids ending _e<n>): the same pages go with every patient that doctor claims P3601C for.
 const isSharedForm = id => /_e\d+$/.test(id);
+// The 考評表 pages are a fixed set (2026-12-04, the clinic: 「p3601c 的考評表太多張了
+// 預設為確認 且摺疊起來 只要顯示一張就好」): each page starts out 確認 -- once, so a
+// page a person un-ticked stays that way -- and a visit's pages show as one tile
+// until 「展開」. openEval: visit+list whose pages are shown one by one.
+const EVAL_DEFAULT_KEY = STORAGE_KEY + '_evaldefault';
+function defaultConfirmEval(){
+  let done = {}; try { done = JSON.parse(localStorage.getItem(EVAL_DEFAULT_KEY)) || {}; } catch(e){}
+  for (const m of allItems()){
+    if (!isSharedForm(m.id)) continue;
+    const k = dkey(m.id);
+    if (!done[k] && !decisions[k]) decisions[k] = 'confirmed';
+    done[k] = 1;
+  }
+  try { localStorage.setItem(EVAL_DEFAULT_KEY, JSON.stringify(done)); } catch(e){}
+}
+const openEval = new Set();
+function toggleEval(k){ if (openEval.has(k)) openEval.delete(k); else openEval.add(k); draw(); }
+// A whole visit's pages at once: 確認 (or 有誤) for all; pressing it again when all already are clears them.
+function decideAll(ids, val){
+  const all = ids.every(id => decisions[dkey(id)] === val);
+  for (const id of ids){ remember(id); setDecision(id, all ? null : val); }
+  draw();
+}
+// The page a folded 考評表 shows: the one the doctor signed (self_eval.ps1 marks
+// it 「醫師簽名頁」 in via), else the first.
+const evalCover = group => group.find(i => /醫師簽名頁/.test(i.via || '')) || group[0];
+function evalFoldHtml(group, listName){
+  const first = evalCover(group), k = visitKey(first.id) + '|' + listName, n = group.length;
+  const ids = group.map(i => i.id), idsJs = esc(JSON.stringify(ids));
+  const doc = (String(first.via || '').match(/「([^」]+)」/) || [])[1];
+  const nYes = group.filter(i => decisions[dkey(i.id)] === 'confirmed').length, nNo = group.filter(isRej).length;
+  const nUp = group.filter(isUp).length, nFail = group.filter(i => uploadState[i.id] && uploadState[i.id].state === 'fail').length;
+  const done = listName !== 'pending';
+  const sum = done ? `<div class="tsum ok">✅ ${nUp} 張都已寫入 Cooper</div>`
+    : `<div class="tsum ${nYes === n ? 'ok' : 'part'}">${nYes === n ? `✓ ${n} 張都已確認` : `確認 ${nYes}、有誤 ${nNo}、還沒看 ${n - nYes - nNo}`}</div>`
+      + (nFail ? `<div class="tstate up-fail">❌ ${nFail} 張沒有寫入：${esc(uploadState[group.find(i => uploadState[i.id] && uploadState[i.id].state === 'fail').id].message)}</div>` : '');
+  const actions = done ? '' : `<div class="actions">
+       <button class="ok ${nYes === n ? 'active' : ''}" onclick='decideAll(${idsJs}, "confirmed")'>✓ 全部確認</button>
+       <button class="no" onclick='decideAll(${idsJs}, "rejected")'>✕ 全部有誤</button></div>`;
+  const img = photoOf(first) ? `<img src="${photoOf(first)}" alt="">` : `<div class="noimg">無照片</div>`;
+  return `
+  <div class="tile evalfold ${done ? 't-done' : (nYes === n ? 't-yes' : '')}">
+    <div class="timg" title="展開看每一張" onclick="toggleEval('${esc(k)}')">${img}<span class="stack">共 ${n} 張</span></div>
+    <div class="tcode">${esc(codeOf(first))} 考評表 ${confBadge(first)}</div>
+    ${done ? '' : statusHtml(first)}
+    <div class="tvia">${doc ? `「${esc(doc)}」醫師的` : ''}自我考評表，共 ${n} 張（固定的一組，預設確認）</div>
+    ${sum}
+    ${actions}
+    <button class="rejfold open" onclick="toggleEval('${esc(k)}')">▸ 展開 ${n} 張</button>
+  </div>`;
+}
 function samePhotoElsewhere(item){ return item && item.source && !isSharedForm(item.id) ? allItems().filter(o => o.id !== item.id && !isSharedForm(o.id) && o.source === item.source && pidOf(o.id) !== pidOf(item.id)) : []; }
 // Call after the decision on `id` changed (by a person). Returns the other
 // patient's item when this photo is now confirmed for two patients.
@@ -459,7 +518,28 @@ const openRej = new Set();
 const isRej = m => decisions[dkey(m.id)] === 'rejected';
 function toggleRej(vk){ if (openRej.has(vk)) openRej.delete(vk); else openRej.add(vk); draw(); }
 // What the big viewer walks through: everything still waiting, deleted (dimmed) ones included so they can be restored there too.
-function viewablePending(keepId){ return pendingItems(); }
+// Folded 考評表 pages: only the first of a visit is walked through, in the
+// big viewer as on the card (2026-12-04, the clinic: 「大圖這邊也要把考評表摺疊
+// 起來 且預設為確認 按 →換張 只要顯示第一張考評表即可」).
+function foldEvals(list, mode, keepId){
+  // Each folded visit is shown by one page: the one asked for (keepId), else its signed page.
+  const rep = new Map();
+  for (const m of list) {
+    if (!isSharedForm(m.id) || openEval.has(visitKey(m.id) + '|' + mode)) continue;
+    const v = visitKey(m.id), cur = rep.get(v);
+    if (cur === keepId) continue;
+    if (!cur || m.id === keepId || (/醫師簽名頁/.test(m.via || '') && !/醫師簽名頁/.test((list.find(o => o.id === cur) || {}).via || ''))) rep.set(v, m.id);
+  }
+  return list.filter(m => !isSharedForm(m.id) || openEval.has(visitKey(m.id) + '|' + mode) || rep.get(visitKey(m.id)) === m.id);
+}
+function viewablePending(keepId){ return foldEvals(pendingItems(), 'pending', keepId); }
+// The pages a folded 考評表 stands for (just the one when not folded).
+function evalGroup(item, mode){
+  if (!item || !isSharedForm(item.id) || openEval.has(visitKey(item.id) + '|' + mode)) return [item];
+  const list = mode === 'uploaded' ? uploadedItems() : pendingItems();
+  const g = list.filter(o => isSharedForm(o.id) && visitKey(o.id) === visitKey(item.id));
+  return g.length ? g : [item];
+}
 // Item ids start with <病歷號 9 碼>_<民國日期 7 碼>_<就診次數 3 碼>.
 function visitKey(id){ return id.slice(0, 21); }
 function visitParts(id){ return { pid: id.slice(0, 9), visitNo: parseInt(id.slice(18, 21), 10) }; }
@@ -671,7 +751,13 @@ function visitCardHtml(items, listName){
   const countText = !pend ? `${items.length} 張`
     : (live ? `${live} 張` + (notSeen ? `，${notSeen} 張還沒看` : "，都看過了") : '')
     + (rej.length ? `${live ? '，' : ''}${rej.length} 張已刪除（變暗，可以復原）` : '');
-  const fold = "";
+  // The 考評表 pages: one tile unless opened (evalFoldHtml), else every page and a 「收起」 line.
+  const evals = items.filter(i => isSharedForm(i.id)), ek = visitKey(first.id) + '|' + listName;
+  const evalOpen = evals.length > 1 && openEval.has(ek);
+  const tiles = evals.length > 1 && !evalOpen
+    ? items.filter(i => !isSharedForm(i.id)).map(i => tileHtml(i, listName)).join('') + evalFoldHtml(evals, listName)
+    : shown.map(i => tileHtml(i, listName)).join('');
+  const fold = evalOpen ? `<button class="rejfold" onclick="toggleEval('${esc(ek)}')">▴ 收起 P3601C 考評表（${evals.length} 張）</button>` : '';
   return `
   <div class="card${pend && !live ? ' allrej' : ''}">
     <div class="vhead">
@@ -680,7 +766,7 @@ function visitCardHtml(items, listName){
     </div>
     ${pend && pickNote && live ? `<div class="picknote">👉 請挑選：${esc(pickNote)}</div>` : ""}
     ${pend ? codeChipsHtml(items) : ""}
-    ${shown.length ? `<div class="strip">${shown.map(i => tileHtml(i, listName)).join("")}</div>` : ""}
+    ${shown.length ? `<div class="strip">${tiles}</div>` : ""}
     ${fold}
   </div>`;
 }
@@ -802,7 +888,7 @@ function viewerItem(id){ if (viewer.mode === 'history'){ const h = historyRows.f
 function viewerVisitKey(item){ return item.history ? (item.pid + '|' + item.visitNo) : visitKey(item.id); }
 function openViewer(id, mode){
   viewer.mode = mode;
-  viewer.ids = (mode === 'history' ? historyRows : (mode === 'uploaded' ? uploadedItems() : viewablePending(id))).map(x => x.id);
+  viewer.ids = (mode === 'history' ? historyRows : (mode === 'uploaded' ? foldEvals(uploadedItems(), 'uploaded', id) : viewablePending(id))).map(x => x.id);
   viewer.idx = Math.max(0, viewer.ids.indexOf(id));
   viewerEl.classList.add('show');
   renderViewer();
@@ -819,7 +905,10 @@ function renderViewer(){
   document.getElementById('vMeta').textContent = `${vp.pid}　第 ${vp.visitNo} 次　${item.visitDate}`;
   document.getElementById('vPos').textContent = `第 ${viewer.idx + 1} 張，共 ${viewer.ids.length} 張`;
   document.getElementById('vCode').innerHTML = (codeOf(item) ? '掛在 <b style="font-size:20px;color:#fff">' + esc(codeOf(item)) + '</b> ' : '') + (toothOf(item) ? `<span class="tooth" title="Cooper 治療明細上這個代碼申報的牙位">申報牙位 ${esc(toothOf(item))}</span> ` : '') + (item.history ? '' : confBadge(item));
-  document.getElementById('vVia').textContent = viaParts(item.via).text;
+  const group = item.history ? [item] : evalGroup(item, viewer.mode);
+  document.getElementById('vVia').textContent = group.length > 1
+    ? `${(viaParts(item.via).text.match(/「[^」]+」醫師的自我考評表/) || ['自我考評表'])[0]}，共 ${group.length} 張（摺疊成一張：確認／有誤一次套用到全部；要逐張看，在卡片上按「展開」）`
+    : viaParts(item.via).text;
   document.getElementById('vRead').innerHTML = readHtml(item, 'vread');
   document.getElementById('vStatus').innerHTML = statusHtml(item) + `<div style="margin-top:6px">${esc(statusParts(item).rest.join('　'))}</div>`;
   document.getElementById('vSource').textContent = item.source || '';
@@ -851,9 +940,10 @@ function renderViewer(){
   const btns = document.getElementById('vBtns'), keys = document.getElementById('vKeys');
   const k = (keysHtml, what) => `<span class="kk">${keysHtml}</span><span>${what}</span>`;
   if (viewer.mode === 'pending'){
-    const d = decisions[dkey(id)];
-    btns.innerHTML = `<button class="ok ${d==='confirmed'?'active':''}" onclick="viewerDecide('confirmed')">✓ 確認（Enter）</button>
-                      <button class="no ${d==='rejected'?'active':''}" onclick="viewerDecide('rejected')">✕ 有誤（Delete）</button>`;
+    const ds = group.map(g => decisions[dkey(g.id)]), d = ds.every(x => x === ds[0]) ? ds[0] : null;
+    const all = group.length > 1 ? `全部 ${group.length} 張` : '';
+    btns.innerHTML = `<button class="ok ${d==='confirmed'?'active':''}" onclick="viewerDecide('confirmed')">✓ 確認${all}（Enter）</button>
+                      <button class="no ${d==='rejected'?'active':''}" onclick="viewerDecide('rejected')">✕ 有誤${all}（Delete）</button>`;
     const left = pendingItems().filter(i => !decisions[dkey(i.id)]).length;
     keys.innerHTML = k('<kbd>←</kbd><kbd>→</kbd>', '換張') + k('<kbd>Enter</kbd>', '確認') + k('<kbd>Delete</kbd>', '有誤') + k('<kbd>Ctrl</kbd>+<kbd>Z</kbd>', '復原')
       + (multi ? k('<kbd>C</kbd>', '換代碼') : '') + k('<kbd>4</kbd>', '旋轉') + k('<kbd>6</kbd>', '翻轉') + k('<kbd>Z</kbd>', '原尺寸') + k('<kbd>Esc</kbd>', '關閉')
@@ -867,13 +957,15 @@ function renderViewer(){
   const vk = viewerVisitKey(item);
   const same = viewer.ids.map((x, i) => ({ item: viewerItem(x), i })).filter(o => o.item && viewerVisitKey(o.item) === vk);
   document.getElementById('vStrip').innerHTML = `<span class="lbl">這次就診的 ${same.length} 張：</span>` + same.map(o =>
-    `<div class="vthumb ${o.i === viewer.idx ? 'cur' : ''} ${viewer.mode === 'pending' ? decisionClass(o.item.id) : ''}" onclick="viewerGo(${o.i})">${photoOf(o.item) ? `<img src="${photoOf(o.item)}" alt="">` : ''}</div>`).join('');
+    `<div class="vthumb ${o.i === viewer.idx ? 'cur' : ''} ${viewer.mode === 'pending' ? decisionClass(o.item.id) : ''}" onclick="viewerGo(${o.i})">${photoOf(o.item) ? `<img src="${photoOf(o.item)}" alt="">` : ''}${(() => { const n = o.item.history ? 1 : evalGroup(o.item, viewer.mode).length; return n > 1 ? `<span class="stack">${n} 張</span>` : ''; })()}</div>`).join('');
 }
 function viewerGo(i){ viewer.idx = Math.min(Math.max(0, i), viewer.ids.length - 1); renderViewer(); }
 function viewerStep(n){ viewerGo(viewer.idx + n); }
 function viewerDecide(val){
   if (viewer.mode !== 'pending') return;
   const id = viewer.ids[viewer.idx];
+  // A folded 考評表 is all its pages (same-photo checks do not apply to them).
+  for (const g of evalGroup(findItem(id), 'pending')) if (g.id !== id){ remember(g.id); decisions[dkey(g.id)] = val; }
   remember(id);
   decisions[dkey(id)] = val;
   if (val === 'rejected') say('已刪除（變暗，不會上傳）。按錯了按 Ctrl+Z 或「↩ 復原」救回。', 'info');
@@ -1147,7 +1239,7 @@ document.getElementById('setModelsBtn').addEventListener('click', () => settings
 document.getElementById('setTestBtn').addEventListener('click', () => settingsAction('test'));
 document.getElementById('setSaveBtn').addEventListener('click', () => settingsAction('save'));
 
-syncAllSamePhotos(); saveDecisions(decisions);
+defaultConfirmEval(); syncAllSamePhotos(); saveDecisions(decisions);
 draw();
 if (HAS_SERVER) { startPolling(); loadSettings(); startHeartbeat(); }
 else { uploadBtn.disabled = true; say('這是離線檢視，只能看、不能上傳。要上傳請從「健保附件工具」按「開始找片」或「繼續上次的審核」。', 'info'); }

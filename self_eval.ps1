@@ -66,6 +66,26 @@ function Get-SelfEvalFiles([string]$Doctor) {
     return @(Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.Extension -match '^\.(jpg|jpeg)$' } | Sort-Object Name)
 }
 
+# Page order by the numbers in the name, so "x-5" comes before "x-10" (a plain
+# text sort puts "-10" first). Leading "NN_" added by the upload window ignored.
+function Get-NaturalKey([string]$Name) {
+    return [regex]::Replace(($Name -replace '^\d+_', ''), '\d+', { param($m) $m.Value.PadLeft(10, '0') })
+}
+# The page the doctor signed (the form's first page) -- shown for the folded
+# pages on the review page (2026-12-04, the clinic: 「折疊的14張 只要顯示 醫師簽名的
+# 那張就好」). The pages here were scanned as ...-5.jpg ... -18.jpg, -5 being the
+# signed first page, but the upload window sorted them as text and numbered
+# -10 as 01_, so that page is 10_...-5.jpg: take the lowest by the numbers.
+# Names without a page number (after the "NN_"): the first page in folder order
+# (the clinic, same day: 「如果沒有api key無法辨識哪一張 就預設為第一張」). Read from
+# the names only; no AI.
+function Get-SelfEvalCoverName($Files) {
+    $Files = @($Files)
+    if (-not $Files.Count) { return }
+    if (@($Files | Where-Object { ($_.Name -replace '^\d+_', '') -notmatch '\d' }).Count) { return $Files[0].Name }
+    return (@($Files | Sort-Object { Get-NaturalKey $_.Name }) | Select-Object -First 1).Name
+}
+
 function Find-SelfEvalAttachments {
     # LookbackDays (2026-12-02): also go back this many days before StartDate for
     # P3601C visits whose pages never went in -- a run made before Cooper's upload
@@ -156,13 +176,14 @@ function Find-SelfEvalAttachments {
         if ($todo.Count -eq 0) { $done++; continue }
         if ($todo.Count -eq $files.Count -and $haveSize -and @($haveSize | Where-Object { [int]$sizeVisits[$_] -ge 3 }).Count -ge $files.Count - 1) { $done++; $older++; continue }
         if ($isEarly) { $late++ }
+        $cover = Get-SelfEvalCoverName $files
         $i = 0
         foreach ($f in $files) {
             $i++
             if ($todo -notcontains $f) { continue }
             [void]$found.Add([pscustomobject]@{
                 Id = "$baseId$i"; Name = $name; VisitDate = $display; Code = $script:SelfEvalCode; DocType = 'self_eval'
-                Via = "「$doctor」醫師的自我考評表（第 $i／$($files.Count) 張）"
+                Via = "「$doctor」醫師的自我考評表（第 $i／$($files.Count) 張$(if ($f.Name -eq $cover) { '，醫師簽名頁' })）"
                 Confidence = 'high'; Source = $f.FullName; PhotoPath = $f.FullName
                 Status = "P3601C 申報：附上看診醫師的自我考評表$(if ($isEarly) { '（補附：之前找片時這次就診還沒進 Cooper 上傳清單）' })"
                 IdentityVerified = $true
