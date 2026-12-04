@@ -66,6 +66,15 @@
   #writeBtn{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:700;padding:9px 18px;font-size:16px}
   #writeBtn:hover{background:#6d28d9} #writeBtn.live{background:#b91c1c;border-color:#b91c1c}
   kbd{font-family:inherit;font-size:12px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:4px;padding:0 5px}
+  #ask{position:fixed;inset:0;background:rgba(15,23,42,.55);display:none;align-items:center;justify-content:center;z-index:20}
+  #ask .box{background:#fff;border-radius:12px;padding:22px 26px;max-width:520px;box-shadow:0 20px 50px rgba(0,0,0,.35)}
+  #ask h2{margin:0 0 8px;font-size:19px} #ask p{margin:0 0 16px;color:var(--muted);line-height:1.6}
+  #ask .btns{display:flex;gap:10px;flex-wrap:wrap} #ask button{padding:9px 16px;font-size:15px}
+  #askYes{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:700} #askYes.live{background:#b91c1c;border-color:#b91c1c}
+  button kbd{margin-left:6px;background:rgba(255,255,255,.25);border-color:rgba(255,255,255,.5);color:inherit}
+  #actions button kbd,#ask button:not(#askYes) kbd{background:#f1f5f9;border-color:#cbd5e1}
+  #keys{color:var(--muted);font-size:13px;line-height:2;border-top:1px solid var(--line);padding-top:8px}
+  #keys b{color:var(--ink);font-weight:400}
   #toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);padding:9px 18px;border-radius:8px;background:#1f2937;color:#fff;display:none;max-width:80%;z-index:9}
   #toast.bad{background:#b91c1c}
 </style>
@@ -87,12 +96,16 @@
       <span>亮度</span><input type="range" id="bri" min="40" max="250" value="100">
       <span>對比</span><input type="range" id="con" min="40" max="300" value="100">
       <button id="inv">反白</button><button id="fit">還原</button>
-      <span style="color:#94a3b8">滾輪放大縮小、拖曳移動、← → 換張</span>
+      <span style="color:#94a3b8">滾輪放大縮小、拖曳移動、↑ ↓ 換張</span>
     </div>
     <div id="thumbs"></div>
   </div>
   <div id="form"><div class="empty">選醫師之後，左邊會列出還沒填 X 光 finding 的病人，一天一組。<br>點一位病人：左邊看 X 光片，這裡填範本。</div></div>
 </main>
+<div id="ask"><div class="box">
+  <h2 id="askTitle"></h2><p id="askText"></p>
+  <div class="btns"><button id="askYes"></button><button id="askNo">不寫入，直接換<kbd>N</kbd></button><button id="askStay">留在這一位<kbd>Esc</kbd></button></div>
+</div></div>
 <div id="toast"></div>
 <script>
 /*__FINDING_API__*/
@@ -140,7 +153,7 @@ function drawList(){
     html += `<button class="pt ${cur && cur.id === r.id ? 'cur' : ''} ${done.has(r.id) ? 'done' : ''}" data-id="${r.id}"><span class="nm">${esc(r.name || r.pid)}</span><span class="cd">${r.sign ? `<b style="color:var(--bad)">${esc(r.sign)}</b> ` : ''}${esc(r.code)}${r.tooth ? ' ' + esc(r.tooth) : ''}</span></button>`;
   }
   $('list').innerHTML = html;
-  for (const b of $('list').querySelectorAll('.pt')) b.onclick = () => select(b.dataset.id);
+  for (const b of $('list').querySelectorAll('.pt')) b.onclick = () => leave(b.dataset.id);
   const c = $('list').querySelector('.pt.cur'); if (c) c.scrollIntoView({ block: 'nearest' });
 }
 
@@ -209,32 +222,69 @@ function drawForm(){
   $('form').innerHTML = `
     <div id="top"><div style="flex:1;min-width:0"><div id="who">${esc(r.name || '')}<small>${esc(r.pid)}</small></div>
     <div id="meta">${esc(r.date)}${r.today ? '（今天）' : ''}　·　${esc(r.doctor)} 醫師<br>${esc(r.code)} ${esc(r.codeName)}${r.tooth ? '　牙位 ' + esc(r.tooth) : ''}</div></div>
-    <button id="writeBtn" class="${live ? 'live' : ''}" ${isDone || r.sign ? 'disabled' : ''}>${live ? '寫入 Cooper' : '寫入（練習）'}</button></div>
+    <button id="writeBtn" class="${live ? 'live' : ''}" ${isDone || r.sign ? 'disabled' : ''} title="游標不在輸入框裡時按 X；在輸入框裡按 Ctrl+Enter">${live ? '寫入 Cooper' : '寫入（練習）'}<kbd>X</kbd></button></div>
     ${notes.join('')}
     <div id="fields">${fields}</div>
     <div><h4>其他補充（會加在最後面，可以不填）</h4><textarea id="extra" rows="2" ${isDone ? 'disabled' : ''}>${esc(d.extra)}</textarea></div>
     <div><h4>會寫進 Cooper「檢查項目及結果」的內容</h4><pre id="preview"></pre></div>
     <div id="actions">
+      <button id="prevBtn">◂ 上一位<kbd>←</kbd></button>
+      <button id="nextBtn">下一位 ▸<kbd>→</kbd></button>
       <button id="copyBtn">複製文字</button>
-      <button id="nextBtn">下一位 ▸</button>
     </div>
-    <div style="color:var(--muted);font-size:13px"><kbd>Tab</kbd> 下一格　<kbd>Ctrl</kbd>+<kbd>Enter</kbd> 寫入並跳下一位　<kbd>PageDown</kbd>／<kbd>PageUp</kbd> 下一位／上一位</div>`;
+    <div id="keys">
+      <kbd>←</kbd> <kbd>→</kbd> <b>上一位／下一位病人</b>（游標在輸入框裡時，要移到文字最前面／最後面再按才會換）<br>
+      <kbd>X</kbd> <b>寫入</b>（游標不在輸入框裡時）　<kbd>Ctrl</kbd>+<kbd>Enter</kbd> <b>寫入</b>（任何時候）<br>
+      有填、還沒寫入就換病人：會先問，按 <kbd>Enter</kbd> <b>寫入再換</b>、<kbd>N</kbd> <b>不寫入</b>、<kbd>Esc</kbd> <b>留下</b><br>
+      <kbd>Tab</kbd> <b>下一格</b>　<kbd>↑</kbd> <kbd>↓</kbd> <b>換 X 光片</b>　<kbd>PageUp</kbd> <kbd>PageDown</kbd> <b>上一位／下一位</b>
+    </div></div>`;
   for (const el of $('fields').querySelectorAll('input[type=text]')) el.oninput = () => { d.values[el.dataset.i] = el.value; drawPreview(); };
   for (const el of $('fields').querySelectorAll('input[type=checkbox]')) el.onchange = () => { (d.checks[el.dataset.i] = d.checks[el.dataset.i] || [])[el.dataset.k] = el.checked; el.parentElement.classList.toggle('on', el.checked); drawPreview(); };
   $('extra').oninput = () => { d.extra = $('extra').value; drawPreview(); };
-  $('writeBtn').onclick = write; $('nextBtn').onclick = () => step(1);
+  $('writeBtn').onclick = () => write(); $('nextBtn').onclick = () => move(1); $('prevBtn').onclick = () => move(-1);
   $('copyBtn').onclick = async () => { try { await navigator.clipboard.writeText(compose(cur)); toast('已複製，可以貼到 Cooper。'); } catch (e) { toast('複製失敗：' + e.message, true); } };
   drawPreview();
   const first = $('fields').querySelector('input[type=text]:not([disabled])'); if (first) first.focus();
 }
 function drawPreview(){ $('preview').textContent = compose(cur); }
+// After a write: the next patient still to do (wraps round).
 function step(n){
   const list = mine(); if (!list.length) return;
   let i = list.findIndex(r => cur && r.id === cur.id);
   for (let k = 0; k < list.length; k++) { i = (i + n + list.length) % list.length; if (!done.has(list[i].id) || k === list.length - 1) break; }
   select(list[i].id);
 }
-async function write(){
+// ← → : the patient just before / after this one in the list (2026-12-04, the clinic:
+// 「鍵盤右邊箭頭可以跳下一個病例 左箭頭上一個病例」).
+function move(n){
+  const list = mine(); if (!list.length) return;
+  const i = list.findIndex(r => cur && r.id === cur.id) + n;
+  if (i < 0) { toast('已經是第一位。'); return; }
+  if (i >= list.length) { toast('已經是最後一位。'); return; }
+  leave(list[i].id);
+}
+// Going to another patient with something filled in and not written: ask first
+// (「若還沒寫入就按到下一個病例 要提示是否要寫入病例 然後按ENTER就直接寫入」).
+let asking = null;
+function leave(toId){
+  const r = cur;
+  if (r && toId !== r.id && !done.has(r.id) && !r.sign && hasInput(r)) {
+    asking = toId;
+    $('askTitle').textContent = `${r.name || r.pid} 的 finding 還沒寫入`;
+    $('askText').textContent = live ? '要先寫進 Cooper 再換病人嗎？' : '要先寫入（練習模式，不會動到 Cooper）再換病人嗎？';
+    $('askYes').innerHTML = (live ? '寫入 Cooper，再換' : '寫入（練習），再換') + '<kbd>Enter</kbd>';
+    $('askYes').className = live ? 'live' : '';
+    $('ask').style.display = 'flex'; $('askYes').focus();
+    return;
+  }
+  select(toId);
+}
+function closeAsk(){ asking = null; $('ask').style.display = 'none'; }
+$('askYes').onclick = () => { const to = asking; closeAsk(); write(to); };
+$('askNo').onclick = () => { const to = asking; closeAsk(); select(to); };
+$('askStay').onclick = () => { closeAsk(); const f = $('fields') && $('fields').querySelector('input[type=text]:not([disabled])'); if (f) f.focus(); };
+// thenId: where to go after the write (the patient the doctor was heading for); else the next one still to do.
+async function write(thenId){
   const r = cur; if (!r || done.has(r.id) || r.sign) return;
   if (!hasInput(r)) { toast('還沒有填任何內容。', true); return; }
   const btn = $('writeBtn'); btn.disabled = true; btn.textContent = '寫入中…';
@@ -243,10 +293,9 @@ async function write(){
     done.add(r.id);
     toast(live ? `已寫入 Cooper：${r.name || r.pid}` : `練習寫入完成（Cooper 沒有變）：${r.name || r.pid}`);
     const left = mine().filter(x => !done.has(x.id));
-    if (left.length) step(1); else { drawList(); drawForm(); }
-  } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = live ? '寫入 Cooper' : '寫入（練習）'; }
+    if (thenId) select(thenId); else if (left.length) step(1); else { drawList(); drawForm(); }
+  } catch (e) { toast(e.message, true); drawForm(); }
 }
-
 // ---- mode ----
 function setMode(){
   $('mode').className = 'mode ' + (live ? 'live' : 'practice');
@@ -309,11 +358,33 @@ $('fit').onclick = () => { $('bri').value = 100; $('con').value = 100; view.inv 
 window.addEventListener('resize', fitFilm);
 
 window.addEventListener('keydown', e => {
+  if (e.isComposing) return;
+  if (asking) {    // the question is up: only its three answers
+    if (e.key === 'Enter') { e.preventDefault(); $('askYes').onclick(); }
+    else if (e.key === 'Escape') { e.preventDefault(); $('askStay').onclick(); }
+    else if (e.code === 'KeyN') { e.preventDefault(); $('askNo').onclick(); }
+    else if (e.key !== 'Tab') e.preventDefault();
+    return;
+  }
   if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); write(); return; }
-  if (e.key === 'PageDown') { e.preventDefault(); step(1); return; }
-  if (e.key === 'PageUp') { e.preventDefault(); step(-1); return; }
-  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.type !== 'checkbox';
-  if (!typing && films.length > 1 && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { filmIdx = (filmIdx + (e.key === 'ArrowRight' ? 1 : -1) + films.length) % films.length; showFilm(); }
+  if (e.key === 'PageDown') { e.preventDefault(); move(1); return; }
+  if (e.key === 'PageUp') { e.preventDefault(); move(-1); return; }
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  const a = document.activeElement;
+  const box = a && ((a.tagName === 'INPUT' && (a.type === 'text' || a.type === 'date')) || a.tagName === 'TEXTAREA' || a.tagName === 'SELECT');
+  const text = a && ((a.tagName === 'INPUT' && a.type === 'text') || a.tagName === 'TEXTAREA');
+  // X writes, unless the cursor is where an "x" may be typed.
+  if (e.code === 'KeyX' && !box) { e.preventDefault(); write(); return; }
+  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+    const right = e.key === 'ArrowRight';
+    if (box && !text) return;                       // date and doctor boxes keep their own arrows
+    // In a text box the arrow first moves the cursor; at the end (start) of the text it changes patient.
+    if (text && !(a.selectionStart === a.selectionEnd && a.selectionStart === (right ? a.value.length : 0))) return;
+    e.preventDefault(); move(right ? 1 : -1); return;
+  }
+  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && films.length > 1 && !(a && (a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || (a.tagName === 'INPUT' && a.type === 'date')))) {
+    e.preventDefault(); filmIdx = (filmIdx + (e.key === 'ArrowDown' ? 1 : -1) + films.length) % films.length; showFilm();
+  }
 });
 $('doctor').onchange = () => { localStorage.setItem('finding_doctor', $('doctor').value); cur = null; drawList(); const l = mine().filter(r => !done.has(r.id)); if (l.length) select(l[0].id); };
 $('reload').onclick = () => loadList(cur && cur.id);
