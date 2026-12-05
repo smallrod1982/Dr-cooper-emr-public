@@ -97,6 +97,13 @@ function Get-PeriapicalFilmReadingCached {
         $c = $script:FilmCache[$key]
         return [pscustomobject]@{ Stage = $c.Stage; ToothNumber = $c.ToothNumber; Confidence = $c.Confidence; Note = $c.Note }
     }
+    # The same film exported again at another size (the 2026-12-05 high-quality export): its reading still holds.
+    $same = @($script:FilmCache.Keys | Where-Object { $_.StartsWith(('{0}\{1}|' -f $f.Directory.Name, $f.Name).ToLower()) }) | Select-Object -First 1
+    if ($same) {
+        $script:FilmCacheHits++
+        $c = $script:FilmCache[$same]
+        return [pscustomobject]@{ Stage = $c.Stage; ToothNumber = $c.ToothNumber; Confidence = $c.Confidence; Note = $c.Note }
+    }
     $r = Get-PeriapicalFilmReading -ImagePath $ImagePath
     if ($r.NoAi) { $script:FilmNoAi++; return $r }    # not remembered: read it once a key is entered
     $script:FilmAiCalls++

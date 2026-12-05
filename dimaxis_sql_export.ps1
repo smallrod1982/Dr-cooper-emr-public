@@ -146,6 +146,19 @@ WHERE PATIENTNUMBER = '$safePid'
 
 # Writes the given IA_IMAGE_INFO rows (ImageNumber, ImageType, RotAngle,
 # MirrorVert, MirrorHorz) as JPEG files; returns their paths.
+# When this PC started exporting films the new way: written to xray_staging\.dimaxis_hq_since the
+# first time it is asked for. A staged film older than that was made the old way.
+$script:DimaxisHqSince = $null
+function Get-DimaxisHqSince {
+    if ($script:DimaxisHqSince) { return $script:DimaxisHqSince }
+    $dir = Join-Path $PSScriptRoot 'xray_staging'; $f = Join-Path $dir '.dimaxis_hq_since'
+    $t = [datetime]::MinValue
+    if ((Test-Path -LiteralPath $f) -and [datetime]::TryParse(([IO.File]::ReadAllText($f)).Trim(), [ref]$t)) { $script:DimaxisHqSince = $t; return $t }
+    $t = Get-Date
+    try { if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }; [IO.File]::WriteAllText($f, $t.ToString('o')) } catch {}
+    $script:DimaxisHqSince = $t; return $t
+}
+
 function Export-DimaxisImageRows {
     param([System.Data.Odbc.OdbcConnection]$Conn, [string]$PatientID, $Rows, [string]$OutDir, [string]$NamePrefix)
     $safePid = $PatientID -replace "'", ""
@@ -160,8 +173,10 @@ function Export-DimaxisImageRows {
 
         # Exported on an earlier run: a film does not change once taken, so
         # fetching and converting it again only costs time (the same visits
-        # come round every day until their images are uploaded).
-        if ([IO.File]::Exists($outFile) -and (New-Object IO.FileInfo($outFile)).Length -gt 0) { $exportedFiles += $outFile; continue }
+        # come round every day until their images are uploaded). Except a film
+        # exported the old, rough way (before this PC got the 2026-12-05
+        # version, Get-DimaxisHqSince): that one is made again.
+        if ([IO.File]::Exists($outFile) -and (New-Object IO.FileInfo($outFile)).Length -gt 0 -and (New-Object IO.FileInfo($outFile)).LastWriteTime -ge (Get-DimaxisHqSince)) { $exportedFiles += $outFile; continue }
 
         $dataCmd = $Conn.CreateCommand()
         $dataCmd.CommandText = "SELECT IMAGEDATA FROM IA_IMAGE_DATA WHERE PATIENTNUMBER = '$safePid' AND IMAGENUMBER = $($m2.ImageNumber)"
@@ -169,10 +184,15 @@ function Export-DimaxisImageRows {
         if ($dataRdr.Read()) {
             $bytes = $dataRdr["IMAGEDATA"]
             $dataRdr.Close()
-            if (Convert-DimaxisImageBytes -SourceBytes $bytes -OutFile $outFile `
-                    -RotAngle $m2.RotAngle -MirrorVert $m2.MirrorVert -MirrorHorz $m2.MirrorHorz) {
-                $exportedFiles += $outFile
-            }
+            # 2026-12-05 (the clinic: 「之前找過的根尖片可以重找嗎？我要高解析度的」): the film as Dimaxis
+            # shows it, at its own size, as a high-quality JPEG (Convert-DimaxisImageBytesHq below).
+            # Until then: ffmpeg's default quality, a median of 27 KB per film in Cooper, where the
+            # films the assistants exported from Dimaxis by hand are about 124 KB. If the new way
+            # fails for a film, the old one still gives a picture.
+            $ok = $false
+            try { $ok = Convert-DimaxisImageBytesHq -SourceBytes $bytes -OutFile $outFile -RotAngle $m2.RotAngle -MirrorVert $m2.MirrorVert -MirrorHorz $m2.MirrorHorz -Steps (Get-DimaxisDisplaySteps $Conn $safePid $m2.ImageNumber) -Upscale 1 } catch { $ok = $false }
+            if (-not $ok) { $ok = Convert-DimaxisImageBytes -SourceBytes $bytes -OutFile $outFile -RotAngle $m2.RotAngle -MirrorVert $m2.MirrorVert -MirrorHorz $m2.MirrorHorz }
+            if ($ok) { $exportedFiles += $outFile }
         } else {
             $dataRdr.Close()
         }
@@ -299,8 +319,21 @@ function ConvertFrom-DimaxisVersionData([byte[]]$Data) {
     return @{ Low = [int]$low; High = [int]$high; Gamma = [double]$gamma; Sharpen = [double]$sharpen }
 }
 
+# The newest display steps stored for a film, or $null (the converter then uses what nearly every film has).
+function Get-DimaxisDisplaySteps([System.Data.Odbc.OdbcConnection]$Conn, [string]$SafePid, $ImageNumber) {
+    $steps = $null
+    try {
+        $vc = $Conn.CreateCommand(); $vc.CommandText = "SELECT IMAGEVERSION, VERSIONDATA FROM IA_IMAGE_VERSION WHERE PATIENTNUMBER = '$SafePid' AND IMAGENUMBER = $ImageNumber"
+        $vr = $vc.ExecuteReader(); $best = -1
+        try { while ($vr.Read()) { $ver = [int]$vr.GetValue(0); if ($ver -gt $best) { $x = ConvertFrom-DimaxisVersionData ([byte[]]$vr.GetValue(1)); if ($x) { $steps = $x; $best = $ver } } } } finally { $vr.Close() }
+    } catch { $steps = $null }
+    return $steps
+}
+
 function Convert-DimaxisImageBytesHq {
-    param([byte[]]$SourceBytes, [string]$OutFile, [int]$RotAngle = 0, [bool]$MirrorVert = $false, [bool]$MirrorHorz = $false, $Steps)
+    # Upscale 2: for looking at on a screen (the finding page). 1: the film at its own size (attachments).
+    # A .jpg OutFile is written as a high-quality JPEG, anything else as PNG.
+    param([byte[]]$SourceBytes, [string]$OutFile, [int]$RotAngle = 0, [bool]$MirrorVert = $false, [bool]$MirrorHorz = $false, $Steps, [int]$Upscale = 2)
     if (-not (Test-Path $script:FfmpegPath)) { if (-not (Install-BundledFfmpeg)) { throw "找不到 ffmpeg.exe，預期位置：$script:FfmpegPath" } }
     Add-Type -AssemblyName PresentationCore, WindowsBase
     $filters = @()
@@ -328,10 +361,15 @@ function Convert-DimaxisImageBytesHq {
         $o = [IO.File]::Create($tmp8); try { $enc.Save($o) } finally { $o.Close() }
         $post = @()
         if ($sharp -gt 0) { $post += ('unsharp=3:3:{0}' -f $sharp.ToString([Globalization.CultureInfo]::InvariantCulture)) }
-        if ([Math]::Max($w, $h) -le 1600) { $post += 'scale=iw*2:ih*2:flags=lanczos' }                          # small plates only; a pano is big already
+        if ($Upscale -gt 1 -and [Math]::Max($w, $h) -le 1600) { $post += "scale=iw*${Upscale}:ih*${Upscale}:flags=lanczos" }    # small plates only; a pano is big already
         $outDir = Split-Path $OutFile -Parent; if (-not (Test-Path $outDir)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null }
         if (Test-Path $OutFile) { Remove-Item $OutFile -Force }
-        if ($post.Count) { & $script:FfmpegPath -y -v error -i $tmp8 -vf ($post -join ',') -pix_fmt gray -update 1 $OutFile 2>&1 | Out-Null } else { Copy-Item -LiteralPath $tmp8 -Destination $OutFile }
+        if ($OutFile -match '\.jpe?g$') {
+            # -q:v 2: the film's grain survives (ffmpeg's default quality, used until 2026-12-05, left blocks).
+            $vfArg = @(); if ($post.Count) { $vfArg = @('-vf', ($post -join ',')) }
+            & $script:FfmpegPath -y -v error -i $tmp8 @vfArg -q:v 2 -update 1 $OutFile 2>&1 | Out-Null
+        }
+        elseif ($post.Count) { & $script:FfmpegPath -y -v error -i $tmp8 -vf ($post -join ',') -pix_fmt gray -update 1 $OutFile 2>&1 | Out-Null } else { Copy-Item -LiteralPath $tmp8 -Destination $OutFile }
         return (Test-Path $OutFile) -and ((Get-Item $OutFile).Length -gt 0)
     } finally {
         $ErrorActionPreference = $eap
@@ -356,12 +394,7 @@ function Export-VisitXraysHq {
         $base = if ($NamePrefix) { $NamePrefix } else { $PatientID.TrimStart('0') }
         $outFile = Join-Path $OutDir ("{0}_{1}_{2}.png" -f $base, $tag, $r.N)
         if ([IO.File]::Exists($outFile) -and (New-Object IO.FileInfo($outFile)).Length -gt 0) { $files += $outFile; continue }
-        $steps = $null
-        try {
-            $vc = $Conn.CreateCommand(); $vc.CommandText = "SELECT IMAGEVERSION, VERSIONDATA FROM IA_IMAGE_VERSION WHERE PATIENTNUMBER = '$safePid' AND IMAGENUMBER = $($r.N)"
-            $vr = $vc.ExecuteReader(); $best = -1
-            try { while ($vr.Read()) { $ver = [int]$vr.GetValue(0); if ($ver -gt $best) { $s = ConvertFrom-DimaxisVersionData ([byte[]]$vr.GetValue(1)); if ($s) { $steps = $s; $best = $ver } } } } finally { $vr.Close() }
-        } catch { $steps = $null }
+        $steps = Get-DimaxisDisplaySteps $Conn $safePid $r.N
         $dc = $Conn.CreateCommand(); $dc.CommandText = "SELECT IMAGEDATA FROM IA_IMAGE_DATA WHERE PATIENTNUMBER = '$safePid' AND IMAGENUMBER = $($r.N)"
         $dr = $dc.ExecuteReader(); $bytes = $null
         try { if ($dr.Read()) { $bytes = [byte[]]$dr['IMAGEDATA'] } } finally { $dr.Close() }

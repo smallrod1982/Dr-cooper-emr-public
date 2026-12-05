@@ -264,6 +264,8 @@
   /* 2026-11-29: tiles marked 有誤 fold into one line; a card with nothing else is one slim row */
   .rejfold{margin-top:10px;font-size:13px;font-weight:600;color:var(--muted);background:transparent;border:1px dashed var(--border);border-radius:8px;padding:6px 12px}
   .rejfold:hover{color:var(--text);border-style:solid}
+  /* the same 「收起考評表」 at the top of the card, beside the count (2026-12-05, the clinic: 「考評表點到會展開 如何再次摺疊？」 -- the one below the 14 pages was out of sight) */
+  .rejfold.foldtop{margin:0 0 0 10px;padding:3px 12px;color:var(--text);border-style:solid;vertical-align:middle}
   .card.allrej{padding:10px 18px;opacity:.8}
   .card.allrej .vhead{margin-bottom:0}
   .card.allrej .name{font-size:15px}
@@ -761,7 +763,7 @@ function visitCardHtml(items, listName){
   return `
   <div class="card${pend && !live ? ' allrej' : ''}">
     <div class="vhead">
-      <div><span class="name">${esc(first.name)}</span><span class="pid">${vp.pid}　第 ${vp.visitNo} 次　${esc(first.visitDate)}</span> <span class="count ${pend ? (notSeen ? 'c-warn' : (live ? 'c-good' : '')) : ''}">${countText}</span></div>
+      <div><span class="name">${esc(first.name)}</span><span class="pid">${vp.pid}　第 ${vp.visitNo} 次　${esc(first.visitDate)}</span> <span class="count ${pend ? (notSeen ? 'c-warn' : (live ? 'c-good' : '')) : ''}">${countText}</span>${evalOpen ? ` <button class="rejfold foldtop" onclick="toggleEval('${esc(ek)}')">▴ 收起考評表（${evals.length} 張）</button>` : ''}</div>
       ${pend ? pickHtml(vp.pid, vp.visitNo) : ""}
     </div>
     ${pend && pickNote && live ? `<div class="picknote">👉 請挑選：${esc(pickNote)}</div>` : ""}
