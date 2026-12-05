@@ -16,7 +16,7 @@
 # writing on (kept in attachment_settings.json as findingWriteLive, per PC).
 #
 # Films: the visit day's films from Dimaxis (periapicals, bitewings, Dimaxis
-# panos) and, for the pano codes, EzDent-i's pano of that day (an older one,
+# panos; as PNG with Dimaxis's own display steps, see Export-VisitXraysHq) and, for the pano codes, EzDent-i's pano of that day (an older one,
 # with its date shown, when that day has none); if neither has anything, the
 # images already attached to the visit in Cooper. Kept in xray_staging\finding_films.
 
@@ -88,7 +88,8 @@ function Get-VisitFilms($r) {
                     if (((Get-Date) - $script:DxFailedAt).TotalSeconds -lt 60) { throw $script:DxError }
                     try { $script:DxConn = Connect-DimaxisSolidDb } catch { $script:DxFailedAt = Get-Date; $script:DxError = "連不到 Dimaxis 的資料庫（一分鐘後可再試）：$($_.Exception.Message)"; throw $script:DxError }
                 }
-                foreach ($f in @(Export-VisitXraysSql -Conn $script:DxConn -PatientID $r.Pid -VisitDateYmd $ymd -OutDir $filmDir -NamePrefix $vkey)) {
+                # PNG, with Dimaxis's own display steps (Export-VisitXraysHq): the JPEGs made for attaching are too rough to read a film from.
+                foreach ($f in @(Export-VisitXraysHq -Conn $script:DxConn -PatientID $r.Pid -VisitDateYmd $ymd -OutDir $filmDir -NamePrefix $vkey)) {
                     [void]$films.Add([ordered]@{ file = [IO.Path]::GetFileName($f); kind = $(if ($f -match '_PAN_') { '環口片' } else { '根尖片／咬翼片' }); date = $r.Date; source = 'Dimaxis' })
                 }
                 break
@@ -190,10 +191,10 @@ while ($listener.IsListening) {
         } elseif ($path -eq '/api/film') {
             if ($q['t'] -ne $token) { Send-Json $ctx 403 @{ error = 'token' }; continue }
             $name = [string]$q['f']
-            if ($name -notmatch '^[A-Za-z0-9_]+\.jpg$') { Send-Json $ctx 400 @{ error = 'name' }; continue }
+            if ($name -notmatch '^[A-Za-z0-9_]+\.(jpg|png)$') { Send-Json $ctx 400 @{ error = 'name' }; continue }
             $f = Join-Path $filmDir $name
             if (-not (Test-Path -LiteralPath $f)) { Send-Json $ctx 404 @{ error = 'not found' }; continue }
-            Send-Bytes $ctx 200 'image/jpeg' ([IO.File]::ReadAllBytes($f))
+            Send-Bytes $ctx 200 $(if ($name -like '*.png') { 'image/png' } else { 'image/jpeg' }) ([IO.File]::ReadAllBytes($f))
         } elseif ($path -eq '/api/write' -and $isPost) {
             $body = Read-Body $req
             $r = $script:Rows[[string]$body.id]

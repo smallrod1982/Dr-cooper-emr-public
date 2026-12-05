@@ -41,6 +41,14 @@
   #tools{display:flex;align-items:center;gap:10px;padding:6px 10px;background:#1e293b;font-size:13px;flex-wrap:wrap}
   #tools input[type=range]{width:110px} #tools button{background:#334155;color:#e2e8f0;border-color:#475569;padding:3px 9px}
   #thumbs{display:flex;gap:6px;padding:6px 10px;background:#1e293b;overflow-x:auto;min-height:74px}
+  /* all the films side by side (periapical codes): click one to take it out of view */
+  #grid{position:absolute;inset:0;display:grid;gap:6px;padding:30px 6px 6px}
+  #grid .tile{position:relative;min-width:0;min-height:0;display:flex;align-items:center;justify-content:center;cursor:pointer;overflow:hidden;border-radius:4px}
+  #grid .tile img{position:static;left:auto;top:auto;max-width:100%;max-height:100%;object-fit:contain;transform:none}
+  #grid .tile .x{position:absolute;right:6px;top:6px;background:rgba(15,23,42,.8);color:#fff;font-size:13px;padding:2px 8px;border-radius:999px;display:none}
+  #grid .tile:hover{outline:2px solid #a78bfa} #grid .tile:hover .x{display:block}
+  #stage.grid{cursor:default}
+  #thumbs img.off{opacity:.25;filter:grayscale(1)}
   #thumbs img{height:60px;border:2px solid transparent;border-radius:4px;cursor:pointer;opacity:.7} #thumbs img.cur{border-color:#a78bfa;opacity:1}
   #form{overflow:auto;background:#fff;border-left:1px solid var(--line);padding:14px 16px;display:flex;flex-direction:column;gap:10px}
   /* 2026-12-04, the clinic: 「寫入 COOPER幫我移到紅圈這裡」 -- top right, beside the name; stays in view when the form scrolls */
@@ -95,8 +103,8 @@
     <div id="tools">
       <span>亮度</span><input type="range" id="bri" min="40" max="250" value="100">
       <span>對比</span><input type="range" id="con" min="40" max="300" value="100">
-      <button id="inv">反白</button><button id="fit">還原</button>
-      <span style="color:#94a3b8">滾輪放大縮小、拖曳移動、↑ ↓ 換張</span>
+      <button id="inv">反白</button><button id="fit">還原</button><button id="gridBtn" style="display:none"></button>
+      <span style="color:#94a3b8">一次看一張時：滾輪放大縮小、拖曳移動、↑ ↓ 換張</span>
     </div>
     <div id="thumbs"></div>
   </div>
@@ -112,6 +120,12 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let rows = [], live = false, cur = null, films = [], filmIdx = 0;
+// Periapical codes open with every film of the day side by side; a click takes one out of view
+// (2026-12-05, the clinic: 「34001C，預設一次全部顯示在上方的大圖，可以透過滑鼠點掉不要看的」).
+let grid = false; const hidden = new Set();
+const GRID_CODES = /^(34001C|012721|012722)$/;
+const shown = () => films.map((f, i) => i).filter(i => !hidden.has(i));
+const gridOn = () => grid && shown().length > 1;
 const done = new Set(), drafts = {};
 // What was written for a patient here; they can change it and write again, which replaces it
 // (2026-12-04, the clinic: 「寫入過 如果再按一次寫入 可以覆蓋過去 不用提示已寫入」).
@@ -326,7 +340,7 @@ $('modeBtn').onclick = async () => {
 
 // ---- films ----
 async function loadFilms(r){
-  films = []; filmIdx = 0; $('thumbs').innerHTML = ''; showFilm();
+  films = []; filmIdx = 0; grid = false; hidden.clear(); $('thumbs').innerHTML = ''; showFilm();
   $('stageMsg').textContent = '找 X 光片中…'; $('stageMsg').style.display = 'flex';
   try {
     const d = await api(`/api/films?t=${FINDING_API.token}&id=${r.id}`);
@@ -334,44 +348,72 @@ async function loadFilms(r){
     films = d.films || [];
     if (!films.length) { $('stageMsg').textContent = '找不到這次就診的 X 光片。' + ((d.notes || []).length ? '\n' + d.notes.join('\n') : ''); return; }
     $('thumbs').innerHTML = films.map((f, i) => `<img data-i="${i}" src="/api/film?t=${FINDING_API.token}&f=${encodeURIComponent(f.file)}" title="${esc(f.kind)} ${esc(f.date)}">`).join('');
-    for (const t of $('thumbs').querySelectorAll('img')) t.onclick = () => { filmIdx = +t.dataset.i; showFilm(); };
+    // A thumbnail: side by side, it puts a film back or takes it out; one at a time, it shows that film.
+    for (const t of $('thumbs').querySelectorAll('img')) t.onclick = () => { const i = +t.dataset.i; if (grid) { if (hidden.has(i)) hidden.delete(i); else if (shown().length > 1) hidden.add(i); } else filmIdx = i; showFilm(); };
+    grid = GRID_CODES.test(r.code) && films.length > 1;
     // Open on the kind of film the code is about.
     const pano = /34004C|012711/.test(r.code); const k = films.findIndex(f => (f.kind === '環口片') === pano); filmIdx = k < 0 ? 0 : k;
     showFilm();
   } catch (e) { if (cur && cur.id === r.id) $('stageMsg').textContent = e.message; }
 }
 function showFilm(){
-  const stage = $('stage'); const old = stage.querySelector('img'); if (old) old.remove();
+  const stage = $('stage'); const og = $('grid'); if (og) og.remove();
+  const old = stage.querySelector('img'); if (old) old.remove();
+  const vis = shown();
+  if (grid && vis.length === 1) filmIdx = vis[0];          // one left: that one, large
+  const on = gridOn(); stage.classList.toggle('grid', on);
+  for (const t of $('thumbs').querySelectorAll('img')) { const i = +t.dataset.i; t.classList.toggle('cur', on ? !hidden.has(i) : i === filmIdx); t.classList.toggle('off', grid && hidden.has(i)); }
+  const gb = $('gridBtn'); gb.style.display = films.length > 1 ? '' : 'none'; gb.textContent = grid ? '一次看一張' : '全部並排';
   const f = films[filmIdx]; $('filmInfo').style.display = f ? 'block' : 'none';
-  for (const t of $('thumbs').querySelectorAll('img')) t.classList.toggle('cur', +t.dataset.i === filmIdx);
   if (!f) return;
   $('stageMsg').style.display = 'none';
+  if (on) {
+    $('filmInfo').className = '';
+    $('filmInfo').textContent = `並排 ${vis.length}／${films.length} 張　點片子：不看那一張　點下面的縮圖：加回來`;
+    const g = document.createElement('div'); g.id = 'grid';
+    g.innerHTML = vis.map(i => `<div class="tile" data-i="${i}" title="${esc(films[i].kind)} ${esc(films[i].date)}（點一下不看這張）"><img draggable="false" src="/api/film?t=${FINDING_API.token}&f=${encodeURIComponent(films[i].file)}"><span class="x">✕ 不看這張</span></div>`).join('');
+    stage.appendChild(g);
+    for (const t of g.querySelectorAll('.tile')) t.onclick = () => { hidden.add(+t.dataset.i); showFilm(); };
+    layoutGrid(); applyView();
+    return;
+  }
   $('filmInfo').textContent = `${f.kind}　${f.date}　（${filmIdx + 1}／${films.length}，${f.source}）` + (f.older ? '　⚠ 不是這次就診當天拍的' : '');
   $('filmInfo').className = f.older ? 'older' : '';
   const img = new Image(); img.draggable = false;
-  img.onload = () => { stage.appendChild(img); fitFilm(); };
+  img.onload = () => { if ($('grid')) return; const o = stage.querySelector('img'); if (o) o.remove(); stage.appendChild(img); fitFilm(); };
   img.src = `/api/film?t=${FINDING_API.token}&f=${encodeURIComponent(f.file)}`;
 }
+// Columns that leave each film the most room (films are about 4:3, lying or standing).
+function layoutGrid(){
+  const g = $('grid'); if (!g) return;
+  const n = g.children.length, s = $('stage').getBoundingClientRect(); let best = 1, bestSize = 0;
+  for (let c = 1; c <= n; c++) { const r = Math.ceil(n / c), size = Math.min(s.width / c, (s.height - 36) / r * 1.3); if (size > bestSize) { bestSize = size; best = c; } }
+  g.style.gridTemplateColumns = `repeat(${best}, 1fr)`; g.style.gridTemplateRows = `repeat(${Math.ceil(n / best)}, 1fr)`;
+}
 function applyView(){
+  const filter = `brightness(${$('bri').value}%) contrast(${$('con').value}%)` + (view.inv ? ' invert(1)' : '');
+  const g = $('grid'); if (g) { for (const i of g.querySelectorAll('img')) i.style.filter = filter; return; }
   const img = $('stage').querySelector('img'); if (!img) return;
   img.style.transform = `translate(-50%,-50%) translate(${view.x}px,${view.y}px) scale(${view.scale})`;
-  img.style.filter = `brightness(${$('bri').value}%) contrast(${$('con').value}%)` + (view.inv ? ' invert(1)' : '');
+  img.style.filter = filter;
 }
 function fitFilm(){
+  if ($('grid')) { layoutGrid(); return; }
   const img = $('stage').querySelector('img'); if (!img) return;
   const s = $('stage').getBoundingClientRect();
   view.fitScale = Math.min(s.width / img.naturalWidth, s.height / img.naturalHeight) * 0.98;
   view.scale = view.fitScale; view.x = 0; view.y = 0; applyView();
 }
-$('stage').addEventListener('wheel', e => { e.preventDefault(); const k = e.deltaY < 0 ? 1.15 : 1 / 1.15; view.scale = Math.max(view.fitScale * 0.5, Math.min(view.fitScale * 12, view.scale * k)); applyView(); }, { passive: false });
+$('gridBtn').onclick = () => { grid = !grid; hidden.clear(); showFilm(); };
+$('stage').addEventListener('wheel', e => { e.preventDefault(); if ($('grid')) return; const k = e.deltaY < 0 ? 1.15 : 1 / 1.15; view.scale = Math.max(view.fitScale * 0.5, Math.min(view.fitScale * 12, view.scale * k)); applyView(); }, { passive: false });
 let dragFrom = null;
-$('stage').addEventListener('mousedown', e => { dragFrom = { x: e.clientX - view.x, y: e.clientY - view.y }; $('stage').classList.add('drag'); e.preventDefault(); });
+$('stage').addEventListener('mousedown', e => { if ($('grid')) return; dragFrom = { x: e.clientX - view.x, y: e.clientY - view.y }; $('stage').classList.add('drag'); e.preventDefault(); });
 window.addEventListener('mousemove', e => { if (!dragFrom) return; view.x = e.clientX - dragFrom.x; view.y = e.clientY - dragFrom.y; applyView(); });
 window.addEventListener('mouseup', () => { dragFrom = null; $('stage').classList.remove('drag'); });
 $('stage').addEventListener('dblclick', fitFilm);
 $('bri').oninput = applyView; $('con').oninput = applyView;
 $('inv').onclick = () => { view.inv = !view.inv; applyView(); };
-$('fit').onclick = () => { $('bri').value = 100; $('con').value = 100; view.inv = false; fitFilm(); };
+$('fit').onclick = () => { $('bri').value = 100; $('con').value = 100; view.inv = false; if (grid) { hidden.clear(); showFilm(); } else fitFilm(); applyView(); };
 window.addEventListener('resize', fitFilm);
 
 window.addEventListener('keydown', e => {
@@ -399,7 +441,7 @@ window.addEventListener('keydown', e => {
     if (text && !(a.selectionStart === a.selectionEnd && a.selectionStart === (right ? a.value.length : 0))) return;
     e.preventDefault(); move(right ? 1 : -1); return;
   }
-  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && films.length > 1 && !(a && (a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || (a.tagName === 'INPUT' && a.type === 'date')))) {
+  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && films.length > 1 && !$('grid') && !(a && (a.tagName === 'TEXTAREA' || a.tagName === 'SELECT' || (a.tagName === 'INPUT' && a.type === 'date')))) {
     e.preventDefault(); filmIdx = (filmIdx + (e.key === 'ArrowDown' ? 1 : -1) + films.length) % films.length; showFilm();
   }
 });

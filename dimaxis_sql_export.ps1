@@ -231,3 +231,141 @@ ORDER BY si.POSITION_ID
     $set.Rows = $rows.ToArray()
     return $set
 }
+
+# ---- films for looking at (the finding page), as Dimaxis itself shows them ----
+# 2026-12-05, the clinic: 「資料庫抓到的根尖片顯示在key finding的介面，覺得跟dimaxis顯示的
+# 解析度有落差，dimaxis的根尖片比較清晰」. Two reasons, both measured that day on a film
+# of 443x683 pixels (a size 0 plate at 50 um, 12 bits, 69 KB in the database):
+#   - Convert-DimaxisImageBytes writes a JPEG at ffmpeg's default quality: 15 KB, with
+#     visible blocks. (Left as it is: those files are what gets attached in Cooper.)
+#   - Dimaxis does not show the stored pixels as they are. IA_IMAGE_VERSION.VERSIONDATA
+#     holds the display steps it applies, a short serialized list of "CDxCmd" objects.
+#     In all 268 intraoral films of 2026/11-12 it had the same three: command 1 with a
+#     low level that differs per film (97..218 of 4095), a high level of 4094 and 0.5;
+#     command 8 with nothing; command 16 with 3 and 1.5. Rendering the film as
+#     ((v - low) / (high - low)) ^ (1 / 0.5) and then sharpening 3x3 by 1.5 gives the
+#     contrast of a normal radiograph; ^0.5 instead gives a washed-out one, so the 0.5
+#     is a gamma. What command 8 does is not known and it is not applied.
+# Export-VisitXraysHq writes PNG (no loss), upright, with those steps, twice the size
+# (Lanczos) so the browser's own enlarging starts from a clean picture.
+if (-not ('DxTone' -as [type])) {
+Add-Type -TypeDefinition @'
+using System;
+public static class DxTone
+{
+    // 16-bit gray -> 8-bit: (v - lo) / (hi - lo), clamped, raised to exponent.
+    public static byte[] Map(ushort[] px, int lo, int hi, double exponent)
+    {
+        var lut = new byte[65536];
+        double span = Math.Max(1, hi - lo);
+        for (int i = 0; i < 65536; i++)
+        {
+            double v = (i - lo) / span;
+            if (v < 0) v = 0; else if (v > 1) v = 1;
+            lut[i] = (byte)Math.Round(255 * Math.Pow(v, exponent));
+        }
+        var o = new byte[px.Length];
+        for (int i = 0; i < px.Length; i++) o[i] = lut[px[i]];
+        return o;
+    }
+    // The value below which fraction p of the middle 80% of the picture lies.
+    public static int Percentile(ushort[] px, int w, int h, double p)
+    {
+        var hist = new int[65536]; long n = 0;
+        for (int y = (int)(h * 0.1); y < (int)(h * 0.9); y++)
+            for (int x = (int)(w * 0.1); x < (int)(w * 0.9); x++) { hist[px[y * w + x]]++; n++; }
+        long t = (long)(n * p), acc = 0;
+        for (int i = 0; i < 65536; i++) { acc += hist[i]; if (acc >= t) return i; }
+        return 65535;
+    }
+}
+'@
+}
+
+# Dimaxis's display steps for a film, from IA_IMAGE_VERSION.VERSIONDATA (see above).
+# Returns @{ Low; High; Gamma; Sharpen } in the film's own 12-bit units, or $null.
+function ConvertFrom-DimaxisVersionData([byte[]]$Data) {
+    if (-not $Data -or $Data.Length -lt 20) { return $null }
+    $name = [Text.Encoding]::ASCII.GetBytes('CDxCmd'); $at = -1
+    for ($i = 0; $i -le $Data.Length - $name.Length; $i++) { $ok = $true; for ($k = 0; $k -lt $name.Length; $k++) { if ($Data[$i + $k] -ne $name[$k]) { $ok = $false; break } }; if ($ok) { $at = $i + $name.Length; break } }
+    if ($at -lt 0 -or $at + 11 -gt $Data.Length) { return $null }
+    if ([BitConverter]::ToUInt16($Data, $at) -ne 1) { return $null }                      # command 1: levels and gamma
+    $low = [BitConverter]::ToUInt16($Data, $at + 3); $high = [BitConverter]::ToUInt16($Data, $at + 5); $gamma = [BitConverter]::ToSingle($Data, $at + 7)
+    if ($high -le $low -or $high -gt 4095 -or $gamma -lt 0.1 -or $gamma -gt 10) { return $null }
+    $sharpen = 0.0
+    for ($i = $at + 11; $i -le $Data.Length - 11; $i++) {                                 # command 16: sharpen (size, amount)
+        if ($Data[$i] -eq 0x01 -and $Data[$i + 1] -eq 0x80 -and [BitConverter]::ToUInt16($Data, $i + 2) -eq 16) { $a = [BitConverter]::ToSingle($Data, $i + 7); if ($a -gt 0 -and $a -le 5) { $sharpen = $a }; break }
+    }
+    return @{ Low = [int]$low; High = [int]$high; Gamma = [double]$gamma; Sharpen = [double]$sharpen }
+}
+
+function Convert-DimaxisImageBytesHq {
+    param([byte[]]$SourceBytes, [string]$OutFile, [int]$RotAngle = 0, [bool]$MirrorVert = $false, [bool]$MirrorHorz = $false, $Steps)
+    if (-not (Test-Path $script:FfmpegPath)) { if (-not (Install-BundledFfmpeg)) { throw "找不到 ffmpeg.exe，預期位置：$script:FfmpegPath" } }
+    Add-Type -AssemblyName PresentationCore, WindowsBase
+    $filters = @()
+    if ($MirrorHorz) { $filters += 'hflip' }
+    if ($MirrorVert) { $filters += 'vflip' }
+    switch (([int]$RotAngle) % 360) { 90 { $filters += 'transpose=1' } 180 { $filters += 'transpose=1'; $filters += 'transpose=1' } 270 { $filters += 'transpose=2' } default { } }
+    $tmp = [IO.Path]::GetTempFileName(); $tmpIn = "$tmp.jpg"; $tmp16 = "$tmp.16.png"; $tmp8 = "$tmp.8.png"
+    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'    # ffmpeg writes to stderr
+    try {
+        [IO.File]::WriteAllBytes($tmpIn, $SourceBytes)
+        $vf = @($filters + 'format=gray16le') -join ','
+        & $script:FfmpegPath -y -v error -i $tmpIn -vf $vf -pix_fmt gray16be -update 1 $tmp16 2>&1 | Out-Null
+        if (-not (Test-Path -LiteralPath $tmp16)) { return $false }
+        $fs = [IO.File]::OpenRead($tmp16)
+        try { $frame = (New-Object System.Windows.Media.Imaging.PngBitmapDecoder($fs, 'PreservePixelFormat', 'OnLoad')).Frames[0] } finally { $fs.Close() }
+        $w = $frame.PixelWidth; $h = $frame.PixelHeight
+        if ($frame.Format -ne [System.Windows.Media.PixelFormats]::Gray16) { $frame = New-Object System.Windows.Media.Imaging.FormatConvertedBitmap($frame, [System.Windows.Media.PixelFormats]::Gray16, $null, 0) }
+        $px = New-Object 'uint16[]' ($w * $h); $frame.CopyPixels($px, $w * 2, 0)
+        # The decoder hands the 12-bit values over times 16.
+        if ($Steps) { $lo = $Steps.Low * 16; $hi = $Steps.High * 16; $exp = 1.0 / $Steps.Gamma; $sharp = $Steps.Sharpen }
+        else { $lo = [DxTone]::Percentile($px, $w, $h, 0.002); $hi = 4094 * 16; $exp = 2.0; $sharp = 1.5 }    # no steps stored: what nearly every film has
+        $out = [DxTone]::Map($px, $lo, $hi, $exp)
+        $bmp = [System.Windows.Media.Imaging.BitmapSource]::Create($w, $h, 96, 96, [System.Windows.Media.PixelFormats]::Gray8, $null, $out, $w)
+        $enc = New-Object System.Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($bmp))
+        $o = [IO.File]::Create($tmp8); try { $enc.Save($o) } finally { $o.Close() }
+        $post = @()
+        if ($sharp -gt 0) { $post += ('unsharp=3:3:{0}' -f $sharp.ToString([Globalization.CultureInfo]::InvariantCulture)) }
+        if ([Math]::Max($w, $h) -le 1600) { $post += 'scale=iw*2:ih*2:flags=lanczos' }                          # small plates only; a pano is big already
+        $outDir = Split-Path $OutFile -Parent; if (-not (Test-Path $outDir)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null }
+        if (Test-Path $OutFile) { Remove-Item $OutFile -Force }
+        if ($post.Count) { & $script:FfmpegPath -y -v error -i $tmp8 -vf ($post -join ',') -pix_fmt gray -update 1 $OutFile 2>&1 | Out-Null } else { Copy-Item -LiteralPath $tmp8 -Destination $OutFile }
+        return (Test-Path $OutFile) -and ((Get-Item $OutFile).Length -gt 0)
+    } finally {
+        $ErrorActionPreference = $eap
+        Remove-Item $tmp, $tmpIn, $tmp16, $tmp8 -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# The films of a visit day for the finding page: PNG, shown the way Dimaxis shows them.
+# Same choice of films and same order as Export-VisitXraysSql.
+function Export-VisitXraysHq {
+    param([System.Data.Odbc.OdbcConnection]$Conn, [string]$PatientID, [string]$VisitDateYmd, [string]$OutDir, [string]$NamePrefix)
+    $y = [int]$VisitDateYmd.Substring(0, 4); $m = [int]$VisitDateYmd.Substring(4, 2); $d = [int]$VisitDateYmd.Substring(6, 2)
+    $safePid = $PatientID -replace "'", ""
+    $cmd = $Conn.CreateCommand()
+    $cmd.CommandText = "SELECT IMAGENUMBER, IMAGETYPE, ROTANGLE, MIRRORVERT, MIRRORHORZ FROM IA_IMAGE_INFO WHERE PATIENTNUMBER = '$safePid' AND EXP_YEAR = $y AND EXP_MONTH = $m AND EXP_DAY = $d AND (IMAGETYPE LIKE 'XI%' OR IMAGETYPE LIKE 'XP%')"
+    $rows = @(); $rdr = $cmd.ExecuteReader()
+    try { while ($rdr.Read()) { $rows += @{ N = [int]$rdr['IMAGENUMBER']; Type = $rdr['IMAGETYPE'].ToString().Trim(); Rot = [int]$rdr['ROTANGLE']; MV = ([int]$rdr['MIRRORVERT'] -ne 0); MH = ([int]$rdr['MIRRORHORZ'] -ne 0) } } } finally { $rdr.Close() }
+    if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Force | Out-Null }
+    $files = @()
+    foreach ($r in ($rows | Sort-Object { $_.N })) {
+        $tag = if ($r.Type.StartsWith('XP')) { 'PAN' } else { 'INTRA' }
+        $base = if ($NamePrefix) { $NamePrefix } else { $PatientID.TrimStart('0') }
+        $outFile = Join-Path $OutDir ("{0}_{1}_{2}.png" -f $base, $tag, $r.N)
+        if ([IO.File]::Exists($outFile) -and (New-Object IO.FileInfo($outFile)).Length -gt 0) { $files += $outFile; continue }
+        $steps = $null
+        try {
+            $vc = $Conn.CreateCommand(); $vc.CommandText = "SELECT IMAGEVERSION, VERSIONDATA FROM IA_IMAGE_VERSION WHERE PATIENTNUMBER = '$safePid' AND IMAGENUMBER = $($r.N)"
+            $vr = $vc.ExecuteReader(); $best = -1
+            try { while ($vr.Read()) { $ver = [int]$vr.GetValue(0); if ($ver -gt $best) { $s = ConvertFrom-DimaxisVersionData ([byte[]]$vr.GetValue(1)); if ($s) { $steps = $s; $best = $ver } } } } finally { $vr.Close() }
+        } catch { $steps = $null }
+        $dc = $Conn.CreateCommand(); $dc.CommandText = "SELECT IMAGEDATA FROM IA_IMAGE_DATA WHERE PATIENTNUMBER = '$safePid' AND IMAGENUMBER = $($r.N)"
+        $dr = $dc.ExecuteReader(); $bytes = $null
+        try { if ($dr.Read()) { $bytes = [byte[]]$dr['IMAGEDATA'] } } finally { $dr.Close() }
+        if ($bytes -and (Convert-DimaxisImageBytesHq -SourceBytes $bytes -OutFile $outFile -RotAngle $r.Rot -MirrorVert $r.MV -MirrorHorz $r.MH -Steps $steps)) { $files += $outFile }
+    }
+    return $files
+}
