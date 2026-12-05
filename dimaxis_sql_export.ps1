@@ -146,12 +146,12 @@ WHERE PATIENTNUMBER = '$safePid'
 
 # Writes the given IA_IMAGE_INFO rows (ImageNumber, ImageType, RotAngle,
 # MirrorVert, MirrorHorz) as JPEG files; returns their paths.
-# When this PC started exporting films the new way: written to xray_staging\.dimaxis_hq_since the
+# When this PC started exporting films the new way: written to xray_staging\.dimaxis_hq2_since the
 # first time it is asked for. A staged film older than that was made the old way.
 $script:DimaxisHqSince = $null
 function Get-DimaxisHqSince {
     if ($script:DimaxisHqSince) { return $script:DimaxisHqSince }
-    $dir = Join-Path $PSScriptRoot 'xray_staging'; $f = Join-Path $dir '.dimaxis_hq_since'
+    $dir = Join-Path $PSScriptRoot 'xray_staging'; $f = Join-Path $dir '.dimaxis_hq2_since'    # hq2: the rendering that matches Dimaxis's screen
     $t = [datetime]::MinValue
     if ((Test-Path -LiteralPath $f) -and [datetime]::TryParse(([IO.File]::ReadAllText($f)).Trim(), [ref]$t)) { $script:DimaxisHqSince = $t; return $t }
     $t = Get-Date
@@ -265,7 +265,18 @@ ORDER BY si.POSITION_ID
 #     command 8 with nothing; command 16 with 3 and 1.5. Rendering the film as
 #     ((v - low) / (high - low)) ^ (1 / 0.5) and then sharpening 3x3 by 1.5 gives the
 #     contrast of a normal radiograph; ^0.5 instead gives a washed-out one, so the 0.5
-#     is a gamma. What command 8 does is not known and it is not applied.
+#     is a gamma.
+#   - The same day, checked two ways. (a) Against three films the assistants had exported
+#     from Dimaxis (attached in Cooper), pixel by pixel: the tone curve is exactly
+#     255 * ((v - low) / (4094 - low))^2. (b) Against Dimaxis's own window showing a film
+#     at 100 % (its status bar reads 「中值」 「銳利化」): tone identical again (our 104 ->
+#     104 on screen, 168 -> 168), and the closest rendering is median 3x3 followed by an
+#     unsharp mask of 13x13 at 1.5 (correlation 0.9993, 2.3 grey levels RMS, edge energy
+#     1.15 x Dimaxis's) -- so command 8 is the median and the "3" of command 16 a radius.
+#     The first try (3x3 sharpening, no median) gave 4.7 RMS and 1.64 x the edge energy:
+#     noisier, and without the wide local contrast that makes Dimaxis's picture look crisp.
+#     Dimaxis's exported files carry less sharpening than its screen (0.77 x our unsharpened
+#     edge energy); the screen is what the doctors compare with, so that is what is matched.
 # Export-VisitXraysHq writes PNG (no loss), upright, with those steps, twice the size
 # (Lanczos) so the browser's own enlarging starts from a clean picture.
 if (-not ('DxTone' -as [type])) {
@@ -312,11 +323,18 @@ function ConvertFrom-DimaxisVersionData([byte[]]$Data) {
     if ([BitConverter]::ToUInt16($Data, $at) -ne 1) { return $null }                      # command 1: levels and gamma
     $low = [BitConverter]::ToUInt16($Data, $at + 3); $high = [BitConverter]::ToUInt16($Data, $at + 5); $gamma = [BitConverter]::ToSingle($Data, $at + 7)
     if ($high -le $low -or $high -gt 4095 -or $gamma -lt 0.1 -or $gamma -gt 10) { return $null }
-    $sharpen = 0.0
-    for ($i = $at + 11; $i -le $Data.Length - 11; $i++) {                                 # command 16: sharpen (size, amount)
-        if ($Data[$i] -eq 0x01 -and $Data[$i + 1] -eq 0x80 -and [BitConverter]::ToUInt16($Data, $i + 2) -eq 16) { $a = [BitConverter]::ToSingle($Data, $i + 7); if ($a -gt 0 -and $a -le 5) { $sharpen = $a }; break }
+    $sharpen = 0.0; $size = 3; $median = $false
+    for ($i = $at + 11; $i -le $Data.Length - 5; $i++) {
+        if ($Data[$i] -ne 0x01 -or $Data[$i + 1] -ne 0x80) { continue }
+        $cmd = [BitConverter]::ToUInt16($Data, $i + 2)
+        if ($cmd -eq 8) { $median = $true }                                               # command 8: median (Dimaxis's status bar: 「中值」)
+        elseif ($cmd -eq 16 -and $i + 11 -le $Data.Length) {                              # command 16: sharpen (size, amount) (「銳利化」)
+            $z = [BitConverter]::ToUInt16($Data, $i + 5); $a = [BitConverter]::ToSingle($Data, $i + 7)
+            if ($a -gt 0 -and $a -le 5) { $sharpen = $a; if ($z -ge 1 -and $z -le 5) { $size = $z } }
+            break
+        }
     }
-    return @{ Low = [int]$low; High = [int]$high; Gamma = [double]$gamma; Sharpen = [double]$sharpen }
+    return @{ Low = [int]$low; High = [int]$high; Gamma = [double]$gamma; Sharpen = [double]$sharpen; SharpenSize = [int]$size; Median = $median }
 }
 
 # The newest display steps stored for a film, or $null (the converter then uses what nearly every film has).
@@ -355,12 +373,18 @@ function Convert-DimaxisImageBytesHq {
         # The decoder hands the 12-bit values over times 16.
         if ($Steps) { $lo = $Steps.Low * 16; $hi = $Steps.High * 16; $exp = 1.0 / $Steps.Gamma; $sharp = $Steps.Sharpen }
         else { $lo = [DxTone]::Percentile($px, $w, $h, 0.002); $hi = 4094 * 16; $exp = 2.0; $sharp = 1.5 }    # no steps stored: what nearly every film has
+        $median = (-not $Steps) -or $Steps.Median -or ($null -eq $Steps.Median)
+        $size = $(if ($Steps -and $Steps.SharpenSize) { [int]$Steps.SharpenSize } else { 3 })
         $out = [DxTone]::Map($px, $lo, $hi, $exp)
         $bmp = [System.Windows.Media.Imaging.BitmapSource]::Create($w, $h, 96, 96, [System.Windows.Media.PixelFormats]::Gray8, $null, $out, $w)
         $enc = New-Object System.Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($bmp))
         $o = [IO.File]::Create($tmp8); try { $enc.Save($o) } finally { $o.Close() }
+        # Median first, then a wide unsharp mask: what Dimaxis's own screen shows (measured 2026-12-05
+        # against a screenshot of Dimaxis at 100 %, see the note above Export-VisitXraysHq). The stored
+        # size 3 corresponds to a 13x13 mask (4 x size + 1); ffmpeg's unsharp takes at most 13.
         $post = @()
-        if ($sharp -gt 0) { $post += ('unsharp=3:3:{0}' -f $sharp.ToString([Globalization.CultureInfo]::InvariantCulture)) }
+        if ($median -and $sharp -gt 0) { $post += 'median=radius=1' }
+        if ($sharp -gt 0) { $m = [Math]::Min(13, [Math]::Max(3, 4 * $size + 1)); $post += ('unsharp={0}:{0}:{1}' -f $m, $sharp.ToString([Globalization.CultureInfo]::InvariantCulture)) }
         if ($Upscale -gt 1 -and [Math]::Max($w, $h) -le 1600) { $post += "scale=iw*${Upscale}:ih*${Upscale}:flags=lanczos" }    # small plates only; a pano is big already
         $outDir = Split-Path $OutFile -Parent; if (-not (Test-Path $outDir)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null }
         if (Test-Path $OutFile) { Remove-Item $OutFile -Force }
@@ -392,7 +416,7 @@ function Export-VisitXraysHq {
     foreach ($r in ($rows | Sort-Object { $_.N })) {
         $tag = if ($r.Type.StartsWith('XP')) { 'PAN' } else { 'INTRA' }
         $base = if ($NamePrefix) { $NamePrefix } else { $PatientID.TrimStart('0') }
-        $outFile = Join-Path $OutDir ("{0}_{1}_{2}.png" -f $base, $tag, $r.N)
+        $outFile = Join-Path $OutDir ("{0}_{1}_{2}_m.png" -f $base, $tag, $r.N)    # _m: with the median and wide sharpening (the first day's PNGs had neither)
         if ([IO.File]::Exists($outFile) -and (New-Object IO.FileInfo($outFile)).Length -gt 0) { $files += $outFile; continue }
         $steps = Get-DimaxisDisplaySteps $Conn $safePid $r.N
         $dc = $Conn.CreateCommand(); $dc.CommandText = "SELECT IMAGEDATA FROM IA_IMAGE_DATA WHERE PATIENTNUMBER = '$safePid' AND IMAGENUMBER = $($r.N)"

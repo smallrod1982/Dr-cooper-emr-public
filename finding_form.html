@@ -103,7 +103,7 @@
     <div id="tools">
       <span>亮度</span><input type="range" id="bri" min="40" max="250" value="100">
       <span>對比</span><input type="range" id="con" min="40" max="300" value="100">
-      <span title="在螢幕上顯示的大小再做一次銳利化；0 是不加">銳利</span><input type="range" id="shp" min="0" max="250" value="60">
+      <span title="在螢幕上顯示的大小再做一次銳利化；0 是不加">銳利</span><input type="range" id="shp" min="0" max="250" value="0">
       <button id="inv">反白</button><button id="fit">還原</button><button id="gridBtn" style="display:none"></button>
       <span style="color:#94a3b8">一次看一張時：滾輪放大縮小、拖曳移動、↑ ↓ 換張</span>
     </div>
@@ -123,10 +123,10 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let rows = [], live = false, cur = null, films = [], filmIdx = 0;
-// Periapical codes open with every film of the day side by side; a click takes one out of view
-// (2026-12-05, the clinic: 「34001C，預設一次全部顯示在上方的大圖，可以透過滑鼠點掉不要看的」).
+// A visit with more than one film opens with all of them side by side; a click takes one out of view
+// (2026-12-05, the clinic: 「34001C，預設一次全部顯示在上方的大圖，可以透過滑鼠點掉不要看的」, then for
+// every code: 「finding填寫頁面預設為全部並排」).
 let grid = false; const hidden = new Set();
-const GRID_CODES = /^(34001C|012721|012722)$/;
 const shown = () => films.map((f, i) => i).filter(i => !hidden.has(i));
 const gridOn = () => grid && shown().length > 1;
 const done = new Set(), drafts = {};
@@ -353,7 +353,7 @@ async function loadFilms(r){
     $('thumbs').innerHTML = films.map((f, i) => `<img data-i="${i}" src="/api/film?t=${FINDING_API.token}&f=${encodeURIComponent(f.file)}" title="${esc(f.kind)} ${esc(f.date)}">`).join('');
     // A thumbnail: side by side, it puts a film back or takes it out; one at a time, it shows that film.
     for (const t of $('thumbs').querySelectorAll('img')) t.onclick = () => { const i = +t.dataset.i; if (grid) { if (hidden.has(i)) hidden.delete(i); else if (shown().length > 1) hidden.add(i); } else filmIdx = i; showFilm(); };
-    grid = GRID_CODES.test(r.code) && films.length > 1;
+    grid = films.length > 1;
     // Open on the kind of film the code is about.
     const pano = /34004C|012711/.test(r.code); const k = films.findIndex(f => (f.kind === '環口片') === pano); filmIdx = k < 0 ? 0 : k;
     showFilm();
@@ -420,10 +420,12 @@ window.addEventListener('mousemove', e => { if (!dragFrom) return; view.x = e.cl
 window.addEventListener('mouseup', () => { dragFrom = null; $('stage').classList.remove('drag'); });
 $('stage').addEventListener('dblclick', fitFilm);
 $('bri').oninput = applyView; $('con').oninput = applyView;
-$('shp').value = localStorage.getItem('finding_sharp') || 60;
-$('shp').oninput = () => { localStorage.setItem('finding_sharp', $('shp').value); applyView(); };
+// Starts at 0: the film already carries Dimaxis's own median and sharpening (finding_sharp2: the first
+// version of the slider started at 60 on a film without them).
+$('shp').value = localStorage.getItem('finding_sharp2') || 0;
+$('shp').oninput = () => { localStorage.setItem('finding_sharp2', $('shp').value); applyView(); };
 $('inv').onclick = () => { view.inv = !view.inv; applyView(); };
-$('fit').onclick = () => { $('bri').value = 100; $('con').value = 100; $('shp').value = 60; localStorage.setItem('finding_sharp', 60); view.inv = false; if (grid) { hidden.clear(); showFilm(); } else fitFilm(); applyView(); };
+$('fit').onclick = () => { $('bri').value = 100; $('con').value = 100; $('shp').value = 0; localStorage.setItem('finding_sharp2', 0); view.inv = false; if (grid) { hidden.clear(); showFilm(); } else fitFilm(); applyView(); };
 window.addEventListener('resize', fitFilm);
 
 window.addEventListener('keydown', e => {
