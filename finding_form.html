@@ -103,6 +103,7 @@
     <div id="tools">
       <span>亮度</span><input type="range" id="bri" min="40" max="250" value="100">
       <span>對比</span><input type="range" id="con" min="40" max="300" value="100">
+      <span title="在螢幕上顯示的大小再做一次銳利化；0 是不加">銳利</span><input type="range" id="shp" min="0" max="250" value="60">
       <button id="inv">反白</button><button id="fit">還原</button><button id="gridBtn" style="display:none"></button>
       <span style="color:#94a3b8">一次看一張時：滾輪放大縮小、拖曳移動、↑ ↓ 換張</span>
     </div>
@@ -114,6 +115,8 @@
   <h2 id="askTitle"></h2><p id="askText"></p>
   <div class="btns"><button id="askYes"></button><button id="askNo">不寫入，直接換<kbd>N</kbd></button><button id="askStay">留在這一位<kbd>Esc</kbd></button></div>
 </div></div>
+<!-- Sharpening at the size shown on screen (the 「銳利」 slider): a 3x3 kernel whose strength the slider sets. -->
+<svg width="0" height="0" style="position:absolute"><filter id="fsharp" color-interpolation-filters="sRGB"><feConvolveMatrix id="fsharpK" order="3" preserveAlpha="true" kernelMatrix="0 0 0 0 1 0 0 0 0"/></filter></svg>
 <div id="toast"></div>
 <script>
 /*__FINDING_API__*/
@@ -391,7 +394,12 @@ function layoutGrid(){
   g.style.gridTemplateColumns = `repeat(${best}, 1fr)`; g.style.gridTemplateRows = `repeat(${Math.ceil(n / best)}, 1fr)`;
 }
 function applyView(){
-  const filter = `brightness(${$('bri').value}%) contrast(${$('con').value}%)` + (view.inv ? ' invert(1)' : '');
+  // 「銳利」 (2026-12-05, the clinic on a film enlarged to fill the page: 「感覺還是很模糊」). Measured the same day:
+  // our picture and Dimaxis's own export of the same film differ by 2.7 grey levels RMS, so the film is no
+  // sharper than this; what can be added is sharpening at the size it is shown, as much as the doctor wants.
+  const k = (+$('shp').value) / 100;
+  $('fsharpK').setAttribute('kernelMatrix', `0 ${-k} 0 ${-k} ${1 + 4 * k} ${-k} 0 ${-k} 0`);
+  const filter = (k > 0 ? 'url(#fsharp) ' : '') + `brightness(${$('bri').value}%) contrast(${$('con').value}%)` + (view.inv ? ' invert(1)' : '');
   const g = $('grid'); if (g) { for (const i of g.querySelectorAll('img')) i.style.filter = filter; return; }
   const img = $('stage').querySelector('img'); if (!img) return;
   img.style.transform = `translate(-50%,-50%) translate(${view.x}px,${view.y}px) scale(${view.scale})`;
@@ -412,8 +420,10 @@ window.addEventListener('mousemove', e => { if (!dragFrom) return; view.x = e.cl
 window.addEventListener('mouseup', () => { dragFrom = null; $('stage').classList.remove('drag'); });
 $('stage').addEventListener('dblclick', fitFilm);
 $('bri').oninput = applyView; $('con').oninput = applyView;
+$('shp').value = localStorage.getItem('finding_sharp') || 60;
+$('shp').oninput = () => { localStorage.setItem('finding_sharp', $('shp').value); applyView(); };
 $('inv').onclick = () => { view.inv = !view.inv; applyView(); };
-$('fit').onclick = () => { $('bri').value = 100; $('con').value = 100; view.inv = false; if (grid) { hidden.clear(); showFilm(); } else fitFilm(); applyView(); };
+$('fit').onclick = () => { $('bri').value = 100; $('con').value = 100; $('shp').value = 60; localStorage.setItem('finding_sharp', 60); view.inv = false; if (grid) { hidden.clear(); showFilm(); } else fitFilm(); applyView(); };
 window.addEventListener('resize', fitFilm);
 
 window.addEventListener('keydown', e => {
