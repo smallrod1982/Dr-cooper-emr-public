@@ -38,6 +38,8 @@ try {
     . "$PSScriptRoot\ezdent_pano_sql.ps1"
 } catch { Write-Host "執行中斷：$($_.Exception.Message)"; exit 1 }
 
+# Clears this PC's old exported films, lists and logs (cleanup_old_files.ps1; 90 days unless set otherwise).
+try { & "$PSScriptRoot\cleanup_old_files.ps1" -Auto } catch { Write-Host "自動清理沒有完成（不影響使用）：$($_.Exception.Message)" }
 $filmDir = Join-Path $PSScriptRoot 'xray_staging\finding_films'
 $token = [guid]::NewGuid().ToString('N')
 $settingsPath = "$PSScriptRoot\attachment_settings.json"

@@ -99,6 +99,7 @@ X 光系統不是 Dimaxis／EzDent-i 的診所，AI 會先找出那套系統的�
 | `review_server.ps1` | 審核頁面的本機伺服器（`localhost:8788`），接收頁面送來的「上傳已確認項目」要求。頁面只送項目編號，對應的就診與檔案留在程式這邊 |
 | `attachment_gaps.ps1` | `Get-AttachmentGaps`：某段日期內附件數少於規則需要數量的就診（唯讀） |
 | `nhi_rules.ps1` | 各代碼的證明規則（代碼清單、需要幾張片/照片），`xray_export.ps1`、`xray_photo_match.ps1`、缺件清單共用 |
+| `cleanup_old_files.ps1` | 自動清掉這台電腦上超過 90 天的暫存片子、清單和紀錄（找片、finding 填寫、牙周填表啟動時各跑一次）。見「安全性設計」 |
 | `xray_finding_check.ps1` | 列出 X 光 finding 還沒填的病歷（工具視窗「X 光 finding 還沒填」），只讀 Cooper。見下方「X 光 finding 還沒填的清單」 |
 | `finding_form.html` / `finding_server.ps1` / `cooper_chart_write.ps1` | X 光 finding 填寫頁面（`localhost:8790`，工具視窗按「填寫 finding」）：左邊 X 光片、右邊範本，寫進 Cooper 病歷的 O 欄。**這是本程式唯一會改病歷文字的地方**，見下方「X 光 finding 填寫頁面」 |
 | `perio_form.html` / `perio_server.ps1` / `perio_data.ps1` | 牙周病統合治療的醫師填表頁面（`localhost:8789`，工具視窗按「牙周病填表」開啟）：醫師與病患清單、上方環口片、囊袋深度與牙菌斑（自動計算齒數、改善率、牙菌斑指數）、輸出官方版面的表單交給審核流程上傳。見下方「牙周病統合治療的檢附文件與填表工具」 |
@@ -2064,5 +2065,20 @@ EzDent-i 裡標成「環口片」的有兩種：真正拍的（片子左邊印�
 - 程式會改 Cooper 病歷文字的地方只有一個：X 光 finding 填寫頁面（2026-12-04），
   預設練習模式，而且只填還沒寫的那幾筆；每次寫入的原文都留在
   `finding_reports\write_log`。見「X 光 finding 填寫頁面」。
+- **這台電腦上的暫存資料 90 天後自動清掉**（使用者 2026-12-05 問程式有沒有另外存一份
+  X 光片或照片、能不能定期清：「都留90天後自動清除」）。`cleanup_old_files.ps1` 在開始找片、
+  開 finding 填寫頁面、開牙周填表、列 finding 清單時各跑一次（不用另外設排程），建立時間
+  和修改時間都超過期限的才清：
+  - `xray_staging` 裡轉出來的 X 光片（`<年>\<日期>\<病人>`、`_edited`、`finding_films`、
+    `perio_pano`）、練習用的病歷資料表複本（`finding_practice`，約 220 MB）、找片寫的 CSV；
+  - `finding_reports` 的清單（HTML）和寫入紀錄（`write_log`，照月份檔最後修改的時間算；
+    這是「程式寫入前那一筆病歷原本是什麼」的唯一紀錄，使用者決定一樣留 90 天）；
+  - 很久沒用時留下的 `review_tool.html`、`review_session.json`、`待確認清單_*.md`。
+
+  不會動：Cooper 裡的附件、NAS 的相機資料夾（口內照片程式本來就只讀原檔、不另外複製）、
+  共用資料夾（AI 辨識紀錄、牙周填表、考評表）、`cooper_backup` 和 `update_backup`（各有
+  自己的保留規則）。天數在 `attachment_settings.json` 的 `cleanupKeepDays`（每台電腦各自
+  設，沒設就是 90，0 是不清）。先看會清掉什麼：
+  `powershell -ExecutionPolicy Bypass -File .\cleanup_old_files.ps1 -WhatIf`
 - 這個 repo 刻意不包含任何病患資料（姓名、病歷編號、影像、`review_tool.html`
   本身也被 `.gitignore` 排除）。

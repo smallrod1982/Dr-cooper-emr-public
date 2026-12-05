@@ -219,6 +219,7 @@ details{margin:10px 0 0;max-width:1100px} summary{cursor:pointer;color:#475569}
 
 if ($MyInvocation.InvocationName -ne '.') {
     try {
+        try { & "$PSScriptRoot\cleanup_old_files.ps1" -Auto } catch {}    # old lists, films and logs on this PC
         if ($StartDate -gt $EndDate) { throw '開始日期不能晚於結束日期。' }
         Write-Host ("讀取 Cooper 病歷：{0:yyyy/MM/dd} ～ {1:yyyy/MM/dd}…" -f $StartDate, $EndDate)
         $res = Find-UnwrittenFindings -StartDate $StartDate -EndDate $EndDate

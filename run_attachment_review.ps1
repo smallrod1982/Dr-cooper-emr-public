@@ -56,6 +56,9 @@ if ([IntPtr]::Size -ne 4) { throw "請用 32-bit PowerShell 執行：C:\Windows\
 . "$PSScriptRoot\attachment_gaps.ps1"
 . "$PSScriptRoot\vision_providers.ps1"
 
+# Clears this PC's old exported films, lists and logs (cleanup_old_files.ps1; 90 days unless set otherwise).
+try { & "$PSScriptRoot\cleanup_old_files.ps1" -Auto } catch { Write-Host "自動清理沒有完成（不影響使用）：$($_.Exception.Message)" }
+
 $yesterday = (Get-Date).Date.AddDays(-1)
 if ($null -eq $EndDate) { $EndDate = $yesterday }
 if ($null -eq $StartDate) { $StartDate = ([datetime]$EndDate).Date.AddDays(1 - [Math]::Max(1, $Days)) }
