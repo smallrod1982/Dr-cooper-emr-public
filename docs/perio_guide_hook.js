@@ -104,9 +104,9 @@ const PERIO_API = { token: 'demo' };
 
   go('post'); copyBaseline();
   // Measured three months later: the deep teeth came down, entered tooth by tooth.
-  for (const t of deepPre().slice(0, 7)) { postSel.add(t); }
+  for (const t of deepPre().slice(0, 7)) { for (const k of toothKeys(t)) siteSel.add(k); }
   postSetSel(3);
-  for (const t of deepPre().slice(7, 9)) postSel.add(t);
+  for (const t of deepPre().slice(7, 9)) for (const k of toothKeys(t)) siteSel.add(k);
   draw();
   if (s === 'post') { mark(document.querySelector('#panel .aiBox')); return; }
 

@@ -133,6 +133,10 @@
   .aiBox .aiRef{flex-basis:100%;color:#b45309;font-weight:600}
   .aiBox details{flex-basis:100%;color:var(--muted)}
   input.pd.draft{border:1.5px dashed var(--accent);font-style:italic;color:var(--muted)}
+  /* sites chosen for 批次輸入實測值 (2026-12-07): the same blue as a chosen tooth number */
+  input.pd.sel{background:var(--accent);color:#fff;border:1px solid var(--accent);font-style:normal}
+  body.selMode #panel input.pd:not(:disabled){cursor:cell}
+  .aiBox .selBar button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
   button.pl.draft{outline:2px dashed var(--accent);outline-offset:-2px}
   .lockBar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between;margin:0 0 10px;padding:8px 12px;border-radius:8px;font-size:13px;background:var(--cell-off)}
   .lockBar.hasDraft{background:var(--warn-bg);color:var(--warn)}
@@ -380,23 +384,62 @@ function warnings(){
   return w;
 }
 function go(k){
+  if (k !== tab) siteSel.clear();
   tab = k; draw();
   if (k === 'out') { const w = warnings(); if (w.length) setTimeout(() => alert('請注意，這份紀錄目前有以下狀況：\n\n・' + w.join('\n・')), 50); }
 }
 
-// Post-op page: a tooth number selects the tooth for 批次輸入實測值 instead of
-// changing missing/implant (that is set on the pre-op page and shared).
-let postSel = new Set();
+// ---- 批次輸入實測值: chosen sites all get one value ----
+// What is chosen is single sites (tooth | side | point), on the pre-op and the post-op page
+// alike (2026-12-07, the clinic: 「除了點牙位(六個點位)批次修改 也可以點圈起來的個別點位
+// 批次修改」, 「術前的也是」). A whole tooth is its six sites.
+//   - post-op: a tooth number chooses the tooth, as before (its status is set on the pre-op page)
+//   - pre-op: a tooth number changes missing/implant/...; with 選取模式 on, or Ctrl/Shift held, it chooses the tooth
+//   - a cell: with 選取模式 on, or Ctrl/Shift held, a click chooses it; pressing on a cell and
+//     dragging over others chooses them all (no mode needed); a plain click still just types
+// then a number -- the bar's buttons or the keyboard -- sets them. These are entered values, not drafts.
+let siteSel = new Set(), selMode = false;
+const siteKey = (t, s, i) => `${t}|${s}|${i}`;
+const toothKeys = t => ['b', 'l'].flatMap(s => [0, 1, 2].map(i => siteKey(t, s, i)));
+const toothSel = t => toothKeys(t).every(k => siteSel.has(k));
+const examTab = () => tab === 'pre' || tab === 'post';
+function blurCell(){ const a = document.activeElement; if (a && a.classList && a.classList.contains('pd')) a.blur(); }
+function toggleToothSel(t){
+  if (!examTab() || locked(tab) || !present(t)) return;
+  const on = toothSel(t); for (const k of toothKeys(t)) { if (on) siteSel.delete(k); else siteSel.add(k); }
+  blurCell(); draw();
+}
+function togglePostSel(t){ toggleToothSel(t); }
+function toothClick(ev, t){ if (tab === 'pre' && status(t) === 'ok' && !locked('pre') && (selMode || ev.ctrlKey || ev.shiftKey)) toggleToothSel(t); else cycleTooth(t); }
+function setSelMode(on){ selMode = !!on; document.body.classList.toggle('selMode', selMode); draw(); }
+function clearSel(){ siteSel.clear(); draw(); }
+function setSel(v){
+  if (!examTab() || locked(tab) || !siteSel.size) return;
+  for (const k of siteSel) { const [t, s, i] = k.split('|'); if (present(+t)) setPd(tab, +t, s, +i, v); }
+  siteSel.clear(); save(); draw();
+}
+function postSetSel(v){ setSel(v); }
+function selBar(ex){
+  const lk = locked(ex) ? 'disabled' : '', n = siteSel.size;
+  const whole = ALL.filter(t => present(t) && toothSel(t)), loose = n - whole.length * 6;
+  const what = !n ? '還沒選' : `已選 <b>${n}</b> 個點` + (whole.length ? `（整顆：${whole.join('、')}${loose ? `，另外 ${loose} 個點` : ''}）` : '');
+  return `<div class="aiRes selBar"><button class="${selMode ? 'on' : ''}" ${lk} title="開著的時候：點格子選單一個點${ex === 'pre' ? '、點牙位號碼選整顆' : ''}；再按一次關掉" onclick="setSelMode(!selMode)">${selMode ? '✓ 選取模式：開' : '選取模式'}</button>
+      <span>批次輸入實測值：${what}，設為</span>
+      ${[1,2,3,4,5,6,7,8,9].map(v => `<button ${lk || !n ? 'disabled' : ''} onclick="setSel(${v})">${v}</button>`).join('')}<span>mm</span>
+      <button ${!n ? 'disabled' : ''} onclick="clearSel()">取消選取</button>
+      <span class="hint">${ex === 'post' ? '點牙位號碼選整顆（六個點）。' : ''}選個別的點：開「選取模式」再點格子${ex === 'pre' ? '或牙位號碼' : ''}，或直接按住格子拖曳連選（按住 Ctrl 再點也可以）。選好後按上面的數字或鍵盤 1～9。這是醫師輸入的實測值（不是草稿）。</span></div>`;
+}
 function toothCell(t){
   const st = status(t);
   if (tab === 'post' && st === 'ok') {
-    const on = postSel.has(t);
-    return `<button class="toothBtn ok ${on ? 'sel' : ''}" ${locked('post') ? 'disabled' : ''} title="點一下選取／取消，探診後用上方的「批次輸入實測值」一次填這幾顆" onclick="togglePostSel(${t})">${t}</button>`;
+    return `<button class="toothBtn ok ${toothSel(t) ? 'sel' : ''}" ${locked('post') ? 'disabled' : ''} title="點一下選取／取消整顆（六個點），再用上方的「批次輸入實測值」一次填" onclick="toggleToothSel(${t})">${t}</button>`;
   }
   const label = TOOTH_TAG[st] ? `${t} ${TOOTH_TAG[st]}` : t;
-  // The tooth list is shared by every part, so it cannot change once any part is locked.
-  const lk = anyLocked();
-  return `<button class="toothBtn ${st}" ${lk ? 'disabled' : ''} title="${lk ? '已有部分鎖定，要改牙位狀態請先解除鎖定' : '點一下切換：正常／缺牙／植牙／殘根／阻生齒'}" onclick="cycleTooth(${t})">${label}</button>`;
+  // The tooth list is shared by every part, so it cannot change once any part is locked;
+  // choosing a tooth for batch entry on the pre-op page only needs that page unlocked.
+  const pick = tab === 'pre' && st === 'ok' && selMode && !locked('pre');
+  const lk = anyLocked() && !pick;
+  return `<button class="toothBtn ${st} ${tab === 'pre' && st === 'ok' && toothSel(t) ? 'sel' : ''}" ${lk ? 'disabled' : ''} title="${lk ? '已有部分鎖定，要改牙位狀態請先解除鎖定' : pick ? '選取模式：點一下選取／取消整顆（六個點）' : '點一下切換：正常／缺牙／植牙／殘根／阻生齒'}" onclick="toothClick(event,${t})">${label}</button>`;
 }
 function cycleTooth(t){
   if (anyLocked()) return;
@@ -419,7 +462,7 @@ function probingRow(ex, teeth, side){
       const v = vals[i];
       const better = ex === 'post' && v != null && pre[i] != null && pre[i] - v >= 2;
       const dr = v != null && isDraft(ex, t, side, i);
-      return `<input class="pd ${v != null ? cls(v) : ''} ${better ? 'better' : ''} ${dr ? 'draft' : ''}" value="${v == null ? '' : v}" placeholder="${pre[i] == null ? '' : pre[i]}" ${lk ? 'disabled' : ''} ${dr ? 'title="草稿：預填的值，請依實測修改"' : ''} data-t="${t}" data-s="${side}" data-i="${i}" inputmode="numeric" autocomplete="off">`;
+      return `<input class="pd ${v != null ? cls(v) : ''} ${better ? 'better' : ''} ${dr ? 'draft' : ''} ${ex === tab && siteSel.has(siteKey(t, side, i)) ? 'sel' : ''}" value="${v == null ? '' : v}" placeholder="${pre[i] == null ? '' : pre[i]}" ${lk ? 'disabled' : ''} ${dr ? 'title="草稿：預填的值，請依實測修改"' : ''} data-t="${t}" data-s="${side}" data-i="${i}" inputmode="numeric" autocomplete="off">`;
     }).join('');
     return (ti === 8 ? '<td class="gap"></td>' : '') + `<td><span class="trio">${cells}</span></td>`;
   }).join('');
@@ -457,7 +500,7 @@ function examPanel(ex){
       <label>${ex === 'pre' ? '術前' : '術後'}檢查日期 <input type="date" value="${esc(e.date)}" ${lk} onchange="S.exam['${ex}'].date=this.value;save()"></label>
       <label>醫師 <input value="${esc(e.doctor)}" size="8" ${lk} onchange="S.exam['${ex}'].doctor=this.value;save()"></label>
       <label style="margin-left:auto"><input type="checkbox" ${showMore ? 'checked' : ''} onchange="showMore=this.checked;draw()"> 顯示動搖度、根叉</label>
-    </div>${lockBar(ex)}${ex === 'pre' ? aiPanoBox() : postTools()}<div class="archWrap">`;
+    </div>${lockBar(ex)}${ex === 'pre' ? aiPanoBox() + `<div class="aiBox">${selBar('pre')}</div>` : postTools()}<div class="archWrap">`;
   for (const arch of ARCHES) {
     html += '<table class="arch">';
     const more = which => showMore ? `<tr><th>${which === 'mob' ? '動搖度' : '根叉'}</th>${which === 'mob' ? mobilityRow(ex, arch.teeth) : furcRow(ex, arch.teeth)}</tr>` : '';
@@ -558,8 +601,37 @@ function draw(){
 // ---- keyboard entry for probing depths ----
 function focusables(){ return [...document.querySelectorAll('#panel input.pd:not(:disabled), #panel button.pl:not(:disabled)')]; }
 function move(el, d){ const list = focusables(), i = list.indexOf(el) + d; if (list[i]) list[i].focus(); }
+// Choosing cells with the mouse. A plain press is still a click into the cell; it turns
+// into choosing only when the pointer is dragged onto another cell.
+let dragSel = null;
+const pdCellKey = el => siteKey(+el.dataset.t, el.dataset.s, +el.dataset.i);
+function markCell(el, on){ if (on) siteSel.add(pdCellKey(el)); else siteSel.delete(pdCellKey(el)); el.classList.toggle('sel', on); }
+const isCell = el => !!(el && el.classList && el.classList.contains('pd') && !el.disabled);
+document.addEventListener('mousedown', ev => {
+  const el = ev.target;
+  if (ev.button !== 0 || !examTab() || !isCell(el)) return;
+  if (selMode || ev.ctrlKey || ev.shiftKey) {
+    ev.preventDefault(); blurCell();
+    const on = !siteSel.has(pdCellKey(el)); markCell(el, on);
+    dragSel = { on, active: true };
+  } else dragSel = { on: true, active: false, from: el };
+});
+document.addEventListener('mouseover', ev => {
+  const el = ev.target;
+  if (!dragSel || !(ev.buttons & 1) || !isCell(el)) return;
+  if (!dragSel.active) { if (el === dragSel.from) return; dragSel.active = true; blurCell(); markCell(dragSel.from, true); }
+  markCell(el, dragSel.on);
+});
+document.addEventListener('mouseup', () => { const d = dragSel; dragSel = null; if (d && d.active) { const sel = window.getSelection && getSelection(); if (sel) sel.removeAllRanges(); draw(); } });
 document.addEventListener('keydown', ev => {
   const el = ev.target;
+  // Sites are chosen and the cursor is not in a box: a number sets them all (Shift = 10 and up, as in a cell), Esc drops the choice.
+  if (examTab() && siteSel.size && !document.getElementById('formView').classList.contains('hide') && !/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || '')) {
+    const code = ev.code || '';
+    const d = /^[0-9]$/.test(ev.key) ? +ev.key : (code.startsWith('Digit') ? +code.slice(5) : (code.startsWith('Numpad') && code.length === 7 ? +code.slice(6) : null));
+    if (d != null && !isNaN(d) && !ev.ctrlKey && !ev.altKey && !ev.metaKey && (d > 0 || ev.shiftKey)) { ev.preventDefault(); setSel(ev.shiftKey ? 10 + d : d); return; }
+    if (ev.key === 'Escape') { ev.preventDefault(); clearSel(); return; }
+  }
   if (el.classList && el.classList.contains('pd')) {
     const t = +el.dataset.t, s = el.dataset.s, i = +el.dataset.i;
     // ev.key is the digit unless Shift is held (then it is a symbol), so fall back to the physical key.
@@ -727,20 +799,11 @@ function unlockSec(sec){
 // a "healthy" default: the stage-3 rule (70% of ≥5mm teeth improved ≥2mm) is
 // what NHI pays on, so any improvement has to be entered by the dentist.
 function postTools(){
-  const lk = locked('post') ? 'disabled' : '', n = postSel.size;
+  const lk = locked('post') ? 'disabled' : '';
   return `<div class="aiBox"><button ${lk} onclick="copyBaseline()">產生術後編輯底稿（複製術前紀錄）</button>
     <span class="hint">把術前數值複製到術後還空著的格子當草稿（等於「沒有改善」），探診後只改有變化的點。牙位架構（缺牙、植牙、殘根、阻生齒）跟術前共用。</span>
-    <div class="aiRes"><span>批次輸入實測值：點牙位號碼選取（已選 <b>${n}</b> 顆${n ? '：' + [...postSel].sort((a, b) => ALL.indexOf(a) - ALL.indexOf(b)).join('、') : ''}），六個點都設為</span>
-      ${[1,2,3,4,5,6,7,8,9].map(v => `<button ${lk || !n ? 'disabled' : ''} onclick="postSetSel(${v})">${v}</button>`).join('')}<span>mm</span>
-      <button ${!n ? 'disabled' : ''} onclick="postSel.clear();draw()">取消選取</button>
-      <span class="hint">這是醫師輸入的實測值（不是草稿）；個別點不同時，設完再直接改那一格。</span></div>
+    ${selBar('post')}
     ${complianceBar()}</div>`;
-}
-function togglePostSel(t){ if (locked('post')) return; if (postSel.has(t)) postSel.delete(t); else postSel.add(t); draw(); }
-function postSetSel(v){
-  if (locked('post') || !postSel.size) return;
-  for (const t of postSel) if (present(t)) for (const s of ['b','l']) for (const i of [0,1,2]) setPd('post', t, s, i, v);
-  postSel.clear(); save(); draw();
 }
 function copyBaseline(){
   if (locked('post')) return;
@@ -1102,7 +1165,7 @@ async function openCourse(key){
       if (!rec) prefill();
     }
     S.patient = { name: course.name, chart: course.pid, id: course.idNo || '', sex: course.sex, age: course.age };
-    tab = 'pre'; plaqueIdx = 0; postSel.clear();
+    tab = 'pre'; plaqueIdx = 0; siteSel.clear(); selMode = false; document.body.classList.remove('selMode');
     document.getElementById('listView').classList.add('hide');
     for (const id of ['formView', 'backBtn', 'ptBar']) document.getElementById(id).classList.remove('hide');
     const fin = finishedAt ? `這份表已在 ${shortTime(finishedAt)} 按過「完成」。之後再修改的話，記得到「④ 預覽輸出表單」重新按一次完成，附件工具才會用新的內容。` : '';
