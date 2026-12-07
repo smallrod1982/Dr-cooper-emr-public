@@ -188,6 +188,7 @@
     <input id="findBox" placeholder="找姓名或病歷號" oninput="drawList()" size="16">
     <button onclick="loadCourses(true)">重新讀取</button>
     <button id="batchBtn" class="primary" onclick="batchDraft()" title="勾選的病患一位一位讓 AI 判讀環口片，產生術前囊袋和第 1 次牙菌斑的草稿">🤖 批次 AI 產生草稿</button>
+    <button id="sendBtn" class="primary" onclick="batchSend()" title="勾選的病患裡，醫師已經確認並鎖定的，把表單交給健保附件工具；助理在審核頁面確認後才會上傳到 Cooper">📤 批次送出給助理審核</button>
     <span style="margin-left:auto">清單上沒有？<input id="newPid" placeholder="病歷號" size="10" onkeydown="if(event.key==='Enter')openNew()"> <button onclick="openNew()">用病歷號開表</button></span>
     <span class="hint" id="listHint"></span>
   </div>
@@ -229,10 +230,10 @@
           ・點牙位號碼切換：正常 → 缺牙 → 植牙 → 殘根 → 阻生齒。後面四種都不填、不列入齒數計算。術前、術後囊袋和三次牙菌斑共用同一份牙位設定，在任何一頁改，其他頁和輸出的表單都會跟著變。<br>
           ・牙菌斑：點一下切換有／無，或按 1／0 連續輸入。<br>
           ・🤖 草稿：「AI 判讀並產生初稿」（或清單上的批次）讓 AI 看環口片的牙位和骨吸收分級，缺牙、植牙、殘根、阻生齒自動遮起來，空格依固定規則預填；牙菌斑可用快捷鍵或染色照片預填；術後可「一鍵填入基準值」（術前數值）。預填的格子都是草稿（虛線框），依實測改過的格子虛線會消失。<br>
-          ・🔒 每一部分核對完按「醫師確認並鎖定」；還有草稿或沒鎖定的部分時，不能完成、也不能下載表單。<br>
+          ・🔒 每一部分核對完按「醫師確認並鎖定」；還有草稿或沒鎖定的部分時，不能送出。<br>
           ・術後那一頁，格子裡淡色的數字是術前的值；底部綠線表示該部位改善 2mm 以上。<br>
           ・資料會自動儲存（從病患清單開啟時存在診所的共用資料夾，換電腦也接得上）。<br>
-          ・全部填好後，到「④ 預覽輸出表單」按「完成」；下次執行健保附件工具時，這兩張表會出現在審核頁面，確認後上傳到 Cooper。
+          ・鎖定之後，回「病患清單」勾選病患，按「批次送出給助理審核」；下次助理用健保附件工具找片時，這兩張表會出現在審核頁面，助理確認後才上傳到 Cooper。
         </div>
       </div>
     </div>
@@ -365,7 +366,10 @@ function esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace
 function cls(v){ return v >= 5 ? 'v5' : (v === 4 ? 'v4' : ''); }
 
 function renderTabs(){
-  const defs = [['pre','① 術前囊袋'],['post','② 術後囊袋'],['plaque','③ 牙菌斑'],['out','④ 預覽輸出表單']];
+  // No fourth step any more (2026-12-07, the clinic: 「移除第四步的 預覽輸出表單，改成在列表裡面新增一個批次…
+  // 的按鈕」, 「傳到附件工具讓助理審核」, 「只有醫師已經確認鎖定的可以」): the sheets are made and handed over
+  // from the patient list, batchSend below.
+  const defs = [['pre','① 術前囊袋'],['post','② 術後囊袋'],['plaque','③ 牙菌斑']];
   document.getElementById('tabs').innerHTML = defs.map(([k, l]) => `<button class="${tab===k?'on':''}" onclick="go('${k}')">${l}</button>`).join('');
 }
 // What the chart fails, in words -- shown above the figures all the time and
@@ -386,7 +390,6 @@ function warnings(){
 function go(k){
   if (k !== tab) siteSel.clear();
   tab = k; draw();
-  if (k === 'out') { const w = warnings(); if (w.length) setTimeout(() => alert('請注意，這份紀錄目前有以下狀況：\n\n・' + w.join('\n・')), 50); }
 }
 
 // ---- 批次輸入實測值: chosen sites all get one value ----
@@ -594,7 +597,7 @@ function draw(){
   const panel = document.getElementById('panel');
   if (tab === 'pre' || tab === 'post') panel.innerHTML = examPanel(tab);
   else if (tab === 'plaque') panel.innerHTML = plaquePanel();
-  else { panel.innerHTML = outPanel(); drawSheets(); }
+  else { tab = 'pre'; panel.innerHTML = examPanel('pre'); }
   renderStats();
 }
 
@@ -788,9 +791,10 @@ function lockSec(sec){
   S.locks[sec] = { at: nowLocal(), doctor: m.doctor, keptDrafts: n };
   S.draft[sec] = [];
   save(); draw();
+  if (API && course) banner('已鎖定。鎖定不會上傳任何東西；要交給助理，請回「病患清單」勾選這位病患，按「批次送出給助理審核」。', 'ok');
 }
 function unlockSec(sec){
-  if (!confirm(`解除「${SECS[sec]}」的鎖定？改完要重新按「醫師確認並鎖定」${finishedAt ? '，也要到「④ 預覽輸出表單」重新按完成' : ''}。`)) return;
+  if (!confirm(`解除「${SECS[sec]}」的鎖定？改完要重新按「醫師確認並鎖定」${finishedAt ? '，也要回病患清單再按一次「批次送出給助理審核」' : ''}。`)) return;
   S.locks[sec] = null; save(); draw();
 }
 
@@ -880,16 +884,15 @@ async function aiPlaque(fileList){
   finally { aiBusy = ''; if (course) draw(); }
 }
 
-// ---- output: the sheets that would be attached, drawn in the official layout ----
-function outPanel(){
-  const u = unconfirmed(), dis = u.length ? 'disabled' : '';
-  return `<div class="card"><div class="hint" style="margin-bottom:8px">這是填好後要附到病歷的兩張圖，版面照官方「牙周病檢查紀錄表（版本B）」和「牙菌斑控制紀錄表」排，方便審查醫師閱讀。${API && course ? '確認沒問題後按最下面的「完成」：圖會存起來，下次執行健保附件工具時出現在這個療程 91022C／91023C 那次就診的審核頁面，確認後上傳到 Cooper。' : ''}</div>
-    ${u.length ? `<div class="lockBar hasDraft"><span>還不能完成或下載（預覽上印著「草稿」）：${u.map(esc).join('；')}。請到各頁核對後按「醫師確認並鎖定」。</span></div>` : ''}
-    <canvas class="out" id="sheet1" width="1600" height="2140"></canvas>
-    <canvas class="out" id="sheet2" width="1600" height="2140"></canvas>
-    <div class="bar">${API && course ? `<button class="primary" ${dis} onclick="finish()">完成，交給健保附件工具上傳</button>` : ''}<button ${dis} onclick="dl('sheet1','牙周病檢查紀錄表')">下載第 1 張</button><button ${dis} onclick="dl('sheet2','牙菌斑控制紀錄表')">下載第 2 張</button></div></div>`;
+// ---- output: the sheets that get attached, drawn in the official layout ----
+// Drawn off screen when a chart is sent from the patient list (sendOne); there is no preview page.
+function sheetCanvases(){
+  if (document.getElementById('sheetHolder')) return;
+  const h = document.createElement('div'); h.id = 'sheetHolder';
+  h.style.cssText = 'position:absolute;left:-99999px;top:0;width:0;height:0;overflow:hidden';
+  h.innerHTML = '<canvas id="sheet1" width="1600" height="2140"></canvas><canvas id="sheet2" width="1600" height="2140"></canvas>';
+  document.body.appendChild(h);
 }
-function dl(id, name){ if (unconfirmed().length) return; const a = document.createElement('a'); a.href = document.getElementById(id).toDataURL('image/jpeg', 0.92); a.download = `${S.patient.name}_${name}.jpg`; a.click(); }
 function rocDate(iso){ if (!iso) return ''; const [y, m, d] = iso.split('-'); return `${+y - 1911}.${m}.${d}`; }
 
 function drawSheets(){
@@ -1019,7 +1022,11 @@ function statusChips(c){
   if (!s) return chip('還沒開始');
   if (s.broken) return chip('存檔讀不懂', 'part');
   const when = s.finishedAt ? shortTime(s.finishedAt).slice(0, 10) : '';
-  let h = s.finishedAt ? (courseDone(c) ? chip('全部完成 ' + when, 'ok') : chip('第一階段已完成 ' + when, 'part')) : '';
+  // Sent = the sheets were made and saved for the attachment tool (finishedAt). Changed since: must be sent again.
+  const stale = !!s.finishedAt && s.savedAt > s.finishedAt;
+  let h = s.finishedAt ? (courseDone(c) ? chip('已送出・全部完成 ' + when, 'ok') : chip((stale ? '之前送出 ' : '已送出・第一階段 ') + when, 'part')) : '';
+  if (stale) h += chip('送出後又改過，要再送一次', 'part');
+  else if (!s.finishedAt && sm && sm.ready) h += chip('🔒 已鎖定，可以送出', 'ok');
   if (sm) {
     const part = (n, all) => n >= all && all ? 'ok' : (n ? 'part' : '');
     h += chip(`術前 ${sm.preFilled}/${sm.sites}`, part(sm.preFilled, sm.sites)) + chip(`術後 ${sm.postFilled}/${sm.sites}`, part(sm.postFilled, sm.sites)) + chip(`牙菌斑 ${sm.plaqueDone} 次`, sm.plaqueDone >= 2 ? 'ok' : (sm.plaqueDone ? 'part' : ''));
@@ -1045,7 +1052,7 @@ function drawBatchProg(){
   box.classList.toggle('hide', !b);
   if (!b) { document.title = PAGE_TITLE; return; }
   const done = b.ok + b.fail, used = (Date.now() - b.startedAt) / 1000;
-  document.getElementById('bpTitle').textContent = `🤖 批次處理中：${done}／${b.total} 位完成` + (b.fail ? `（${b.fail} 位沒有完成）` : '');
+  document.getElementById('bpTitle').textContent = `${b.kind === 'send' ? '📤 送出給助理審核' : '🤖 批次處理中'}：${done}／${b.total} 位完成` + (b.fail ? `（${b.fail} 位${b.kind === 'send' ? '沒有送出' : '沒有完成'}）` : '');
   document.getElementById('bpFill').style.width = (b.total ? Math.round(100 * (done + (b.curKey ? 0.5 : 0)) / b.total) : 0) + '%';
   // The films already read cost no time, so the estimate only counts the patients that took a real call.
   const left = b.total - done, per = done ? used / done : 0;
@@ -1057,9 +1064,10 @@ function drawBatchProg(){
 }
 function stopBatch(){ if (batchProg && !batchProg.stopping) { batchProg.stopping = true; drawBatchProg(); } }
 function batchStep(text){ if (batchProg) { batchProg.step = text; batchProg.stepAt = Date.now(); drawBatchProg(); } }
+// A patient a batch has just dealt with stays on the list with its result line, finished or not.
 function listRows(){
   const doc = document.getElementById('docSel').value, only = document.getElementById('onlyOpen').checked, find = document.getElementById('findBox').value.trim();
-  return courses.filter(c => (!doc || (c.doctor || '（未填醫師）') === doc) && (!only || !courseDone(c)) && (!find || c.name.includes(find) || c.pid.includes(find)))
+  return courses.filter(c => (!doc || (c.doctor || '（未填醫師）') === doc) && (!only || !courseDone(c) || batchMsg[c.key]) && (!find || c.name.includes(find) || c.pid.includes(find)))
     .sort((a, b) => lastDate(b).localeCompare(lastDate(a)));
 }
 function selectAll(on){ batchSel = new Set(on ? listRows().map(c => c.key) : []); drawList(); }
@@ -1073,9 +1081,14 @@ async function batchDraft(){
   const who = (info.label || '設定的 AI 服務') + (info.model ? `（${info.model}）` : '');
   if (!confirm(`幫勾選的 ${keys.length} 位病患產生草稿：\n\n・每位的環口片送到 ${who} 判讀（已判讀過的片子不會重複收費），每位約半分鐘。\n・術前囊袋：遮起缺牙、植牙、殘根、阻生齒，空格依骨吸收分級預填草稿。\n・第 1 次牙菌斑：還沒有資料的話，依風險區預填草稿。\n・術後囊袋不會填；已鎖定的部分不會動。\n・所有預填的格子都是草稿，要醫師逐位打開核對、修改後按「醫師確認並鎖定」。\n\n提醒：${AI_REF_TEXT}\n\n處理時請不要關掉這個頁面。要開始嗎？`)) return;
   aiAsked = true;
+  const r = await runBatch('ai', keys, batchOne, '沒有完成：');
+  alert(`批次${r.skipped ? '已停止' : '完成'}（${r.used}）：${r.ok} 位產生草稿${r.fail ? `，${r.fail} 位沒有完成（看清單上的說明）` : ''}${r.skipped ? `，${r.skipped} 位還沒處理` : ''}。\n\n請醫師逐位打開，對照探診結果修改虛線框的草稿，再按「醫師確認並鎖定」。`);
+}
+// The ticked patients one by one, with the progress box; the list is read again at the end.
+async function runBatch(kind, keys, one, failPrefix){
   batchRunning = true;
   const nameOf = k => (courses.find(c => c.key === k) || {}).name || k;
-  batchProg = { total: keys.length, ok: 0, fail: 0, curKey: '', curName: '', step: '', stepAt: Date.now(), startedAt: Date.now(), stopping: false };
+  batchProg = { kind, total: keys.length, ok: 0, fail: 0, curKey: '', curName: '', step: '', stepAt: Date.now(), startedAt: Date.now(), stopping: false };
   batchTick = setInterval(drawBatchProg, 1000);
   drawList(); drawBatchProg();
   const keepS = S, keepCourse = course;
@@ -1084,8 +1097,8 @@ async function batchDraft(){
     for (const [n, key] of keys.entries()) {
       if (batchProg.stopping) { skipped = keys.length - n; break; }
       batchProg.curKey = key; batchProg.curName = nameOf(key); batchStep('讀取這位病患的表');
-      batchMsg[key] = `🤖 處理中（${n + 1}/${keys.length}）…`; drawList();
-      try { batchMsg[key] = await batchOne(key); ok++; } catch (e) { batchMsg[key] = '沒有完成：' + e.message; fail++; }
+      batchMsg[key] = `${kind === 'send' ? '📤' : '🤖'} 處理中（${n + 1}/${keys.length}）…`; drawList();
+      try { batchMsg[key] = await one(key); ok++; } catch (e) { batchMsg[key] = failPrefix + e.message; fail++; }
       batchProg.ok = ok; batchProg.fail = fail; batchProg.curKey = '';
       drawList(); drawBatchProg();
     }
@@ -1093,7 +1106,40 @@ async function batchDraft(){
   const used = mmss((Date.now() - batchProg.startedAt) / 1000);
   batchProg = null; drawBatchProg();
   await loadCourses(false);
-  alert(`批次${skipped ? '已停止' : '完成'}（${used}）：${ok} 位產生草稿${fail ? `，${fail} 位沒有完成（看清單上的說明）` : ''}${skipped ? `，${skipped} 位還沒處理` : ''}。\n\n請醫師逐位打開，對照探診結果修改虛線框的草稿，再按「醫師確認並鎖定」。`);
+  return { ok, fail, skipped, used };
+}
+// ---- sending: the locked charts become the two sheets and go to the attachment tool ----
+// What step 4's 「完成」 did, for many patients from the list: the sheets are drawn, saved in the
+// shared folder with the chart (/api/finish), and the next run of the attachment tool offers them
+// on the review page of the course's 91022C / 91023C visit. Nothing is written to Cooper here;
+// the assistant confirms and uploads there. Only a chart with nothing unconfirmed is sent: every
+// part that has values is locked by the dentist and no draft cell is left (the server checks again).
+// Sending again after a change replaces the sheets that were sent before.
+async function batchSend(){
+  if (batchRunning) return;
+  const keys = listRows().map(c => c.key).filter(k => batchSel.has(k));
+  if (!keys.length) { alert('請先勾選要送出的病患（表頭的勾選框可以全選目前清單）。'); return; }
+  if (!confirm(`把勾選的 ${keys.length} 位病患的表單送出給助理審核：\n\n・只送醫師已經「確認並鎖定」的。還有草稿、或有填了卻沒鎖定的部分，那一位會跳過，原因寫在清單上。\n・送出＝把「牙周病檢查紀錄表」和「牙菌斑控制紀錄表」轉成圖檔存起來。這裡不會寫進 Cooper：下次助理用健保附件工具找片時，這兩張表會出現在審核頁面，助理確認後才上傳。\n・之前送過、之後又改過的，會用新的蓋掉舊的。舊的如果已經附進 Cooper，要請助理在審核頁面撤回再上傳。\n\n要開始嗎？`)) return;
+  const r = await runBatch('send', keys, sendOne, '沒有送出：');
+  alert(`${r.skipped ? '已停止' : '送出完成'}（${r.used}）：${r.ok} 位處理好了${r.fail ? `，${r.fail} 位沒有送出（原因寫在清單上）` : ''}${r.skipped ? `，${r.skipped} 位還沒處理` : ''}。\n\n送出的表單，下次助理用健保附件工具找片時會出現在審核頁面。`);
+}
+async function sendOne(key){
+  const j = await api('/api/record?key=' + encodeURIComponent(key));
+  course = j.course; const rec = j.record;
+  if (!rec || !rec.state) throw new Error('還沒有填表');
+  S = normalize(rec.state);
+  S.patient = { name: course.name, chart: course.pid, id: course.idNo || '', sex: course.sex, age: course.age };
+  if (!anyLocked()) throw new Error('醫師還沒有按「確認並鎖定」');
+  const u = unconfirmed();
+  if (u.length) throw new Error(u.join('；'));
+  if (rec.finishedAt && !(rec.savedAt > rec.finishedAt)) return `之前送過了（${shortTime(rec.finishedAt)}），之後沒有改，不用再送`;
+  batchStep('產生表單圖檔');
+  sheetCanvases(); drawSheets();
+  const sheets = { perio_chart: document.getElementById('sheet1').toDataURL('image/jpeg', 0.92), plaque_record: document.getElementById('sheet2').toDataURL('image/jpeg', 0.92) };
+  batchStep('存到共用資料夾');
+  await api('/api/finish?key=' + encodeURIComponent(key), { body: { stateText: stateText(), summary: summaryOf(), baseSavedAt: rec.savedAt, sheets } });
+  const w = warnings();
+  return '✓ 已送出，等助理在健保附件工具審核上傳' + (rec.finishedAt ? '（蓋掉之前送的）' : '') + (w.length ? '　⚠ ' + w.join(' ') : '');
 }
 async function batchOne(key){
   const j = await api('/api/record?key=' + encodeURIComponent(key));
@@ -1130,8 +1176,10 @@ function drawList(){
   const all = document.getElementById('selAll');
   all.checked = rows.length > 0 && nSel === rows.length; all.disabled = batchRunning;
   const bb = document.getElementById('batchBtn');
-  bb.disabled = batchRunning || noAi(); bb.textContent = batchRunning ? `🤖 批次處理中 ${batchProg ? batchProg.ok + batchProg.fail : 0}／${batchProg ? batchProg.total : 0}…` : noAi() ? '🤖 批次 AI 產生草稿（沒有使用 AI，不能用）' : `🤖 批次 AI 產生草稿（已勾 ${nSel} 位）`;
+  bb.disabled = batchRunning || noAi(); bb.textContent = batchRunning && batchProg && batchProg.kind === 'ai' ? `🤖 批次處理中 ${batchProg.ok + batchProg.fail}／${batchProg.total}…` : noAi() ? '🤖 批次 AI 產生草稿（沒有使用 AI，不能用）' : `🤖 批次 AI 產生草稿（已勾 ${nSel} 位）`;
   if (noAi()) bb.title = NO_AI_TEXT;
+  const sb = document.getElementById('sendBtn');
+  sb.disabled = batchRunning; sb.textContent = batchRunning && batchProg && batchProg.kind === 'send' ? `📤 送出中 ${batchProg.ok + batchProg.fail}／${batchProg.total}…` : `📤 批次送出給助理審核（已勾 ${nSel} 位）`;
   document.getElementById('courseRows').innerHTML = rows.map(c =>
     `<tr class="row${batchProg && batchProg.curKey === c.key ? ' batchCur' : ''}" onclick="${batchRunning ? '' : `openCourse('${c.key}')`}"><td onclick="event.stopPropagation()"><input type="checkbox" ${dis} ${batchSel.has(c.key) ? 'checked' : ''} onchange="toggleSel('${c.key}',this.checked)"></td><td><b>${esc(c.name)}</b><br><span class="hint">${esc(c.pid)}　${esc(c.sex)} ${c.age == null ? '' : c.age + ' 歲'}</span></td>` +
     `<td>${c.visits.map(v => `<span class="chip">${v.codes.join('+')} ${v.date}</span>`).join('')}</td><td>${statusChips(c)}</td><td>${esc(c.doctor)}</td></tr>`).join('')
@@ -1168,7 +1216,7 @@ async function openCourse(key){
     tab = 'pre'; plaqueIdx = 0; siteSel.clear(); selMode = false; document.body.classList.remove('selMode');
     document.getElementById('listView').classList.add('hide');
     for (const id of ['formView', 'backBtn', 'ptBar']) document.getElementById(id).classList.remove('hide');
-    const fin = finishedAt ? `這份表已在 ${shortTime(finishedAt)} 按過「完成」。之後再修改的話，記得到「④ 預覽輸出表單」重新按一次完成，附件工具才會用新的內容。` : '';
+    const fin = finishedAt ? `這份表已在 ${shortTime(finishedAt)} 送出給助理審核。之後再修改的話，改完要重新鎖定，再回病患清單送出一次，附件工具才會用新的內容。` : '';
     banner([note, fin].filter(Boolean).join('<br>'), kind);
     setSaveState(baseSavedAt ? '上次儲存 ' + shortTime(baseSavedAt) : '還沒儲存過');
     draw(); loadPano(); window.scrollTo(0, 0);
@@ -1190,7 +1238,8 @@ function summaryOf(){
   const plaque = [0, 1, 2].map(k => { const p = plaqueScore(k); return { date: S.plaque[k].date, recorded: p.recorded, score: p.score }; });
   return { preFilled: c.preFilled, postFilled: c.postFilled, sites: c.sites, total: c.total, deep: c.deep, improved: c.improved, rate: c.rate,
            plaqueDone: plaque.filter(p => p.recorded > 0).length, plaque, preDate: S.exam.pre.date, postDate: S.exam.post.date, doctor: S.exam.pre.doctor || S.exam.post.doctor,
-           drafts: Object.values(S.draft).reduce((a, x) => a + x.length, 0), locked: Object.keys(SECS).filter(locked) };
+           drafts: Object.values(S.draft).reduce((a, x) => a + x.length, 0), locked: Object.keys(SECS).filter(locked),
+           ready: anyLocked() && unconfirmed().length === 0 };    // nothing left unconfirmed: may be sent from the list
 }
 function failSave(e, key){
   dirty = true;
@@ -1246,29 +1295,6 @@ try { const k = localStorage.getItem('perio_pano_size'); if (k) setPanoSize(k); 
 function openZoom(src){ document.getElementById('zoomImg').src = src; document.getElementById('zoom').className = ''; }
 function zoomClick(ev){ const z = document.getElementById('zoom'); if (ev.target.tagName === 'IMG' && !z.classList.contains('full')) { z.classList.add('full'); return; } z.className = 'hide'; }
 document.addEventListener('keydown', ev => { if (ev.key === 'Escape') document.getElementById('zoom').className = 'hide'; });
-
-async function finish(){
-  const u = unconfirmed();
-  if (u.length) { alert('還不能完成：\n\n・' + u.join('\n・') + '\n\n請到各頁核對後按「醫師確認並鎖定」。'); return; }
-  const w = warnings();
-  if (w.length && !confirm('這份紀錄目前有以下狀況：\n\n・' + w.join('\n・') + '\n\n還是要完成嗎？')) return;
-  drawSheets();
-  const sheets = { perio_chart: document.getElementById('sheet1').toDataURL('image/jpeg', 0.92), plaque_record: document.getElementById('sheet2').toDataURL('image/jpeg', 0.92) };
-  if (saveBlocked) { alert('這份表現在不能儲存，請先看頁面上方的說明。'); return; }
-  clearTimeout(saveTimer); saveTimer = null;
-  if (saving) await saving.catch(() => {});
-  const key = course.key;
-  setSaveState('儲存中…');
-  saving = api('/api/finish?key=' + encodeURIComponent(key), { body: { stateText: stateText(), summary: summaryOf(), baseSavedAt, sheets } });
-  try {
-    const j = await saving;
-    baseSavedAt = j.savedAt; finishedAt = j.finishedAt; dirty = false; dropLocal(key);
-    setSaveState('已儲存 ' + j.savedAt.slice(11, 16));
-    banner('已完成。下次執行健保附件工具時，這兩張表會出現在這個療程 91022C／91023C 那次就診的審核頁面（就算那次就診不在處理的日期範圍內也會列出），確認後上傳到 Cooper。', 'ok');
-    window.scrollTo(0, 0);
-  } catch (e) { failSave(e, key); if (!saveBlocked) alert('沒有完成：' + e.message); }
-  finally { saving = null; }
-}
 
 if (API) { document.getElementById('fileTag').classList.add('hide'); document.getElementById('ptBar').classList.add('hide'); document.getElementById('formView').classList.add('hide'); document.getElementById('listView').classList.remove('hide'); loadCourses(false); }
 else draw();

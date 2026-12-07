@@ -315,7 +315,7 @@ $scenes = @(
     ) },
     @{ Chapter = 'AI 填表'; Kind = 'card'; Title = 'AI 填表：只是少打字的起點'; Lines = @('AI 只看環口片：牙位狀態、骨吸收分級', 'AI 判讀只能當參考，醫師依 X 光片和臨床判斷', '預填的數字都是草稿（虛線框）', '照探診結果逐格修改，醫師確認並鎖定後才能完成'); Numbered = $true; Beats = @(
         'AI 只看*環口片*：判斷每顆牙是正常、缺牙、植牙還是殘根，以及*骨吸收分級*；它*不會*給囊袋深度，也不會看牙菌斑。AI 判讀的結果*只能當參考*，實際情況要醫師根據 X 光片和臨床檢查判斷。',
-        '預填的數字一律是*草稿*，用虛線框標出來。要照探診結果*逐格修改*，醫師確認並鎖定之後，才能完成上傳。') },
+        '預填的數字一律是*草稿*，用虛線框標出來。要照探診結果*逐格修改*，醫師確認並鎖定之後，才能送出給助理上傳。') },
     @{ Chapter = '術前囊袋'; Kind = 'rec'; Beats = @(
         @{ Say = '打開病患，AI 預填的格子是*虛線框*，缺牙和植牙已經自動標好。上方寫著 AI 判讀的結果；沒跑過批次的，也可以在這裡按「*AI 判讀並產生初稿*」。'; Do = {
             $pg = $script:Pages[$P]; $null = Show-El $pg '#panel .aiBox' 0.2; Cam-El $pg '#panel .aiBox' 60 0.35 1200
@@ -333,7 +333,7 @@ $scenes = @(
         @{ Say = '上面會寫還剩幾格草稿。核對完，醫師按「*醫師確認並鎖定*」；還有沒改過的草稿，確認視窗會提醒有幾格。'; Do = {
             $pg = $script:Pages[$P]; $null = Show-El $pg '#panel .lockBar' 0.2; Cam-El $pg '#panel .lockBar' 60 0.42 1200; Hover-El $pg '#panel .lockBar span' 0.3
             At 4.6; Click-El $pg '#panel .lockBar button'; Wait-For { Invoke-Js $pg "document.querySelector('#panel .lockBar').innerText.includes('解除')" } 8 '鎖定' } },
-        @{ Say = '鎖定之後就不能再改；要修改時，按「*解除鎖定修改*」。沒有鎖定的部分，*不能完成上傳*。'; Do = {
+        @{ Say = '鎖定之後就不能再改；要修改時，按「*解除鎖定修改*」。沒有鎖定的部分，*不能送出*。'; Do = {
             $pg = $script:Pages[$P]; $null = Show-El $pg '#panel .lockBar' 0.2; Hover-El $pg '#panel .lockBar button' } }
     ) },
     @{ Chapter = '牙菌斑'; Kind = 'rec'; Pre = { Cam-Full 0.01 }; Beats = @(
@@ -350,12 +350,13 @@ $scenes = @(
         @{ Say = '下面會自動算出這一次的*牙菌斑指數*。'; Do = {
             $pg = $script:Pages[$P]; $ix = "js:[...document.querySelectorAll('#panel .legend span')].filter(e => e.innerText.includes('牙菌斑指數')).pop()"; $null = Show-El $pg $ix 0.4; Cam-El $pg $ix 160 0.42 900; Hover-El $pg $ix 0.8 } }
     ) },
-    @{ Chapter = '輸出表單'; Kind = 'rec'; Pre = { Cam-Full 0.01 }; Beats = @(
-        @{ Say = '全部填好之後，到「*預覽輸出表單*」，會照官方的版面產生*牙周病檢查紀錄表*和*牙菌斑控制紀錄表*兩張圖。'; Do = {
-            $pg = $script:Pages[$P]; $tab = "js:[...document.querySelectorAll('#tabs button')].find(b => b.getAttribute('onclick') === `"go('out')`")"
-            At 1.6; Click-El $pg $tab; Wait-For { Invoke-Js $pg "!!document.getElementById('sheet1') && document.getElementById('sheet1').offsetHeight > 0" } 8 '切到預覽輸出表單'; Pause-Sec 1.5; $null = Show-El $pg '#sheet1' 0.12; Pause-Sec 1.2; Scroll-Page $pg 500 } },
-        @{ Say = '每一部分都鎖定之後，按「*完成，交給健保附件工具上傳*」。還有草稿或沒鎖定的，*不能完成*。'; Do = {
-            $pg = $script:Pages[$P]; $b = "js:[...document.querySelectorAll('#panel button')].find(b => b.textContent.includes('完成'))"; $null = Show-El $pg $b 0.3; Cam-El $pg $b 200 0.42 1100; Hover-El $pg $b } },
+    # 2026-12-07: the form's fourth step is gone; a locked chart is sent from the patient list.
+    # (Written with the new page; this chapter has not been recorded again yet -- try with -Fast first.)
+    @{ Chapter = '送出表單'; Kind = 'rec'; Pre = { Cam-Full 0.01 }; Beats = @(
+        @{ Say = '每一部分都由醫師*確認並鎖定*之後，回到「*病患清單*」。'; Do = {
+            $pg = $script:Pages[$P]; At 1.4; Click-El $pg '#backBtn'; Wait-For { Invoke-Js $pg "!document.getElementById('listView').classList.contains('hide')" } 8 '回到病患清單'; Pause-Sec 1.2 } },
+        @{ Say = '勾選病患，按「*批次送出給助理審核*」，就會產生*牙周病檢查紀錄表*和*牙菌斑控制紀錄表*兩張圖。還有草稿或沒鎖定的，*不會送出*。'; Do = {
+            $pg = $script:Pages[$P]; $cb = "#courseRows tr input[type=checkbox]"; At 0.8; Click-El $pg $cb -moveSec 0.5; Pause-Sec 0.6; $null = Show-El $pg '#sendBtn' 0.3; Cam-El $pg '#sendBtn' 200 0.42 1100; Hover-El $pg '#sendBtn' } },
         @{ Say = '下次執行健保附件工具時，這兩張表會出現在*第二、第三階段那次就診*的審核頁面，確認後跟 X 光片一起上傳。'; Do = { Cam-Full 1.2 } }
     ) },
     @{ Chapter = '提醒'; Kind = 'card'; Title = '最後提醒三件事'; Lines = @('當天的就診，隔天再處理', '每一張圖都要親眼確認', '全部做完，再關掉工具的視窗'); Numbered = $true; Beats = @(

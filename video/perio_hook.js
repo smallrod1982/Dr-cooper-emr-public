@@ -90,15 +90,5 @@
     fillPost(1e9); tab = 'post'; draw(); const box = document.getElementById('stats').closest('.card'); top(box); mark(box);
   } else if (s === 'plaque') {
     fillPost(1e9); tab = 'plaque'; plaqueIdx = 0; draw(); mark(document.querySelector('#panel .card'));
-  } else if (s === 'out') {
-    fillPost(1e9); tab = 'out'; draw(); const c = document.getElementById('sheet1'); top(c); mark(c);
-  } else if (s === 'finish') {
-    fillPost(1e9); tab = 'out'; draw();
-    // The sheets were shown in the scene before; here only the button and the result.
-    for (const c of document.querySelectorAll('canvas.out')) c.style.display = 'none';
-    const bar = document.querySelector('#panel .bar');
-    bar.insertAdjacentHTML('afterbegin', '<button class="primary">完成，交給健保附件工具上傳</button>');
-    mark(bar.firstElementChild);
-    banner('已完成。下次執行健保附件工具、處理到這個療程 91022C／91023C 那次就診時，這兩張表會出現在審核頁面，確認後上傳到 Cooper。', 'ok');
   }
 })();

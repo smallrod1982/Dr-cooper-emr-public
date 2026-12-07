@@ -110,22 +110,19 @@ const PERIO_API = { token: 'demo' };
   draw();
   if (s === 'post') { mark(document.querySelector('#panel .aiBox')); return; }
 
-  go('out');
-  if (s === 'out_draft') {
-    document.querySelector('.pano').style.display = 'none';
-    for (const c of document.querySelectorAll('canvas.out')) { c.style.width = '560px'; c.style.display = 'inline-block'; c.style.margin = '0 8px'; }
-    mark(document.querySelector('#panel .lockBar')); return;
-  }
+  // The dentist confirms the post-op drafts, locks, and records the second plaque score.
   for (const t of ALL.filter(present)) for (const sd of ['b','l']) for (const i of [0,1,2]) if (isDraft('post', t, sd, i)) setPd('post', t, sd, i, pdOf('post', t, sd)[i]);
   lockSec('post');
   go('plaque'); plaqueIdx = 1; draw(); S.plaque[1].date = '2026-11-25'; S.plaque[1].doctor = '陳醫師';
   for (const t of ALL.filter(present)) for (const sd of ['b','l']) for (const i of [0,1,2]) setPl(1, t, sd, i, rnd() < .18 ? 1 : 0);
   lockSec('pl1');
-  go('out');
-  document.querySelector('.pano').style.display = 'none';
-  for (const c of document.querySelectorAll('canvas.out')) { c.style.width = '560px'; c.style.display = 'inline-block'; c.style.margin = '0 8px'; }
-  if (s === 'out_ready') { mark(document.querySelector('#panel .bar .primary')); return; }
-  await finish(); await wait(50);
-  if (s === 'finish') { mark(document.getElementById('banner')); return; }
+  dirty = true; await saveNow(); await wait(50);
+
+  // Back on the list: this patient is locked and can be sent; the two others still hold drafts.
+  showList(); await wait(300);
+  selectAll(true); batchSel.delete('d_1150812'); drawList();
+  if (s === 'send_ready') { mark(document.getElementById('sendBtn')); for (const c of document.querySelectorAll('#courseRows .chip.ok')) if (/可以送出/.test(c.textContent)) mark(c); return; }
+  await batchSend(); await wait(300);
+  if (s === 'send_done') { for (const r of document.querySelectorAll('#courseRows tr')) { const h = r.querySelector('td:nth-child(4) .hint'); if (h) mark(h); } return; }
 })();
 //__END_SCENE__

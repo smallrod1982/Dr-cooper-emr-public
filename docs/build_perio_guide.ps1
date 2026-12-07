@@ -28,7 +28,7 @@ $demo = Join-Path $work 'perio_guide_demo.html'
 [IO.File]::WriteAllText($demo, $page, (New-Object Text.UTF8Encoding($false)))
 $url = 'file:///' + (($demo -replace '\\', '/') -replace ' ', '%20')
 
-$scenes = [ordered]@{ list = 560; batch = 560; pre_ai = 980; pre_edit = 980; pre_lock = 700; plaque = 980; post = 980; out_draft = 1000; out_ready = 1000; finish = 420 }
+$scenes = [ordered]@{ list = 560; batch = 560; pre_ai = 980; pre_edit = 980; pre_lock = 700; plaque = 980; post = 980; send_ready = 560; send_done = 560 }
 foreach ($s in $scenes.Keys) {
     $out = Join-Path $shots "$s.png"
     if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Force }

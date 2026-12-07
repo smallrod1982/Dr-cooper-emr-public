@@ -24,9 +24,16 @@
 #                   locking, post-op tools): video\牙周填表_醫師教學.mp4. Its
 #                   pictures come from docs\perio_guide_hook.js (made-up
 #                   patients, a drawn placeholder pano, a fixed AI reading).
+# -Video finding    the doctors' video on the X-ray finding page (list, filling
+#                   the template, writing to Cooper, films side by side, keys):
+#                   video\X光finding填寫_醫師教學.mp4. Its pictures come from
+#                   video\finding_hook.js (made-up patients, drawn placeholder
+#                   films, a write that goes nowhere).
+#
+# All three share video\work, so build one at a time.
 
 param(
-    [ValidateSet('main', 'perio')][string]$Video = 'main',
+    [ValidateSet('main', 'perio', 'finding')][string]$Video = 'main',
     [ValidateSet('auto', 'hsiaochen', 'local')][string]$Voice = 'auto',
     [string]$LocalVoice = 'Microsoft Hanhan Desktop',
     [int]$Port = 8799,
@@ -47,6 +54,7 @@ if (-not (Test-Path -LiteralPath $ffmpeg)) { throw "找不到 tools\ffmpeg.exe" 
 $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $edge) { throw "找不到 Microsoft Edge（用來拍示範頁面的畫面）" }
 $W = 1920; $H = 1080; $FPS = 30
+$FindingWidth = 1536    # CSS width of the finding page's shots: at 1440 the pano form's last lines fall below the picture
 $fontName = 'Microsoft JhengHei UI'
 
 # Runs a program hidden and returns @{ Code; Err } (ffmpeg reports on stderr).
@@ -159,14 +167,11 @@ $scenes = @(
         '牙菌斑顯示表*最多記三次*，至少術前、術後各一次。先在上面選第幾次，再填執行日期和醫師。',
         '牙菌斑染色之後，有染到的部位*點一下變紅色*。也可以用鍵盤，按 *1* 是有、按 *0* 是無，連續往下輸入。',
         '下面會自動算出這一次的*牙菌斑指數*。') },
-    @{ Chapter = '輸出表單'; Kind = 'page'; State = 'pf_out'; Beats = @(
-        '全部填好之後，到「預覽輸出表單」，就會產生*牙周病檢查紀錄表*和*牙菌斑控制紀錄表*兩張圖，版面照官方的表單排。',
-        '資料如果還有缺，例如部位沒填完、改善率不到，切到這一頁時會*跳出提醒*。') },
-    @{ Chapter = '輸出表單'; Kind = 'page'; State = 'pf_finish'; Beats = @(
-        '確認沒問題，就按「完成，交給健保附件工具上傳」。',
+    @{ Chapter = '送出表單'; Kind = 'page'; State = 'pf_list'; Beats = @(
+        '每一部分都由醫師確認並鎖定之後，回到「病患清單」，勾選病患，按「批次送出給助理審核」，就會產生*牙周病檢查紀錄表*和*牙菌斑控制紀錄表*兩張圖。',
         '下次執行健保附件工具時，這兩張表會自動出現在*第二、第三階段那次就診*的審核頁面，因為是打字產生的，*不用再核對身分*，確認後就跟 X 光片一起上傳。',
-        '第一階段填完術前囊袋和第一次牙菌斑，*當天就先按一次完成*，第二階段才附得上；第三階段填完術後的部分，再按一次。',
-        '之後如果又修改，記得再按一次完成。') },
+        '第一階段鎖定術前囊袋和第一次牙菌斑，*當天就先送一次*，第二階段才附得上；第三階段填完術後的部分，再送一次。',
+        '之後如果又修改，記得重新鎖定、再送一次。') },
     @{ Chapter = '換電腦與排除問題'; Kind = 'launcher'; Shot = 'launcher_check.png'; Boxes = @(, @(630, 60, 178, 34)); Beats = @(
         '換一台電腦使用，或是程式出現錯誤的時候，按「檢查這台電腦的設定」。',
         '它會逐項列出哪些已經準備好、*哪一項還缺*，以及要怎麼處理。') },
@@ -180,16 +185,17 @@ $scenes = @(
 if ($Video -eq 'perio') { $scenes = @(
     @{ Chapter = '簡介'; Kind = 'card'; Title = '牙周病統合治療　填表教學'; Sub = '給醫師看的操作說明'; Lines = @(); Beats = @(
         '這支影片介紹*牙周病統合治療*的填表頁面：怎麼用 AI 初稿少打字，同時讓每個數字都是*實際檢查*的結果。') },
-    @{ Chapter = '簡介'; Kind = 'card'; Title = '先記住三件事'; Lines = @('AI 只看環口片：牙位狀態、骨吸收分級', '預填的格子都是草稿（虛線框）', '醫師確認並鎖定後，才能完成、上傳'); Numbered = $true; Beats = @(
+    @{ Chapter = '簡介'; Kind = 'card'; Title = '先記住三件事'; Lines = @('AI 只看環口片：牙位狀態、骨吸收分級', '預填的格子都是草稿（虛線框）', '醫師確認並鎖定後，才能送出給助理上傳'); Numbered = $true; Beats = @(
         'AI 只看環口片，判讀每顆牙是*正常、缺牙、植牙還是殘根*，以及近心、遠心的*骨吸收分級*。它*不會*給囊袋深度，也不會給牙菌斑。',
         '程式依骨吸收分級預填的數字，一律是*草稿*，用虛線框標出來。',
-        '每一部分都要醫師核對後按「醫師確認並鎖定」，才能完成、交給健保附件工具上傳。') },
+        '每一部分都要醫師核對後按「醫師確認並鎖定」，才能送出，交給助理用健保附件工具上傳。') },
     @{ Chapter = '批次產生草稿'; Kind = 'page'; State = 'pg_list'; Beats = @(
         '在健保附件工具的視窗按「牙周病填表」，先在上面*選醫師*，下面會列出這位醫師正在做牙周病統合治療的病患。',
         'AI 看一張片子大約要*半分鐘*，所以可以在看診前先勾選病患，或勾最上面的格子*全選*，再按「批次 AI 產生草稿」。') },
     @{ Chapter = '批次產生草稿'; Kind = 'page'; State = 'pg_batch'; Beats = @(
         '程式會一位一位處理：遮起缺牙和植牙，術前囊袋的空格依規則預填，第一次牙菌斑依風險區預填。',
-        '*術後囊袋不會填*，已經鎖定的部分也*不會動*。處理時不要關掉這個頁面，做完清單上會寫著每位有幾格草稿待確認。') },
+        '*術後囊袋不會填*，已經鎖定的部分也*不會動*。處理時不要關掉這個頁面，做完清單上會寫著每位有幾格草稿待確認。',
+        '處理的時候，清單上方會顯示*進度*：完成幾位、正在處理誰、大約還要多久。想中途停下來，按「做完這一位就停」。') },
     @{ Chapter = '術前囊袋'; Kind = 'page'; State = 'pg_pre_ai'; Beats = @(
         '打開病患，術前囊袋上方是 AI 的區塊。沒跑過批次的，也可以在這裡按「AI 判讀並產生初稿」。',
         '環口片會送到審核頁面「設定」裡選的 AI 服務，送出前會先跟你確認。判讀結果和預填了幾格，會寫在按鈕下面。') },
@@ -198,10 +204,15 @@ if ($Video -eq 'perio') { $scenes = @(
         '鄰接面看*那一側*的骨吸收，中間取兩側比較輕的那一級。這只是讓你*少打字*的起點，不是診斷。') },
     @{ Chapter = '術前囊袋'; Kind = 'page'; State = 'pg_pre_edit'; Beats = @(
         '接著照探診結果修改。游標放在格子上直接按數字，打過的格子*虛線就消失*，代表這是醫師輸入的實測值。',
-        '量到的數字跟草稿一樣，也可以再打一次，這樣就分得清哪些是*真的量過*的。') },
+        '量到的數字跟草稿一樣，也可以再打一次，這樣就分得清哪些是*真的量過*的。',
+        '要一次改很多格，按住格子*拖曳*，或開「選取模式」再點，選到的格子會變*藍色*，再按數字就一次設好。') },
     @{ Chapter = '術前囊袋'; Kind = 'page'; State = 'pg_pre_lock'; Beats = @(
         '核對完，確認上面的檢查日期和醫師，按「醫師確認並鎖定」。',
-        '如果還有沒改過的草稿，確認視窗會*提醒有幾格*，按確定就當成實測值，鎖定紀錄上也會寫出來。要修改，按「解除鎖定修改」。') },
+        '如果還有沒改過的草稿，確認視窗會*提醒有幾格*，按確定就當成實測值，鎖定紀錄上也會寫出來。') },
+    @{ Chapter = '術前囊袋'; Kind = 'card'; Title = '鎖定之後'; Lines = @('還能改：按「解除鎖定修改」，改完再鎖一次', '鎖定不會上傳，只是記下醫師確認過', '有任何一部分鎖定時，缺牙、植牙的設定不能改'); Beats = @(
+        '鎖定之後*還能改*。那一頁上方有「解除鎖定修改」，按下去就能改，改完再按一次「醫師確認並鎖定」。',
+        '鎖定*不會上傳*任何東西，它只是記下這一頁的數字是醫師確認過的。',
+        '另外，只要有任何一部分是鎖定的，缺牙、植牙這些牙位設定就不能改，要先解除鎖定。') },
     @{ Chapter = '牙菌斑'; Kind = 'page'; State = 'pg_plaque'; Beats = @(
         '牙菌斑顯示表的缺牙和植牙，跟囊袋表*自動同步*。先選第幾次，填日期和醫師。',
         '上方有快捷按鈕：「全部設為 0」、「全部設為 1」，或是「依風險區預填草稿」，把大臼齒、下顎前牙舌側，和骨吸收中度以上那一側的鄰接面設為 1。',
@@ -209,23 +220,84 @@ if ($Video -eq 'perio') { $scenes = @(
         '填進去的一樣是草稿。對照染色結果改好，再按「醫師確認並鎖定」。') },
     @{ Chapter = '術後囊袋'; Kind = 'page'; State = 'pg_post'; Beats = @(
         '術後囊袋沒有 AI。按「產生術後編輯底稿」，會把術前的數值複製到術後空著的格子，等於*沒有改善*的起點。',
-        '探診後只改有變化的點。好幾顆牙一樣時，點牙位號碼選取，再按上面的數字，六個點一次設好；這是*實測值*，不是草稿。') },
+        '探診後只改有變化的點。好幾顆牙一樣時，點牙位號碼選*整顆*，或拖曳選*個別的點*，再按上面的數字，一次設好；這是*實測值*，不是草稿。') },
     @{ Chapter = '術後囊袋'; Kind = 'page'; State = 'pg_post'; Beats = @(
         '下面的進度條會即時算出：術前 5 毫米以上的牙，術後有幾顆至少一個點改善 2 毫米以上。第三階段要達到 *70%*。') },
     @{ Chapter = '術後囊袋'; Kind = 'card'; Title = '為什麼沒有「健康預設值」'; Lines = @('第三階段的給付看術後改善率', '預設成健康值，等於替病人產生改善', '改善的數字一定要醫師實際量'); Beats = @(
         '你可能會想，術後能不能直接預設成健康的 2、3 毫米？這個功能*刻意不做*。',
         '第三階段的健保給付看的就是改善率，預設成健康值，等於讓程式替病人*產生改善*。所以底稿只複製術前，改善的數字一定要醫師*實際量*了再填。') },
-    @{ Chapter = '完成與上傳'; Kind = 'page'; State = 'pg_out_draft'; Beats = @(
-        '到「預覽輸出表單」，會產生牙周病檢查紀錄表和牙菌斑控制紀錄表。',
-        '還有草稿或沒鎖定的部分時，表單上會印著「*草稿　未經醫師確認*」，上面列出還缺什麼，這時*不能完成*，也不能下載。') },
-    @{ Chapter = '完成與上傳'; Kind = 'page'; State = 'pg_out_ready'; Beats = @(
-        '每一部分都鎖定之後，浮水印就消失了，按「完成，交給健保附件工具上傳」。') },
-    @{ Chapter = '完成與上傳'; Kind = 'page'; State = 'pg_finish'; Beats = @(
-        '第一階段填完術前囊袋和第一次牙菌斑，*當天就先按一次完成*，第二階段才附得上。',
-        '第三階段填完術後囊袋和術後的牙菌斑，再按一次完成。之後如果解除鎖定修改過，記得*重新鎖定、重新完成*。') },
+    @{ Chapter = '送出給助理'; Kind = 'card'; Title = '從填表到進 Cooper，一共三步'; Lines = @('醫師確認並鎖定：只記錄確認，不產生圖、不上傳', '回病患清單按「批次送出給助理審核」：這時才轉成圖檔', '助理用健保附件工具找片、確認、上傳：才寫進 Cooper'); Numbered = $true; Beats = @(
+        '填好的表要進到 Cooper 的電子病歷，一共有*三步*，每一步都要有人按。',
+        '第一步，醫師確認並鎖定。這一步*不產生圖，也不上傳*。',
+        '第二步，回到病患清單，按「批次送出給助理審核」，這時才把表單*轉成圖檔*，存到診所的共用資料夾。',
+        '第三步，助理用健保附件工具找片，這張表會出現在審核頁面，助理確認、按上傳之後，*才寫進 Cooper*。') },
+    @{ Chapter = '送出給助理'; Kind = 'page'; State = 'pg_send_ready'; Beats = @(
+        '鎖定之後，按左上角的「病患清單」回到清單。鎖定好的病患，會標著「*已鎖定，可以送出*」。',
+        '勾選要送的病患，也可以*全選*，再按「批次送出給助理審核」。原本的第四頁「預覽輸出表單」已經拿掉了，不用再一位一位打開。') },
+    @{ Chapter = '送出給助理'; Kind = 'page'; State = 'pg_send_done'; Beats = @(
+        '程式*只送*醫師已經確認並鎖定的。還有草稿、或有填了卻沒鎖定的，會*跳過*，原因寫在那一位的下面。',
+        '第一階段鎖定術前囊袋和第一次牙菌斑之後，*當天就先送一次*，第二階段才附得上。',
+        '第三階段填完術後囊袋和術後的牙菌斑，鎖定之後*再送一次*。') },
+    @{ Chapter = '送出給助理'; Kind = 'card'; Title = '送出之後又修改'; Lines = @('改完要重新鎖定，再送出一次，新的會蓋掉舊的', '忘了再送：助理的審核頁面會提醒「這張圖是舊的」', '舊的已經附進 Cooper：請助理撤回，再上傳新的'); Beats = @(
+        '送出之後如果又解除鎖定修改，改完要*重新鎖定*，再回病患清單*送出一次*，新的會蓋掉舊的。清單上也會提醒你要再送一次。',
+        '如果忘了再送，助理找片的時候，審核頁面會提醒*這張圖是舊的*。',
+        '如果舊的那張已經附進 Cooper，Cooper 裡的*不會自動換*，要請助理在審核頁面撤回，再上傳新的。') },
     @{ Chapter = '提醒'; Kind = 'card'; Title = '最後提醒'; Lines = @('AI 初稿只是起點，數字以探診為準', '虛線框的草稿，要逐格核對', '每一部分都要醫師確認並鎖定', 'AI 的準確度還在實際使用中驗證'); Numbered = $true; Beats = @(
-        '最後提醒：AI 初稿只是*少打字的起點*，數字一定以探診為準。虛線框的草稿要逐格核對，每一部分都要醫師確認並鎖定。',
+        '最後提醒：AI 初稿只是*少打字的起點*，數字一定以探診為準。虛線框的草稿要逐格核對，每一部分都要醫師確認並鎖定，鎖定之後記得回清單*送出*。',
         'AI 判讀的準確度還在實際使用中驗證，發現常判錯的地方，請記下來回報。填表頁面右上角的「操作教學」，有同樣內容的圖文說明。') }
+) }
+
+# The doctors' video on the X-ray finding page (2026-12-07, the clinic: 「再製作 pano 填
+# finding 教學影片」). What it says about writing follows cooper_chart_write.ps1: only a line
+# that is still the bare template (or the tool's own last text), not while the visit is open
+# in Cooper, not once it went for signing.
+if ($Video -eq 'finding') { $scenes = @(
+    @{ Chapter = '簡介'; Kind = 'card'; Title = 'X 光 finding　填寫教學'; Sub = '給醫師看的操作說明'; Lines = @(); Beats = @(
+        '這支影片介紹 *X 光 finding* 的填寫頁面：左邊看片子，右邊填範本，按一下就寫進 Cooper 的病歷。') },
+    @{ Chapter = '簡介'; Kind = 'card'; Title = '這個頁面做三件事'; Lines = @('列出申報了 X 光、finding 還只有範本的就診', '左邊顯示那次就診的 X 光片，右邊把範本變成格子', '填好按「寫入」，直接寫進 Cooper 的「檢查項目及結果」'); Numbered = $true; Beats = @(
+        '申報環口片、根尖片、咬翼片的時候，Cooper 會帶出 finding 的*範本*，醫師要再把內容填進去。',
+        '這個頁面會找出*還只有範本、沒有填*的那幾筆，把那次就診的 X 光片和範本放在同一個畫面。',
+        '填好按「寫入」，內容就直接寫進 Cooper 病歷的「檢查項目及結果」，*不用再開 Cooper 一筆一筆找*。') },
+    @{ Chapter = '開啟頁面'; Kind = 'card'; Title = '從健保附件工具打開'; Lines = @('打開桌面的「健保附件工具」', '找到「X 光 finding 還沒填」那一塊', '「填寫 finding」：開這個頁面', '「列出還沒填的」：依醫師、日期列成清單，可以列印'); Beats = @(
+        '打開桌面的「健保附件工具」，視窗裡有一塊「X 光 finding 還沒填」，會寫出還有*哪幾天*沒填完。',
+        '按「填寫 finding」，瀏覽器就會打開這個頁面。',
+        '旁邊的「列出還沒填的」，會依*醫師、日期*列成一張清單，可以印出來對。') },
+    @{ Chapter = '病人清單'; Kind = 'page'; State = 'fd_list'; Beats = @(
+        '先在上面*選醫師*。左邊會列出這位醫師還沒填 finding 的病人，*一天一組*，上面也會寫還有幾筆沒填。',
+        '日期預設從*上個月一號*到今天，可以自己改。選好醫師之後，會自動打開第一位。',
+        '中間是這次就診的 X 光片，右邊是這位病人的範本。') },
+    @{ Chapter = '填寫範本'; Kind = 'page'; State = 'fd_fill'; Beats = @(
+        '範本裡每一行變成*一個格子*：missing、crown and bridge、impaction、residual root，直接打牙位，按 *Tab* 跳下一格。',
+        '牙周狀況是*勾選*的，用滑鼠點一下。沒有的項目*留空*就好。',
+        '還有要補充的，寫在「其他補充」，會加在最後面。',
+        '最下面那一塊，是*真正會寫進 Cooper 的內容*，邊打邊更新，寫入之前可以先看一眼。') },
+    @{ Chapter = '寫入'; Kind = 'page'; State = 'fd_written'; Beats = @(
+        '填好之後，按右上角的「寫入」。游標不在格子裡的時候，也可以直接按鍵盤的 *X*；在格子裡就按 *Ctrl 加 Enter*。',
+        '寫入之後，會*自動跳到下一位*還沒填的病人，剛寫好的那一位在清單上會*打勾*。',
+        '寫完才發現打錯，點回那一位，改好*再按一次寫入*，新的內容會蓋掉剛才寫的。') },
+    @{ Chapter = '看 X 光片'; Kind = 'page'; State = 'fd_grid'; Beats = @(
+        '這次就診如果有*好幾張片子*，會一次*全部並排*在上面。',
+        '下面那一排可以調*亮度、對比、銳利*，也可以*反白*。按「還原」就回到原來的樣子。') },
+    @{ Chapter = '看 X 光片'; Kind = 'page'; State = 'fd_grid_hide'; Beats = @(
+        '不想看的那一張，*點一下*就拿掉，剩下的會變大。要加回來，點下面的*縮圖*。',
+        '按「一次看一張」可以只看單張：*滾輪*放大縮小，按住*拖曳*移動，鍵盤的*上下鍵*換下一張。') },
+    @{ Chapter = '快捷鍵'; Kind = 'card'; Title = '只用鍵盤也可以'; Lines = @('← →：上一位、下一位病人', 'X：寫入（游標不在格子裡的時候）', 'Ctrl＋Enter：寫入（任何時候）', 'Tab：下一格　↑ ↓：換 X 光片'); Beats = @(
+        '習慣之後可以*只用鍵盤*。左右方向鍵換*上一位、下一位*病人；游標在格子裡的時候，要先移到文字的最前面或最後面，再按才會換。',
+        '按 *X* 寫入，或是 *Ctrl 加 Enter*。*Tab* 跳下一格，*上下鍵*換 X 光片。這些在填寫區的最下面都有寫。') },
+    @{ Chapter = '快捷鍵'; Kind = 'page'; State = 'fd_ask'; Beats = @(
+        '如果已經填了東西、*還沒寫入*就換病人，程式會先問你。',
+        '按 *Enter* 是寫入再換，按 *N* 是不寫入直接換，按 *Esc* 是留在這一位繼續填。') },
+    @{ Chapter = '寫入的規則'; Kind = 'card'; Title = '程式什麼時候不會寫'; Lines = @('只填「還沒寫」的：醫師在 Cooper 寫過的不會蓋掉', 'Cooper 的看診畫面還開著這位病人：要先關掉', '這次就診已經送到待簽區：不會再改，請在 Cooper 處理', '每一次寫入前後的內容，這台電腦都有紀錄'); Beats = @(
+        '為了不弄壞病歷，程式有幾條規則。第一，它只填*還只有範本*的那幾筆；醫師已經在 Cooper 寫過的，*不會蓋掉*。自己用這個頁面寫的，才可以再改再寫。',
+        '第二，Cooper 的看診畫面如果*還開著這位病人*，要先關掉才能寫入。',
+        '第三，這次就診的電子病歷如果*已經送到待簽區*，程式不會再改，要補寫請在 Cooper 處理。',
+        '另外，已經產生健保上傳清單的就診，病歷會更新，但清單裡那一份文字*不會自動跟著改*，所以最好在產生清單之前就填完。') },
+    @{ Chapter = '寫入的規則'; Kind = 'page'; State = 'fd_live'; Beats = @(
+        '右上角會寫現在是*練習模式*還是*正式模式*。練習模式只寫到一份複本，*Cooper 不會變*，可以放心試。',
+        '正式模式是紅色的，按鈕會寫「寫入 Cooper」，按下去就*真的寫進病歷*。要切換，按旁邊的按鈕。') },
+    @{ Chapter = '提醒'; Kind = 'card'; Title = '最後提醒'; Lines = @('寫入之前，看一眼最下面的內容', '看到紅色的正式模式，寫的就是真的病歷', '填完回 Cooper 抽看一兩筆', '片子找不到或不對，請回報'); Numbered = $true; Beats = @(
+        '最後提醒：寫入之前，*看一眼*最下面要寫進去的內容。看到紅色的正式模式，寫的就是*真的病歷*。',
+        '剛開始用的時候，填完回 Cooper *抽看一兩筆*。如果片子找不到、或顯示的不是這次就診的片子，請記下來回報。') }
 ) }
 
 # ---------------------------------------------------------------- 1. screenshots of the demo page
@@ -242,7 +314,20 @@ function Save-PageShot([string]$state, [string]$out, [string]$url, [int]$cssWidt
     if (-not (Test-Path -LiteralPath $out)) { throw "拍不到畫面 $state：$($r.Err)" }
     Start-Sleep -Milliseconds 300
 }
-if (-not $SkipCapture -and $Video -eq 'perio') {
+if (-not $SkipCapture -and $Video -eq 'finding') {
+    # The finding page with a made-up server inside (video\finding_hook.js).
+    Write-Host '拍 X 光 finding 填寫頁面的示範畫面…'
+    $hook = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'finding_hook.js'), [Text.Encoding]::UTF8)
+    $backend = [regex]::Match($hook, '(?s)//__BACKEND__(.*?)//__END_BACKEND__').Groups[1].Value
+    $sceneJs = [regex]::Match($hook, '(?s)//__SCENE__(.*?)//__END_SCENE__').Groups[1].Value
+    $page = [IO.File]::ReadAllText((Join-Path $root 'finding_form.html'), [Text.Encoding]::UTF8)
+    if ($page -notmatch '/\*__FINDING_API__\*/') { throw 'finding_form.html 裡找不到 /*__FINDING_API__*/' }
+    $page = $page.Replace('/*__FINDING_API__*/', $backend).Replace('</body>', "<script>`n$sceneJs`n</script>`n</body>")
+    $fdPage = Join-Path $work 'finding_demo.html'
+    [IO.File]::WriteAllText($fdPage, $page, (New-Object Text.UTF8Encoding($false)))
+    $fdUrl = 'file:///' + (($fdPage -replace '\\', '/') -replace ' ', '%20')
+    foreach ($s in 'list', 'fill', 'written', 'grid', 'grid_hide', 'ask', 'live') { Save-PageShot "fd_$s" (Join-Path $shots "fd_$s.png") "$fdUrl#s=$s" $FindingWidth 12000; Write-Host "  fd_$s" }
+} elseif (-not $SkipCapture -and $Video -eq 'perio') {
     # The form with the guide's made-up server inside (docs\perio_guide_hook.js).
     # The window is 16:9, so for the chart pages the panoramic film is hidden
     # (p=0) to make room; f=<selector> scrolls that part into view.
@@ -267,7 +352,7 @@ setTimeout(function () {
     $pgShots = [ordered]@{
         pg_list = 's=list'; pg_batch = 's=batch'; pg_pre_ai = 's=pre_ai'; pg_pre_edit = 's=pre_edit&p=0'
         pg_pre_lock = 's=pre_lock&p=0'; pg_plaque = 's=plaque&p=0'; pg_post = 's=post&p=0'
-        pg_out_draft = 's=out_draft'; pg_out_ready = 's=out_ready'; pg_finish = 's=finish'
+        pg_send_ready = 's=send_ready'; pg_send_done = 's=send_done'
     }
     foreach ($k in $pgShots.Keys) { Save-PageShot $k (Join-Path $shots "$k.png") "$perioUrl#$($pgShots[$k])" 1280 16000; Write-Host "  $k" }
 } elseif (-not $SkipCapture) {
@@ -301,7 +386,7 @@ setTimeout(function () {
     $pf = $null; $mapFile = Join-Path $PSScriptRoot 'real_xrays.local.json'
     if (Test-Path -LiteralPath $mapFile) { $pat = ([IO.File]::ReadAllText($mapFile, [Text.Encoding]::UTF8) | ConvertFrom-Json).perio_pano; if ($pat) { $pf = Get-ChildItem -LiteralPath (Join-Path $root 'xray_staging') -Recurse -File -Filter $pat -ErrorAction SilentlyContinue | Select-Object -First 1 } }
     if ($pf) { Copy-Item -LiteralPath $pf.FullName -Destination (Join-Path $work 'perio_pano.jpg') -Force }
-    foreach ($s in 'list', 'pano', 'pre', 'teeth', 'more', 'post', 'stats', 'plaque', 'out', 'finish') { Save-PageShot "pf_$s" (Join-Path $shots "pf_$s.png") "$perioUrl#s=$s" 1152 }
+    foreach ($s in 'list', 'pano', 'pre', 'teeth', 'more', 'post', 'stats', 'plaque') { Save-PageShot "pf_$s" (Join-Path $shots "pf_$s.png") "$perioUrl#s=$s" 1152 }
 }
 
 # ---------------------------------------------------------------- 2. frames and subtitle boxes
@@ -401,7 +486,7 @@ for ($si = 0; $si -lt $scenes.Count; $si++) {
 }
 $listFile = Join-Path $work 'clips.txt'
 [IO.File]::WriteAllLines($listFile, @($clipList | ForEach-Object { "file '" + ($_ -replace '\\', '/') + "'" }), (New-Object Text.UTF8Encoding($false)))
-$final = Join-Path $PSScriptRoot $(if ($Video -eq 'perio') { '牙周填表_醫師教學.mp4' } else { '健保附件工具_使用教學.mp4' })
+$final = Join-Path $PSScriptRoot $(switch ($Video) { 'perio' { '牙周填表_醫師教學.mp4' } 'finding' { 'X光finding填寫_醫師教學.mp4' } default { '健保附件工具_使用教學.mp4' } })
 $r = Invoke-Tool $ffmpeg @('-y', '-hide_banner', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', $listFile, '-c', 'copy', '-movflags', '+faststart', $final)
 if ($r.Code -ne 0) { throw "合併失敗：$($r.Err)" }
 Write-Host ("完成：{0}（{1:N0} 秒，{2:N1} MB）" -f $final, $total, ((Get-Item -LiteralPath $final).Length / 1MB))

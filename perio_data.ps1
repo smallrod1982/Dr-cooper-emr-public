@@ -16,7 +16,7 @@
 # the two sheet images do, because the official sheets carry them.
 # The JSON also says when the sheets were last made (finishedAt) and what the
 # chart said then (finishedSummary); a save after that means the images are
-# out of date until the dentist presses 「完成」 again.
+# out of date until the chart is sent again (「批次送出給助理審核」 on the patient list).
 #
 # Read-only towards Cooper. Dot-source after site_config.ps1, dbflib.ps1 and fastdbf.ps1.
 

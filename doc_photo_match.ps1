@@ -74,7 +74,7 @@ foreach ($r in $visitRows) { $k = Get-DocKey $r[0] $r[1]; [void]$visitKeys.Add($
 # Perio sheets finished on the form page lately: their stage-2/3 visits are
 # looked at too, even outside the dates asked for -- the stage-3 chart is often
 # finished a week or two after the 91023C visit. Never today's visits.
-if ($script:Site.PerioFormsFallback) { Write-Warning "連不到共用的牙周填表資料夾，這次找不到醫師在填表頁面完成的牙周表單（只會找相機資料夾的照片）。" }
+if ($script:Site.PerioFormsFallback) { Write-Warning "連不到共用的牙周填表資料夾，這次找不到醫師在填表頁面送出的牙周表單（只會找相機資料夾的照片）。" }
 $finishedPids = @(Get-PerioRecentlyFinished -Days 60)
 if ($finishedPids.Count -gt 0) {
     $todayRoc = ConvertTo-RocDateString (Get-Date)
@@ -86,7 +86,7 @@ if ($finishedPids.Count -gt 0) {
             [void]$visitKeys.Add($k); $dateByKey[$k] = $v.RocDate; $extra++
         }
     }
-    if ($extra -gt 0) { Write-Host "另外檢查 $extra 筆不在這段日期、但牙周表單最近才完成的就診" }
+    if ($extra -gt 0) { Write-Host "另外檢查 $extra 筆不在這段日期、但牙周表單最近才送出的就診" }
 }
 $codesByKey = @{}
 if ($visitKeys.Count -gt 0) {
@@ -233,14 +233,14 @@ foreach ($k in $todoKeys) {
             $done = ([datetime]$eform.Info.finishedAt).ToString('yyyy/MM/dd HH:mm')
             # Stage 3 claims the chart after treatment: say so when the post-treatment part is empty.
             $gap = ''
-            if ($eform.Stale) { $gap = "完成之後又改過（$(([datetime]$eform.Info.savedAt).ToString('yyyy/MM/dd HH:mm'))），這張圖是舊的；請醫師到牙周填表頁面再按一次「完成」後重新執行" }
+            if ($eform.Stale) { $gap = "送出之後又改過（$(([datetime]$eform.Info.savedAt).ToString('yyyy/MM/dd HH:mm'))），這張圖是舊的；請醫師重新鎖定後，在牙周填表的病患清單再按一次「批次送出給助理審核」，然後重新找片" }
             elseif ($codes -contains '91023C') {
                 if ($type -eq 'perio_chart' -and [int]$sm.postFilled -lt [int]$sm.sites) { $gap = "術後囊袋只填了 $([int]$sm.postFilled)/$([int]$sm.sites) 個部位" }
                 if ($type -eq 'plaque_record' -and [int]$sm.plaqueDone -lt 2) { $gap = "牙菌斑只記了 $([int]$sm.plaqueDone) 次（第三階段要術前、術後各一次）" }
             }
             [void]$found.Add([pscustomobject]@{
                 Id = "${baseId}1"; Name = $name; VisitDate = $display; Code = $code; DocType = $type
-                Via = "牙周填表頁面產生的「$label」（$done 完成）" + $(if ($gap) { "：$gap，請確認" } else { '' })
+                Via = "牙周填表頁面產生的「$label」（$done 送出）" + $(if ($gap) { "：$gap，請確認" } else { '' })
                 Confidence = $(if ($gap) { 'mid' } else { 'high' })
                 Source = $eform[$type]; PhotoPath = $eform[$type]
                 Status = $(if ($type -eq 'plaque_record') { 'Plaque Score：' + ((@($sm.plaque) | Where-Object { [int]$_.recorded -gt 0 } | ForEach-Object { "$($_.score)%" }) -join ' → ') }

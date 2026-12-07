@@ -68,8 +68,8 @@ function Add-Backdrop($g, $pal) {
     $cf = New-Object Drawing.StringFormat; $cf.Alignment = 'Center'; $cf.LineAlignment = 'Center'
     $g.DrawString('Dr', (New-Font 28 -Bold), (New-Brush $pal.Accent), (New-Object Drawing.RectangleF(44, 24, 68, 68)), $cf)
     $g.DrawString('Dr. Cooper EMR', (New-Font 30 -Bold), (New-Brush $pal.Accent), 124, 22, $typo)
-    $g.DrawString($(if ($Video -eq 'perio') { '示範牙醫診所．牙周病統合治療填表' } else { '示範牙醫診所．健保附件工具' }), (New-Font 20), (New-Brush $greyHex), 126, 64, $typo)
-    Add-Pill $g $(if ($Video -eq 'perio') { '醫師 小教室' } else { '附件工具 小教室' }) 1876 36 22 $pal.Accent 'FFFFFF' -Right
+    $g.DrawString($(switch ($Video) { 'perio' { '示範牙醫診所．牙周病統合治療填表' } 'finding' { '示範牙醫診所．X 光 finding 填寫' } default { '示範牙醫診所．健保附件工具' } }), (New-Font 20), (New-Brush $greyHex), 126, 64, $typo)
+    Add-Pill $g $(if ($Video -in 'perio', 'finding') { '醫師 小教室' } else { '附件工具 小教室' }) 1876 36 22 $pal.Accent 'FFFFFF' -Right
 }
 # White card with a soft shadow. (No $W/$H names here: PowerShell names are
 # not case-sensitive, so they would hide the frame size.)

@@ -89,7 +89,8 @@ function New-RecordText([string]$StateText, $Summary, [string]$FinishedAt, $Fini
 # What still keeps a chart from becoming the NHI sheets: cells that were
 # pre-filled (AI draft, "fill all", copied baseline) and not yet confirmed,
 # or a part with values that the dentist has not confirmed and locked
-# ("醫師確認並鎖定" in the page). The page checks the same before 完成;
+# ("醫師確認並鎖定" in the page). The page checks the same before it sends a chart
+# (批次送出給助理審核 on the patient list; until 2026-12-07 the 完成 button of a fourth step);
 # this is the server's own check, so a stale or edited page cannot skip it.
 function Get-PerioUnconfirmed([string]$StateText) {
     $s = $StateText | ConvertFrom-Json
@@ -211,7 +212,7 @@ while ($listener.IsListening) {
             }
             $rec = New-RecordText ([string]$body.stateText) $body.summary $finishedAt $finishedSummary
             Write-PerioFileAtomic (Get-PerioRecordPath $c.Key) ([Text.Encoding]::UTF8.GetBytes($rec.Text))
-            if ($path -eq '/api/finish') { Write-Host ("完成：{0} {1}（{2}）" -f $c.Name, $c.Pid, $c.Key) }
+            if ($path -eq '/api/finish') { Write-Host ("送出給助理審核：{0} {1}（{2}）" -f $c.Name, $c.Pid, $c.Key) }
             Send-Json $ctx 200 @{ savedAt = $rec.SavedAt; finishedAt = $rec.FinishedAt }
         } elseif ($path -eq '/docs/perio_guide.html') {
             # The doctors' guide (the form's 「📖 操作教學」 button) and its screenshots.
