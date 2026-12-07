@@ -74,6 +74,14 @@
   table.courses th{text-align:left;font-size:12px;color:var(--muted);font-weight:700;padding:10px 14px;border-bottom:1px solid var(--border);background:var(--soft)}
   table.courses td{padding:11px 14px;border-bottom:1px solid var(--border);vertical-align:top}
   table.courses tr:last-child td{border-bottom:0}
+  /* Batch progress (2026-12-07, the clinic: 「批次處理中 要顯示辨識進度」): stays at the top of the list while it runs */
+  #batchProg{position:sticky;top:0;z-index:5;margin-bottom:14px;background:var(--card);border:2px solid var(--accent);border-radius:14px;padding:12px 16px;box-shadow:var(--shadow)}
+  #batchProg .bpTop{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  #batchProg .bpTitle{font-weight:700;font-size:16px}
+  #batchProg .bpBar{height:12px;border-radius:999px;background:var(--border);overflow:hidden;margin:9px 0 7px}
+  #batchProg .bpFill{height:100%;background:var(--accent);border-radius:999px;transition:width .3s}
+  #batchProg button{font:inherit;margin-left:auto;padding:6px 13px;border-radius:9px;border:1px solid var(--border);background:var(--card);color:var(--text);cursor:pointer;font-weight:700}
+  table.courses tr.batchCur td{background:var(--accent-soft)}
   table.courses tr.row{cursor:pointer}
   table.courses tr.row:hover td{background:var(--accent-soft)}
   .chip{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:999px;margin:2px 4px 2px 0;background:var(--cell-off);color:var(--muted)}
@@ -178,6 +186,11 @@
     <button id="batchBtn" class="primary" onclick="batchDraft()" title="勾選的病患一位一位讓 AI 判讀環口片，產生術前囊袋和第 1 次牙菌斑的草稿">🤖 批次 AI 產生草稿</button>
     <span style="margin-left:auto">清單上沒有？<input id="newPid" placeholder="病歷號" size="10" onkeydown="if(event.key==='Enter')openNew()"> <button onclick="openNew()">用病歷號開表</button></span>
     <span class="hint" id="listHint"></span>
+  </div>
+  <div id="batchProg" class="hide">
+    <div class="bpTop"><span class="bpTitle" id="bpTitle"></span><span class="hint" id="bpTime"></span><button id="bpStop" onclick="stopBatch()">做完這一位就停</button></div>
+    <div class="bpBar"><div class="bpFill" id="bpFill" style="width:0"></div></div>
+    <div class="hint" id="bpNow"></div>
   </div>
   <table class="courses"><thead><tr><th><input type="checkbox" id="selAll" title="全選目前清單" onchange="selectAll(this.checked)"></th><th>病患</th><th>療程（Cooper 的就診）</th><th>填表進度</th><th>醫師</th></tr></thead><tbody id="courseRows"></tbody></table>
 </section>
@@ -959,6 +972,28 @@ function statusChips(c){
 // Post-op values are never touched. Locked parts are left alone. Everything
 // filled is a draft until the dentist opens the patient, checks and locks.
 let batchSel = new Set(), batchRunning = false, batchMsg = {};
+// What the progress box shows: how far the run is, who is being done and at which step,
+// how long it has taken and about how long is left (from the patients done so far).
+let batchProg = null, batchTick = null;
+const PAGE_TITLE = document.title;
+const mmss = sec => `${Math.floor(sec / 60)} 分 ${String(Math.floor(sec % 60)).padStart(2, '0')} 秒`;
+function drawBatchProg(){
+  const box = document.getElementById('batchProg'), b = batchProg;
+  box.classList.toggle('hide', !b);
+  if (!b) { document.title = PAGE_TITLE; return; }
+  const done = b.ok + b.fail, used = (Date.now() - b.startedAt) / 1000;
+  document.getElementById('bpTitle').textContent = `🤖 批次處理中：${done}／${b.total} 位完成` + (b.fail ? `（${b.fail} 位沒有完成）` : '');
+  document.getElementById('bpFill').style.width = (b.total ? Math.round(100 * (done + (b.curKey ? 0.5 : 0)) / b.total) : 0) + '%';
+  // The films already read cost no time, so the estimate only counts the patients that took a real call.
+  const left = b.total - done, per = done ? used / done : 0;
+  document.getElementById('bpTime').textContent = `已經 ${mmss(used)}` + (done && left ? `，照目前速度大約還要 ${Math.max(1, Math.round(per * left / 60))} 分鐘` : '');
+  document.getElementById('bpNow').textContent = b.stopping ? `做完「${b.curName}」就停（還有 ${Math.max(0, left - 1)} 位不會處理）…`
+    : b.curKey ? `正在處理第 ${done + 1} 位：${b.curName}　— ${b.step}（${Math.round((Date.now() - b.stepAt) / 1000)} 秒）` : '';
+  document.getElementById('bpStop').disabled = b.stopping;
+  document.title = `(${done}/${b.total}) ${PAGE_TITLE}`;
+}
+function stopBatch(){ if (batchProg && !batchProg.stopping) { batchProg.stopping = true; drawBatchProg(); } }
+function batchStep(text){ if (batchProg) { batchProg.step = text; batchProg.stepAt = Date.now(); drawBatchProg(); } }
 function listRows(){
   const doc = document.getElementById('docSel').value, only = document.getElementById('onlyOpen').checked, find = document.getElementById('findBox').value.trim();
   return courses.filter(c => (!doc || (c.doctor || '（未填醫師）') === doc) && (!only || !courseDone(c)) && (!find || c.name.includes(find) || c.pid.includes(find)))
@@ -975,18 +1010,27 @@ async function batchDraft(){
   const who = (info.label || '設定的 AI 服務') + (info.model ? `（${info.model}）` : '');
   if (!confirm(`幫勾選的 ${keys.length} 位病患產生草稿：\n\n・每位的環口片送到 ${who} 判讀（已判讀過的片子不會重複收費），每位約半分鐘。\n・術前囊袋：遮起缺牙、植牙、殘根、阻生齒，空格依骨吸收分級預填草稿。\n・第 1 次牙菌斑：還沒有資料的話，依風險區預填草稿。\n・術後囊袋不會填；已鎖定的部分不會動。\n・所有預填的格子都是草稿，要醫師逐位打開核對、修改後按「醫師確認並鎖定」。\n\n提醒：${AI_REF_TEXT}\n\n處理時請不要關掉這個頁面。要開始嗎？`)) return;
   aiAsked = true;
-  batchRunning = true; drawList();
+  batchRunning = true;
+  const nameOf = k => (courses.find(c => c.key === k) || {}).name || k;
+  batchProg = { total: keys.length, ok: 0, fail: 0, curKey: '', curName: '', step: '', stepAt: Date.now(), startedAt: Date.now(), stopping: false };
+  batchTick = setInterval(drawBatchProg, 1000);
+  drawList(); drawBatchProg();
   const keepS = S, keepCourse = course;
-  let ok = 0, fail = 0;
+  let ok = 0, fail = 0, skipped = 0;
   try {
     for (const [n, key] of keys.entries()) {
+      if (batchProg.stopping) { skipped = keys.length - n; break; }
+      batchProg.curKey = key; batchProg.curName = nameOf(key); batchStep('讀取這位病患的表');
       batchMsg[key] = `🤖 處理中（${n + 1}/${keys.length}）…`; drawList();
       try { batchMsg[key] = await batchOne(key); ok++; } catch (e) { batchMsg[key] = '沒有完成：' + e.message; fail++; }
-      drawList();
+      batchProg.ok = ok; batchProg.fail = fail; batchProg.curKey = '';
+      drawList(); drawBatchProg();
     }
-  } finally { S = keepS; course = keepCourse; batchRunning = false; }
+  } finally { S = keepS; course = keepCourse; batchRunning = false; clearInterval(batchTick); batchTick = null; }
+  const used = mmss((Date.now() - batchProg.startedAt) / 1000);
+  batchProg = null; drawBatchProg();
   await loadCourses(false);
-  alert(`批次完成：${ok} 位產生草稿${fail ? `，${fail} 位沒有完成（看清單上的說明）` : ''}。\n\n請醫師逐位打開，對照探診結果修改虛線框的草稿，再按「醫師確認並鎖定」。`);
+  alert(`批次${skipped ? '已停止' : '完成'}（${used}）：${ok} 位產生草稿${fail ? `，${fail} 位沒有完成（看清單上的說明）` : ''}${skipped ? `，${skipped} 位還沒處理` : ''}。\n\n請醫師逐位打開，對照探診結果修改虛線框的草稿，再按「醫師確認並鎖定」。`);
 }
 async function batchOne(key){
   const j = await api('/api/record?key=' + encodeURIComponent(key));
@@ -998,12 +1042,14 @@ async function batchOne(key){
   if (locked('pre')) notes.push('術前已鎖定，沒有動');
   else {
     try {
+      batchStep('取環口片、送 AI 判讀（沒判讀過的片子約半分鐘）');
       const a = await api('/api/ai/pano?key=' + encodeURIComponent(key), { body: {} });
       const r = applyPanoDraft(Object.assign(a.reading, { panoDate: a.panoDate }));
       notes.push(`術前預填 ${r.filled} 格` + (r.changed.length ? `，牙位 ${r.changed.join('、')}` : ''));
     } catch (e) { notes.push('環口片沒有判讀：' + e.message); }
   }
   if (!locked('pl0') && !secHasData('pl0')) notes.push(`第 1 次牙菌斑預填 ${plaqueRiskDraft(0)} 格`);
+  batchStep('儲存草稿');
   await api('/api/record?key=' + encodeURIComponent(key), { body: { stateText: stateText(), summary: summaryOf(), baseSavedAt: rec ? rec.savedAt : '' } });
   return '✓ ' + notes.join('；') + (Object.values(S.draft).some(a => a.length) ? '（草稿，待醫師確認）' : '');
 }
@@ -1021,10 +1067,10 @@ function drawList(){
   const all = document.getElementById('selAll');
   all.checked = rows.length > 0 && nSel === rows.length; all.disabled = batchRunning;
   const bb = document.getElementById('batchBtn');
-  bb.disabled = batchRunning || noAi(); bb.textContent = batchRunning ? '🤖 批次處理中…' : noAi() ? '🤖 批次 AI 產生草稿（沒有使用 AI，不能用）' : `🤖 批次 AI 產生草稿（已勾 ${nSel} 位）`;
+  bb.disabled = batchRunning || noAi(); bb.textContent = batchRunning ? `🤖 批次處理中 ${batchProg ? batchProg.ok + batchProg.fail : 0}／${batchProg ? batchProg.total : 0}…` : noAi() ? '🤖 批次 AI 產生草稿（沒有使用 AI，不能用）' : `🤖 批次 AI 產生草稿（已勾 ${nSel} 位）`;
   if (noAi()) bb.title = NO_AI_TEXT;
   document.getElementById('courseRows').innerHTML = rows.map(c =>
-    `<tr class="row" onclick="${batchRunning ? '' : `openCourse('${c.key}')`}"><td onclick="event.stopPropagation()"><input type="checkbox" ${dis} ${batchSel.has(c.key) ? 'checked' : ''} onchange="toggleSel('${c.key}',this.checked)"></td><td><b>${esc(c.name)}</b><br><span class="hint">${esc(c.pid)}　${esc(c.sex)} ${c.age == null ? '' : c.age + ' 歲'}</span></td>` +
+    `<tr class="row${batchProg && batchProg.curKey === c.key ? ' batchCur' : ''}" onclick="${batchRunning ? '' : `openCourse('${c.key}')`}"><td onclick="event.stopPropagation()"><input type="checkbox" ${dis} ${batchSel.has(c.key) ? 'checked' : ''} onchange="toggleSel('${c.key}',this.checked)"></td><td><b>${esc(c.name)}</b><br><span class="hint">${esc(c.pid)}　${esc(c.sex)} ${c.age == null ? '' : c.age + ' 歲'}</span></td>` +
     `<td>${c.visits.map(v => `<span class="chip">${v.codes.join('+')} ${v.date}</span>`).join('')}</td><td>${statusChips(c)}</td><td>${esc(c.doctor)}</td></tr>`).join('')
     || '<tr><td colspan="5" class="hint">沒有符合的療程。</td></tr>';
 }
