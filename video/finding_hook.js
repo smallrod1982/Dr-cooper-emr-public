@@ -53,8 +53,20 @@ const FINDING_API = { token: 'demo' };
     await new Promise(r => setTimeout(r, 30));
     if (p === '/api/list') return { rows: rows.map(r => Object.assign({}, r)), total: 46, live };
     if (p === '/api/films') { const r = rows.find(x => x.id === id); return { films: r.films.map(n => ({ file: n + '.png', kind: kind(n), date: r.date, source: n === 'pano' ? 'EzDent-i' : 'Dimaxis' })), notes: [] }; }
-    if (p === '/api/write') return { ok: true, live };
+    if (p === '/api/write') { window.demoWrites = (window.demoWrites || []).concat([body]); return { ok: true, live }; }
     if (p === '/api/mode') { live = !!body.live; return { live }; }
+    // AI drafts: a fixed, made-up reading per kind of film. No AI service is called.
+    if (p === '/api/ai/info') return { provider: 'demo', label: '示範用的 AI', model: '示範模型', hasKey: true };
+    if (p === '/api/ai/draft') {
+      const r = rows.find(x => x.id === body.id);
+      if (r.name === '林美玲') throw new Error('找不到這次就診的 X 光片');
+      if (r.code !== '012711') throw new Error('AI 只判讀環口片，這一筆不是環口片的代碼');    // as the real server answers
+      const second = r.name === '王小明';
+      const fields = second ? { missing: '38 48', crown_bridge: '', impaction: '18 28', residual_root: '' } : { missing: '18 28 38 48', crown_bridge: '16 26 crown, 44-46 bridge', impaction: '', residual_root: '36' };
+      r.ai = { version: 2, lineIkey: +r.id, code: r.code, at: '2026-12-08T09:30:00', pc: 'DEMO', model: '示範模型', filmDate: r.date, olderFilm: '', fields,
+        boneLoss: second ? 'none' : 'moderate', periodontal: second ? 'gingivitis' : 'periodontitis', notes: second ? [] : ['下顎前牙區影像重疊，看不清楚'] };
+      return Object.assign({}, r.ai);
+    }
     throw new Error('demo');
   };
   // Film addresses (/api/film?...&f=name) become the drawn placeholders.

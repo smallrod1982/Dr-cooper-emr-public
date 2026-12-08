@@ -39,6 +39,8 @@ video/*.mp4
 
 # Local fallback of the perio form charts (patient data), see site_config.ps1 perioFormsPath.
 perio_forms/
+# AI drafts of the X-ray finding page when kept on this PC (finding_ai.ps1), beside perio_forms.
+finding_drafts/
 
 # Which real films the how-to video uses (file names carry part of the chart number).
 video/*.local.json

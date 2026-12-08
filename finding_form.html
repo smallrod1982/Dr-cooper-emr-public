@@ -30,6 +30,12 @@
   .pt .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .pt .cd{font-size:12px;color:var(--muted);white-space:nowrap}
   .pt.done .nm{color:var(--good)} .pt.done .nm::before{content:"✓ "}
+  /* AI drafts (2026-12-08): dashed amber = filled by the AI, not yet checked by the dentist */
+  .pt .aiTag{flex:none;font-size:12px;border:1px dashed #f59e0b;background:#fffbeb;color:#92400e;border-radius:999px;padding:0 6px}
+  .frow input[type=text].ai{border:2px dashed #f59e0b;background:#fffbeb}
+  .opts .opt.ai{border:2px dashed #f59e0b;background:#fffbeb;color:#92400e}
+  #aiBatch.run{background:#fef3c7;border-color:#f59e0b;font-weight:700}
+  #aiState{color:#92400e;font-weight:700;white-space:nowrap}
   .empty{padding:24px 14px;color:var(--muted);line-height:1.7}
   #viewer{display:flex;flex-direction:column;min-width:0;background:#0f172a;color:#e2e8f0}
   #stage{flex:1;position:relative;overflow:hidden;cursor:grab;min-height:0}
@@ -94,6 +100,7 @@
   <label>就診日期 <input type="date" id="from"> ～ <input type="date" id="to"></label>
   <button id="reload">重新整理清單</button>
   <span id="count" style="color:var(--muted)"></span>
+  <button id="aiBatch" disabled>🤖 批次 AI 草稿</button><span id="aiState"></span>
   <div id="mode" class="mode practice"><span id="modeText"></span><button id="modeBtn"></button></div>
 </header>
 <main>
@@ -153,6 +160,7 @@ async function loadList(keepId){
   try {
     const d = await api(`/api/list?t=${FINDING_API.token}&from=${$('from').value}&to=${$('to').value}`);
     rows = d.rows; live = d.live; setMode();
+    if (!aiInfo) { try { aiInfo = await api('/api/ai/info'); } catch (e) { aiInfo = { hasKey: false }; } }
     const docs = [...new Set(rows.map(r => r.doctor))].sort();
     const want = localStorage.getItem('finding_doctor') || '';
     $('doctor').innerHTML = '<option value="">（請選醫師）</option>' + docs.map(n => `<option ${n === want ? 'selected' : ''}>${esc(n)}</option>`).join('');
@@ -163,15 +171,16 @@ async function loadList(keepId){
 function mine(){ const d = $('doctor').value; return d ? rows.filter(r => r.doctor === d) : []; }
 function drawList(){
   const list = mine(), doc = $('doctor').value;
-  const left = list.filter(r => !done.has(r.id)).length;
-  $('count').textContent = doc ? `還沒填 ${left} 筆` : `全部醫師共 ${rows.length} 筆`;
+  const left = list.filter(r => !done.has(r.id)).length, aiN = list.filter(r => r.ai && !done.has(r.id)).length;
+  $('count').textContent = doc ? `還沒填 ${left} 筆` + (aiN ? `（${aiN} 筆有 AI 草稿，等醫師確認）` : '') : `全部醫師共 ${rows.length} 筆`;
+  drawAi();
   if (!doc) { $('list').innerHTML = '<div class="empty">先在上面選醫師。</div>'; return; }
   if (!list.length) { $('list').innerHTML = '<div class="empty">✓ 這段日期的 X 光 finding 都填好了。</div>'; return; }
   let html = '', day = '';
   const wd = '日一二三四五六';
   for (const r of list) {
     if (r.date !== day) { day = r.date; const dt = new Date(day.replace(/\//g, '-')); html += `<h3>${dt.getMonth() + 1}/${dt.getDate()}（${wd[dt.getDay()]}）${r.today ? '今天' : ''}</h3>`; }
-    html += `<button class="pt ${cur && cur.id === r.id ? 'cur' : ''} ${done.has(r.id) ? 'done' : ''}" data-id="${r.id}"><span class="nm">${esc(r.name || r.pid)}</span><span class="cd">${r.sign ? `<b style="color:var(--bad)">${esc(r.sign)}</b> ` : ''}${esc(r.code)}${r.tooth ? ' ' + esc(r.tooth) : ''}</span></button>`;
+    html += `<button class="pt ${cur && cur.id === r.id ? 'cur' : ''} ${done.has(r.id) ? 'done' : ''}" data-id="${r.id}"><span class="nm">${esc(r.name || r.pid)}</span>${r.ai && !done.has(r.id) ? '<span class="aiTag" title="有 AI 草稿，等醫師對照 X 光片確認">🤖 草稿</span>' : ''}<span class="cd">${r.sign ? `<b style="color:var(--bad)">${esc(r.sign)}</b> ` : ''}${esc(r.code)}${r.tooth ? ' ' + esc(r.tooth) : ''}</span></button>`;
   }
   $('list').innerHTML = html;
   for (const b of $('list').querySelectorAll('.pt')) b.onclick = () => leave(b.dataset.id);
@@ -227,10 +236,100 @@ function compose(r){
 }
 function hasInput(r){ const d = drafts[r.id]; return !!d && (Object.values(d.values).some(v => (v || '').trim()) || Object.values(d.checks).some(a => (a || []).some(Boolean)) || (d.extra || '').trim()); }
 
+// ---- AI drafts ----
+// 2026-12-08, the clinic: 「填寫finding的頁面也順便加入AI辨識填寫草稿，跟牙週囊袋一樣可以批次
+// 填寫草稿，再由醫師確認後，再寫入cooper」. The server has the AI read the line's films
+// (finding_ai.ps1) and keeps what it says as r.ai. Here it goes into the template's boxes that
+// are still empty, shown dashed (d.aiMarks); a box the dentist types in stops being a draft.
+// Nothing of it is written until the dentist confirms in write(); a draft nobody touched is
+// not "something filled in" when moving to another patient, so Enter there cannot write it.
+// The same day: 「AI 判讀 只要判讀環口片，草稿填寫finding也只要寫範例的那幾項即可」 -- only the
+// pano codes get a draft, and only the lines of Cooper's pano template are filled: missing,
+// crown and bridge, impaction, and one of the three periodontal condition boxes (「只要填寫
+// 缺牙、crown bridge、impadtion (埋伏齒)、牙周狀況三個選一個」). Then: 「Residual root也填」
+// -- the clinic's extra "residual root" box is drafted too. Caries and the periapical /
+// bitewing lines are left to the dentist.
+let aiInfo = null, aiRun = null;
+const AI_MAP = [['missing', /missing/i], ['crown_bridge', /crown/i], ['impaction', /impact/i], ['residual_root', /residual\s*root/i]];
+const BONE = { none: '沒有明顯吸收', mild: '輕度', moderate: '中度', severe: '重度' };
+const PERIO_OPT = /^(healthy|gingivitis|periodontitis)$/i, PERIO_NAME = { healthy: 'healthy', gingivitis: 'Gingivitis', periodontitis: 'Periodontitis' };
+const isPano = r => r.pano != null ? !!r.pano : /34004C|012711/.test(r.code);
+function applyAi(r){
+  const d = drafts[r.id], a = r.ai;
+  if (!d || !a || d.aiApplied === a.at) return;
+  d.aiMarks = d.aiMarks || {};
+  let n = 0;
+  const perioTicked = d.parts.some((p, i) => p.type === 'opts' && p.opts.some((o, k) => PERIO_OPT.test(o.trim()) && (d.checks[i] || [])[k]));
+  d.parts.forEach((p, i) => {
+    if (p.type === 'field') {
+      if ((d.values[i] || '').trim()) return;
+      const m = AI_MAP.find(x => x[1].test(p.label));
+      const v = m ? (a.fields || {})[m[0]] : '';
+      if (v) { d.values[i] = v; d.aiMarks[i] = true; n++; }
+    } else if (p.type === 'opts' && a.periodontal && !perioTicked) {
+      // The one of healthy / Gingivitis / Periodontitis the AI suggests (the clinic: 「牙周狀況
+      // 三個選一個」), unless the dentist has ticked one already. Each is a line of its own in the template.
+      const k = p.opts.findIndex(o => o.trim().toLowerCase() === a.periodontal);
+      if (k >= 0) { (d.checks[i] = d.checks[i] || [])[k] = true; d.aiMarks['c' + i] = k; n++; }
+    }
+  });
+  d.aiApplied = a.at; d.aiFilled = n;
+  if (n) { d.aiPending = true; d.aiUsed = true; }
+}
+// Before a new reading replaces the old one: take out what the AI put in and nobody has touched.
+function clearAiMarks(d){
+  for (const key of Object.keys(d.aiMarks || {})) {
+    if (key[0] === 'c') { const i = key.slice(1); if (d.checks[i]) d.checks[i][d.aiMarks[key]] = false; } else d.values[key] = '';
+  }
+  d.aiMarks = {}; d.aiApplied = null; d.aiPending = false;
+}
+const aiCount = d => Object.keys((d && d.aiMarks) || {}).length;
+// Boxes the AI filled that the dentist has neither changed nor confirmed.
+const aiWaiting = d => !!(d && d.aiPending && aiCount(d));
+async function aiOne(r, fresh){
+  const a = await api('/api/ai/draft', { id: r.id, fresh: !!fresh });
+  r.ai = a;
+  if (drafts[r.id]) { clearAiMarks(drafts[r.id]); applyAi(r); }
+  return a;
+}
+function drawAi(){
+  const b = $('aiBatch'), doc = $('doctor').value, ok = aiInfo && aiInfo.hasKey;
+  b.className = aiRun ? 'run' : '';
+  b.textContent = aiRun ? (aiRun.stop ? '這一筆做完就停…' : '⏹ 做完這一筆就停') : '🤖 批次 AI 草稿';
+  b.disabled = aiRun ? aiRun.stop : !(doc && ok);
+  b.title = !ok ? '這台電腦沒有設定 AI（健保附件工具的「AI 設定」），不能產生草稿' : (!doc ? '先選醫師' : '讓 AI 判讀清單上環口片病人的環口片，產生 finding 草稿（只做環口片；根尖片、咬翼片不判讀）；醫師確認後才會寫入');
+  $('aiState').textContent = aiRun ? `AI 判讀環口片中 ${aiRun.i}／${aiRun.n}：${aiRun.name}（一筆約半分鐘）` : '';
+}
+async function aiBatch(){
+  if (aiRun) { aiRun.stop = true; drawAi(); return; }
+  if (!$('doctor').value || !(aiInfo && aiInfo.hasKey)) return;
+  const list = mine().filter(r => isPano(r) && !done.has(r.id) && !r.sign && !r.ai && !(drafts[r.id] && drafts[r.id].touched));
+  if (!list.length) { alert('這份清單裡沒有需要產生草稿的環口片。\n\nAI 只判讀環口片（根尖片、咬翼片不判讀）；已經有 AI 草稿、已經寫入、醫師已經動手填過、或電子病歷已送待簽區的，也不會再做。'); return; }
+  if (!confirm(`讓 AI 判讀 ${list.length} 筆環口片，產生 finding 草稿：\n\n・只做環口片，一筆一張；根尖片、咬翼片不判讀。\n・環口片會送到 ${aiInfo.label || 'AI 服務'}（${aiInfo.model || '預設模型'}）判讀，一張計費一次。\n・AI 只填這幾項：missing、crown and bridge、impaction、residual root，以及 periodontal condition 三個選一個（看得到骨吸收→Periodontitis；沒有骨吸收但有牙結石→Gingivitis；都沒有→healthy）。\n・產生的只是草稿，這一步不會寫進 Cooper。醫師逐位對照片子核對、修改，按「寫入」確認之後才寫入。\n・AI 看 X 光片會看錯，只能當參考。\n・一筆大約半分鐘。進行中可以按「做完這一筆就停」；判讀時換病人、看片會比較慢。\n\n要開始嗎？`)) return;
+  aiRun = { i: 0, n: list.length, stop: false, name: '' };
+  const fails = []; let ok = 0; const t0 = Date.now();
+  for (const r of list) {
+    if (aiRun.stop) break;
+    aiRun.i++; aiRun.name = r.name || r.pid; drawAi();
+    try { await aiOne(r); ok++; }
+    catch (e) { fails.push(`・${r.date.slice(5)} ${r.name || r.pid}：${e.message}`); if (/未使用AI/.test(e.message)) aiRun.stop = true; }    // no key, or AI switched off: the rest would fail the same way
+    drawList();
+    // The patient on screen got a draft: show it, unless the dentist is in the middle of typing there.
+    if (cur && cur.id === r.id && r.ai && !(drafts[r.id] && drafts[r.id].touched)) drawForm();
+  }
+  const stopped = aiRun.stop, skipped = list.length - ok - fails.length, sec = Math.round((Date.now() - t0) / 1000);
+  aiRun = null; drawList();
+  const MAX = 10;
+  alert(`${stopped && skipped ? '已停止' : 'AI 草稿完成'}（${Math.floor(sec / 60)} 分 ${String(sec % 60).padStart(2, '0')} 秒）：${ok} 筆產生了草稿${fails.length ? `，${fails.length} 筆沒有完成` : ''}${skipped ? `，${skipped} 筆還沒處理` : ''}。`
+    + (fails.length ? `\n\n沒有完成的：\n${fails.slice(0, MAX).join('\n')}${fails.length > MAX ? `\n・…還有 ${fails.length - MAX} 筆` : ''}` : '')
+    + (ok ? '\n\n清單上標「🤖 草稿」的就是。請醫師逐位打開，對照 X 光片核對、修改，再按「寫入」。' : ''));
+}
+
 function select(id){
   const r = rows.find(x => x.id === id); if (!r) return;
   cur = r;
   if (!drafts[id]) { const base = r.text.trim() ? r.text : r.template; drafts[id] = { parts: addExtraFields(parseTemplate(base), base), values: {}, checks: {}, extra: '' }; }
+  applyAi(r);
   drawList(); drawForm(); loadFilms(r);
 }
 function drawForm(){
@@ -242,12 +341,23 @@ function drawForm(){
   else if (r.inList) notes.push('<div class="note info">這次就診已經在 Cooper 的健保上傳清單裡。寫入後 Cooper 的病歷會更新，但清單裡那一份病歷文字是產生清單時複製的，不會自動跟著改。</div>');
   if (r.elsewhere) notes.push('<div class="note warn">這一筆的其他欄位（主訴、診斷、處置…）有寫字，finding 可能寫在那裡了，請先到 Cooper 看一下。</div>');
   if (r.state.startsWith('O 欄是空的')) notes.push('<div class="note warn">Cooper 裡這一筆的「檢查項目及結果」是空的（範本被刪掉了），這裡用範本重新帶出來。</div>');
+  const a = r.ai, marks = d.aiMarks || {};
+  if (a && !isDone) {
+    const about = `${esc((a.at || '').replace('T', ' ').slice(0, 16))}，${esc(a.model || '')}${a.filmDate ? `，看的是 ${esc(a.filmDate)} 的環口片` : ''}`;
+    const more = (a.olderFilm ? `<br>⚠ AI 看的環口片是 ${esc(a.olderFilm)} 拍的，不是這次就診當天。` : '')
+      + `<br>${a.boneLoss ? `AI 看到的齒槽骨：${BONE[a.boneLoss] || esc(a.boneLoss)}。` : ''}${a.periodontal ? `牙周狀況 AI 建議勾 ${PERIO_NAME[a.periodontal] || esc(a.periodontal)}（片子看不到牙齦，請醫師依臨床檢查決定）。` : '牙周狀況 AI 判斷不出來，沒有代勾。'}`
+      + ([].concat(a.notes || []).length ? `<br>AI 的說明：${[].concat(a.notes).map(esc).join('；')}` : '');
+    if (aiWaiting(d)) notes.push(`<div class="note warn" id="aiNote">🤖 <b>AI 草稿，還沒確認</b>（${about}）：虛線框的 ${aiCount(d)} 項是 AI 填的，<b>只能當參考</b>，請對照 X 光片逐項核對、修改。按「寫入」時會請醫師確認，確認後才寫入。${more}</div>`);
+    else if (d.aiUsed) notes.push(`<div class="note info" id="aiNote">🤖 這一筆用過 AI 草稿（${about}）；AI 填的格子，醫師都改過或確認過了。${more}</div>`);
+    else notes.push(`<div class="note info" id="aiNote">🤖 AI 判讀過了（${about}），沒有可以填進空格的項目。${more}</div>`);
+  }
   let fields = '';
   d.parts.forEach((p, i) => {
-    if (p.type === 'field') fields += `<div class="frow"><span class="lb">${esc(p.label)}</span><input type="text" data-i="${i}" value="${esc(d.values[i] || '')}"></div>`;
-    else if (p.type === 'opts') fields += `<div class="frow">${p.prefix ? `<span class="lb">${esc(p.prefix)}</span>` : '<span class="lb"></span>'}<span class="opts">${p.opts.map((o, k) => `<label class="opt ${(d.checks[i] || [])[k] ? 'on' : ''}"><input type="checkbox" data-i="${i}" data-k="${k}" ${(d.checks[i] || [])[k] ? 'checked' : ''}>${esc(o)}</label>`).join('')}</span></div>`;
+    if (p.type === 'field') fields += `<div class="frow"><span class="lb">${esc(p.label)}</span><input type="text" class="${marks[i] ? 'ai' : ''}" ${marks[i] ? 'title="AI 草稿：請對照 X 光片核對"' : ''} data-i="${i}" value="${esc(d.values[i] || '')}"></div>`;
+    else if (p.type === 'opts') fields += `<div class="frow">${p.prefix ? `<span class="lb">${esc(p.prefix)}</span>` : '<span class="lb"></span>'}<span class="opts">${p.opts.map((o, k) => `<label class="opt ${(d.checks[i] || [])[k] ? 'on' : ''} ${marks['c' + i] === k ? 'ai' : ''}"><input type="checkbox" data-i="${i}" data-k="${k}" ${(d.checks[i] || [])[k] ? 'checked' : ''}>${esc(o)}</label>`).join('')}</span></div>`;
     else if (p.line.trim()) fields += `<div class="static">${esc(p.line)}</div>`;
   });
+  const aiOk = aiInfo && aiInfo.hasKey;
   $('form').innerHTML = `
     <div id="top"><div style="flex:1;min-width:0"><div id="who">${esc(r.name || '')}<small>${esc(r.pid)}</small></div>
     <div id="meta">${esc(r.date)}${r.today ? '（今天）' : ''}　·　${esc(r.doctor)} 醫師<br>${esc(r.code)} ${esc(r.codeName)}${r.tooth ? '　牙位 ' + esc(r.tooth) : ''}</div></div>
@@ -260,16 +370,33 @@ function drawForm(){
       <button id="prevBtn">◂ 上一位<kbd>←</kbd></button>
       <button id="nextBtn">下一位 ▸<kbd>→</kbd></button>
       <button id="copyBtn">複製文字</button>
+      ${isPano(r) ? `<button id="aiBtn" ${aiOk && !r.sign && !aiRun ? '' : 'disabled'} title="${aiOk ? '讓 AI 判讀這一筆的環口片，把看到的填進範本還空著的格子（草稿，醫師確認後才寫入；計費一次）' : '這台電腦沒有設定 AI，不能產生草稿'}">🤖 ${a ? '重新 AI 判讀' : 'AI 判讀環口片'}</button>` : ''}
     </div>
     <div id="keys">
       <kbd>←</kbd> <kbd>→</kbd> <b>上一位／下一位病人</b>（游標在輸入框裡時，要移到文字最前面／最後面再按才會換）<br>
       <kbd>X</kbd> <b>寫入</b>（游標不在輸入框裡時）　<kbd>Ctrl</kbd>+<kbd>Enter</kbd> <b>寫入</b>（任何時候）<br>
       有填、還沒寫入就換病人：會先問，按 <kbd>Enter</kbd> <b>寫入再換</b>、<kbd>N</kbd> <b>不寫入</b>、<kbd>Esc</kbd> <b>留下</b><br>
-      <kbd>Tab</kbd> <b>下一格</b>　<kbd>↑</kbd> <kbd>↓</kbd> <b>換 X 光片</b>　<kbd>PageUp</kbd> <kbd>PageDown</kbd> <b>上一位／下一位</b>
+      <kbd>Tab</kbd> <b>下一格</b>　<kbd>↑</kbd> <kbd>↓</kbd> <b>換 X 光片</b>　<kbd>PageUp</kbd> <kbd>PageDown</kbd> <b>上一位／下一位</b><br>
+      🤖 <b>AI 草稿</b>（只有環口片）：虛線框是 AI 填的，只能當參考；醫師改過的格子虛線會消失。按寫入時要醫師確認才會寫入；沒確認就換病人，草稿會留著、不會寫入。
     </div></div>`;
-  for (const el of $('fields').querySelectorAll('input[type=text]')) el.oninput = () => { d.values[el.dataset.i] = el.value; drawPreview(); };
-  for (const el of $('fields').querySelectorAll('input[type=checkbox]')) el.onchange = () => { (d.checks[el.dataset.i] = d.checks[el.dataset.i] || [])[el.dataset.k] = el.checked; el.parentElement.classList.toggle('on', el.checked); drawPreview(); };
-  $('extra').oninput = () => { d.extra = $('extra').value; drawPreview(); };
+  // What the dentist types or ticks is theirs: that box stops being an AI draft.
+  for (const el of $('fields').querySelectorAll('input[type=text]')) el.oninput = () => { d.values[el.dataset.i] = el.value; d.touched = true; if (d.aiMarks) delete d.aiMarks[el.dataset.i]; el.classList.remove('ai'); el.removeAttribute('title'); drawPreview(); };
+  for (const el of $('fields').querySelectorAll('input[type=checkbox]')) el.onchange = () => { (d.checks[el.dataset.i] = d.checks[el.dataset.i] || [])[el.dataset.k] = el.checked; el.parentElement.classList.toggle('on', el.checked); d.touched = true; if (d.aiMarks) delete d.aiMarks['c' + el.dataset.i]; for (const o of el.closest('.opts').querySelectorAll('.opt')) o.classList.remove('ai');
+    // One of the three periodontal boxes ticked by hand: the AI's own tick on another of them, if still a draft, is taken out.
+    if (el.checked && PERIO_OPT.test(d.parts[el.dataset.i].opts[el.dataset.k].trim())) {
+      let redraw = false;
+      for (const key of Object.keys(d.aiMarks || {})) if (key[0] === 'c') { d.checks[key.slice(1)][d.aiMarks[key]] = false; delete d.aiMarks[key]; redraw = true; }
+      if (redraw) { drawForm(); return; }
+    }
+    drawPreview(); };
+  $('extra').oninput = () => { d.extra = $('extra').value; d.touched = true; drawPreview(); };
+  if ($('aiBtn')) $('aiBtn').onclick = async () => {
+    const b = $('aiBtn');
+    if (a && !confirm('重新讓 AI 判讀這一筆的環口片（會再計費一次）。\n\nAI 上次填的、醫師還沒改過的格子會換成新的結果；醫師改過的不會動。要繼續嗎？')) return;
+    b.disabled = true; b.textContent = '🤖 AI 判讀中…（約半分鐘）';
+    try { await aiOne(r, !!a); if (!drafts[r.id].aiFilled) toast('AI 判讀完了，沒有可以填進空格的項目。'); } catch (e) { toast(e.message, true); }
+    drawList(); if (cur && cur.id === r.id) drawForm();
+  };
   $('writeBtn').onclick = () => write(); $('nextBtn').onclick = () => move(1); $('prevBtn').onclick = () => move(-1);
   $('copyBtn').onclick = async () => { try { await navigator.clipboard.writeText(compose(cur)); toast('已複製，可以貼到 Cooper。'); } catch (e) { toast('複製失敗：' + e.message, true); } };
   drawPreview();
@@ -298,7 +425,9 @@ function move(n){
 let asking = null;
 function leave(toId){
   const r = cur;
-  if (r && toId !== r.id && !r.sign && hasInput(r) && changed(r)) {
+  // An AI draft the dentist has not touched is not theirs yet: no question, it stays a draft.
+  const d = r && drafts[r.id], aiOnly = aiWaiting(d) && !d.touched;
+  if (r && toId !== r.id && !r.sign && hasInput(r) && changed(r) && !aiOnly) {
     asking = toId;
     $('askTitle').textContent = `${r.name || r.pid} 的 finding ${done.has(r.id) ? '改過了，還沒寫入' : '還沒寫入'}`;
     $('askText').textContent = live ? '要先寫進 Cooper 再換病人嗎？' : '要先寫入（練習模式，不會動到 Cooper）再換病人嗎？';
@@ -320,10 +449,16 @@ async function write(thenId){
   const text = compose(r);
   // Written already and nothing changed since: nothing to do, just move on.
   if (!changed(r)) { if (thenId) select(thenId); else if (mine().some(x => !done.has(x.id))) step(1); else toast('內容沒有改，不用再寫。'); return; }
+  // AI drafts are written only after the dentist says they have been checked against the film.
+  const d = drafts[r.id];
+  if (aiWaiting(d)) {
+    if (!confirm(`這一筆有 ${aiCount(d)} 項是 AI 填的草稿（虛線框），醫師還沒有改過。\n\nAI 看 X 光片會看錯。醫師已經對照 X 光片逐項核對過了嗎？\n\n按「確定」＝醫師確認，${live ? '寫入 Cooper' : '寫入（練習）'}。\n按「取消」＝回去再看。`)) { drawForm(); return; }
+    d.aiPending = false; d.aiMarks = {};
+  }
   const btn = $('writeBtn'); btn.disabled = true; btn.textContent = '寫入中…';
   try {
     // Writing again replaces what was written here (the server checks the chart still holds exactly that).
-    await api('/api/write', { id: r.id, expectedOld: done.has(r.id) ? written[r.id] : r.text, text, by: $('doctor').value, live });
+    await api('/api/write', { id: r.id, expectedOld: done.has(r.id) ? written[r.id] : r.text, text, by: $('doctor').value, live, ai: !!d.aiUsed });
     done.add(r.id); written[r.id] = text;
     toast(live ? `已寫入 Cooper：${r.name || r.pid}` : `練習寫入完成（Cooper 沒有變）：${r.name || r.pid}`);
     const left = mine().filter(x => !done.has(x.id));
@@ -355,7 +490,7 @@ async function loadFilms(r){
     for (const t of $('thumbs').querySelectorAll('img')) t.onclick = () => { const i = +t.dataset.i; if (grid) { if (hidden.has(i)) hidden.delete(i); else if (shown().length > 1) hidden.add(i); } else filmIdx = i; showFilm(); };
     grid = films.length > 1;
     // Open on the kind of film the code is about.
-    const pano = /34004C|012711/.test(r.code); const k = films.findIndex(f => (f.kind === '環口片') === pano); filmIdx = k < 0 ? 0 : k;
+    const pano = isPano(r); const k = films.findIndex(f => (f.kind === '環口片') === pano); filmIdx = k < 0 ? 0 : k;
     showFilm();
   } catch (e) { if (cur && cur.id === r.id) $('stageMsg').textContent = e.message; }
 }
@@ -459,6 +594,7 @@ window.addEventListener('keydown', e => {
 });
 $('doctor').onchange = () => { localStorage.setItem('finding_doctor', $('doctor').value); cur = null; drawList(); const l = mine().filter(r => !done.has(r.id)); if (l.length) select(l[0].id); };
 $('reload').onclick = () => loadList(cur && cur.id);
+$('aiBatch').onclick = aiBatch;
 const today = new Date(); $('to').value = ymd(today); $('from').value = ymd(new Date(today.getFullYear(), today.getMonth() - 1, 1));
 $('from').onchange = $('to').onchange = () => loadList();
 loadList().then(() => { const l = mine().filter(r => !done.has(r.id)); if (l.length) select(l[0].id); });

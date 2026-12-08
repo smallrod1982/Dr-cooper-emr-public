@@ -19,6 +19,12 @@
 # panos; as PNG with Dimaxis's own display steps, see Export-VisitXraysHq) and, for the pano codes, EzDent-i's pano of that day (an older one,
 # with its date shown, when that day has none); if neither has anything, the
 # images already attached to the visit in Cooper. Kept in xray_staging\finding_films.
+#
+# AI drafts (2026-12-08, finding_ai.ps1; pano codes only): 「批次 AI 草稿」 sends the pano of each
+# line to the AI service of 「AI 設定」 and keeps what it reads as a draft. A draft
+# never reaches Cooper by itself: the page shows it in dashed boxes and writes
+# only after the dentist confirms. The draft of a line is dropped once the line
+# is really written.
 
 param(
     [int]$Port = 8790,
@@ -36,6 +42,7 @@ try {
     . "$PSScriptRoot\cooper_chart_write.ps1"
     . "$PSScriptRoot\dimaxis_sql_export.ps1"
     . "$PSScriptRoot\ezdent_pano_sql.ps1"
+    . "$PSScriptRoot\finding_ai.ps1"
 } catch { Write-Host "執行中斷：$($_.Exception.Message)"; exit 1 }
 
 # Clears this PC's old exported films, lists and logs (cleanup_old_files.ps1; 90 days unless set otherwise).
@@ -65,10 +72,13 @@ function Get-FindingList([datetime]$From, [datetime]$To) {
     $script:Rows = @{}
     foreach ($r in $res.Rows) { $script:Rows[[string]$r.LineIkey] = $r }
     $today = (Get-Date).ToString('yyyy/MM/dd')
+    $drafted = $null; try { $drafted = Get-FindingDraftKeys } catch { Write-Host "讀不到 AI 草稿的資料夾：$($_.Exception.Message)" }
     $out = foreach ($r in $res.Rows) {
-        [ordered]@{ id = [string]$r.LineIkey; pid = $r.Pid; visitNo = $r.VisitNo; name = $r.Name; date = $r.Date; today = ($r.Date -eq $today); doctor = $r.Doctor
-            code = $r.Code; codeName = $r.CodeName; tooth = $r.Tooth; state = $r.State; elsewhere = [bool]$r.Elsewhere; inList = [bool]$r.InList; sign = [string]$r.Sign
+        $o = [ordered]@{ id = [string]$r.LineIkey; pid = $r.Pid; visitNo = $r.VisitNo; name = $r.Name; date = $r.Date; today = ($r.Date -eq $today); doctor = $r.Doctor
+            code = $r.Code; pano = ($r.Code -in $panoCodes); codeName = $r.CodeName; tooth = $r.Tooth; state = $r.State; elsewhere = [bool]$r.Elsewhere; inList = [bool]$r.InList; sign = [string]$r.Sign
             text = $r.OText; template = $r.Template }
+        if ($drafted -and $drafted.Contains([string]$r.LineIkey)) { $d = Read-FindingDraft $r.LineIkey; if ($d -and [string]$d.code -eq [string]$r.Code) { $o.ai = $d } }
+        $o
     }
     return [ordered]@{ rows = @($out); total = $res.Total; from = $From.ToString('yyyy-MM-dd'); to = $To.ToString('yyyy-MM-dd') }
 }
@@ -139,6 +149,26 @@ function Get-VisitFilms($r) {
     return $res
 }
 
+# ---- AI draft of one line ----
+# Only the pano codes, and only the pano (2026-12-08, the clinic: 「AI 判讀 只要判讀
+# 環口片」): one film, that day's, else the older one EzDent gave (its date goes
+# into the draft). Periapicals and bitewings are never sent.
+function New-FindingAiDraft($r, [bool]$Fresh) {
+    if ($r.Code -notin $panoCodes) { throw 'AI 只判讀環口片，這一筆不是環口片的代碼' }
+    $vf = Get-VisitFilms $r
+    $f = @(@($vf.films) | Where-Object { $_.kind -eq '環口片' } | Sort-Object { [bool]$_.older })[0]
+    if (-not $f) { throw ('找不到這位病人的環口片' + $(if (@($vf.notes).Count) { '：' + (@($vf.notes) -join '；') } else { '' })) }
+    try { $rd = Get-FindingPanoReading -ImagePath (Join-Path $filmDir $f.file) -Fresh:$Fresh } catch { throw "AI 判讀失敗：$($_.Exception.Message)" }
+    if (-not $rd.film_ok) { throw ('AI 認為這張不是環口片，沒有產生草稿' + $(if ([string]$rd.note) { "（$([string]$rd.note)）" } else { '' })) }
+    return [ordered]@{
+        version = 2; lineIkey = [int]$r.LineIkey; code = [string]$r.Code
+        at = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss'); pc = $env:COMPUTERNAME
+        model = [string]$rd.model; filmDate = [string]$f.date
+        olderFilm = $(if ($f.older) { [string]$f.date } else { '' })
+        fields = $rd.fields; boneLoss = $rd.bone_loss; periodontal = $rd.periodontal; notes = @(@([string]$rd.note) | Where-Object { $_ })
+    }
+}
+
 function Send-Bytes($ctx, [int]$code, [string]$type, [byte[]]$bytes) {
     $ctx.Response.StatusCode = $code
     $ctx.Response.ContentType = $type
@@ -157,6 +187,7 @@ try { $listener.Start() } catch { Write-Host "執行中斷：無法啟動 findin
 # Practice starts from a fresh copy of the table each time (so the same line can be practised on again).
 if (-not (Get-FindingLive)) { Write-Host '準備練習用的複本…'; try { [void](New-ChartPracticeCopy) } catch { Write-Host "執行中斷：做不出練習用的複本：$($_.Exception.Message)"; exit 1 } }
 Write-Host $(if (Get-FindingLive) { '正式模式：按「寫入」會寫進 Cooper 的病歷。' } else { '練習模式：按「寫入」只會寫到複本，不會動到 Cooper。' })
+Write-Host "AI 草稿存在：$(Get-FindingDraftDir)$(if ($script:Site.PerioFormsFallback) { '（連不到共用資料夾，這次存在這台電腦，別台電腦看不到）' } else { '' })"
 Write-Host "finding 填寫頁面已就緒：$url"
 if (-not $NoAutoOpen) { Start-Process $url }
 
@@ -204,11 +235,27 @@ while ($listener.IsListening) {
             $live = Get-FindingLive
             # The page says which mode it believes it is in; a write meant as practice must never land in Cooper.
             if ([bool]$body.live -ne $live) { Send-Json $ctx 409 @{ error = '模式已經改了（練習／正式），請重新整理頁面。' }; continue }
+            # A text that began as an AI draft: the page sends it only after the dentist confirmed it; the log says so.
+            $by = [string]$body.by + $(if ($body.ai) { '（AI 草稿，醫師確認後寫入）' } else { '' })
             try {
-                $w = Set-CooperFinding -LineIkey $r.LineIkey -ExpectedOld ([string]$body.expectedOld) -NewText ([string]$body.text) -Template ([string]$r.Template) -By ([string]$body.by) -Practice:(-not $live)
+                $w = Set-CooperFinding -LineIkey $r.LineIkey -ExpectedOld ([string]$body.expectedOld) -NewText ([string]$body.text) -Template ([string]$r.Template) -By $by -Practice:(-not $live)
             } catch { Send-Json $ctx 400 @{ error = $_.Exception.Message }; continue }
-            Write-Host ("{0}{5}：{1} {2} {3}（{4}）" -f $(if ($live) { '已寫入 Cooper' } else { '練習寫入（複本）' }), $r.Date, $r.Pid, $r.Code, [string]$body.by, $(if ($w.Rewrite) { '（改寫剛才寫的）' } else { '' }))
+            Write-Host ("{0}{5}：{1} {2} {3}（{4}）" -f $(if ($live) { '已寫入 Cooper' } else { '練習寫入（複本）' }), $r.Date, $r.Pid, $r.Code, $by, $(if ($w.Rewrite) { '（改寫剛才寫的）' } else { '' }))
+            # Written for real: the draft has done its work. (Practice keeps it, to practise on again.)
+            if ($live) { try { Remove-FindingDraft $r.LineIkey } catch {} }
             Send-Json $ctx 200 @{ ok = $true; live = $live }
+        } elseif ($path -eq '/api/ai/info') {
+            Send-Json $ctx 200 (Get-PerioAiModelInfo)
+        } elseif ($path -eq '/api/ai/draft' -and $isPost) {
+            # Blocks this single-threaded server while the AI reads (about half a minute); the page waits.
+            $body = Read-Body $req
+            $r = $script:Rows[[string]$body.id]
+            if (-not $r) { Send-Json $ctx 404 @{ error = '清單裡找不到這一筆，請重新整理。' }; continue }
+            if ([string]$r.Sign) { Send-Json $ctx 400 @{ error = '這次就診的電子病歷已經送到待簽區，不產生草稿' }; continue }
+            Write-Host "AI 判讀 X 光片產生草稿：$($r.Date) $($r.Pid) $($r.Code)"
+            try { $draft = New-FindingAiDraft $r ([bool]$body.fresh) } catch { Send-Json $ctx 502 @{ error = [string]$_.Exception.Message }; continue }
+            try { Save-FindingDraft $r.LineIkey $draft } catch { Send-Json $ctx 500 @{ error = "草稿存不進去（$(Get-FindingDraftDir)）：$($_.Exception.Message)" }; continue }
+            Send-Json $ctx 200 $draft
         } else {
             Send-Json $ctx 404 @{ error = 'not found' }
         }
