@@ -224,6 +224,10 @@ foreach ($k in $todoKeys) {
     # are typed, not handwritten: whose they are is certain.
     $eform = $null
     if (@($codes | Where-Object { $_ -in $PerioCodes }).Count -gt 0) { try { $eform = Get-PerioFinishedSheets $pid_ $rocDate } catch { Write-Warning "讀不到牙周填表資料：$($_.Exception.Message)" } }
+    # 91018C (2026-12-09, the clinic): the sheets of the patient's course serve again while the
+    # record on them is within a year before this visit (perio_data.ps1 Get-PerioReusableSheets).
+    $reusable = @{}
+    if ($codes -contains $PerioMaintenanceCode) { try { $reusable = Get-PerioReusableSheets $pid_ $rocDate } catch { Write-Warning "讀不到牙周填表資料：$($_.Exception.Message)" } }
     foreach ($type in (Get-RequiredDocTypes -Codes $codes)) {
         $code = @($codes | Where-Object { $docTypesByCode.ContainsKey($_) -and $docTypesByCode[$_] -contains $type } | Select-Object -First 1)[0]
         $label = $docTypeLabel[$type]
@@ -235,7 +239,10 @@ foreach ($k in $todoKeys) {
             $gap = ''
             if ($eform.Stale) { $gap = "送出之後又改過（$(([datetime]$eform.Info.savedAt).ToString('yyyy/MM/dd HH:mm'))），這張圖是舊的；請醫師重新鎖定後，在牙周填表的病患清單再按一次「批次送出給助理審核」，然後重新找片" }
             elseif ($codes -contains '91023C') {
-                if ($type -eq 'perio_chart' -and [int]$sm.postFilled -lt [int]$sm.sites) { $gap = "術後囊袋只填了 $([int]$sm.postFilled)/$([int]$sm.sites) 個部位" }
+                # The post-op chart has its own tooth list since 2026-12-09 (a tooth extracted during
+                # treatment), so its own count of sites; a record saved before that has only .sites.
+                $postSites = $(if ($null -ne $sm.postSites) { [int]$sm.postSites } else { [int]$sm.sites })
+                if ($type -eq 'perio_chart' -and [int]$sm.postFilled -lt $postSites) { $gap = "術後囊袋只填了 $([int]$sm.postFilled)/$postSites 個部位" }
                 if ($type -eq 'plaque_record' -and [int]$sm.plaqueDone -lt 2) { $gap = "牙菌斑只記了 $([int]$sm.plaqueDone) 次（第三階段要術前、術後各一次）" }
             }
             [void]$found.Add([pscustomobject]@{
@@ -251,6 +258,38 @@ foreach ($k in $todoKeys) {
         }
         $inWindow = @($docs | Where-Object { $_.Type -eq $type -and $_.Time -ge $winFrom -and $_.Time -lt $winTo })
         $own = @($inWindow | Where-Object { $_.OwnerPid -eq $pid_ } | Sort-Object { [Math]::Abs(($_.Time - $visitDay).TotalDays) })
+        # 91018C: the course's sheet from the form page, unless it is more than a year old or the
+        # patient has a sheet photographed after it (a newer record: that one is offered as usual).
+        $reuse = $reusable[$type]    # empty unless the visit has 91018C
+        $reuseNote = ''
+        # Nothing on the form page at all and no photo either: the dentist can make the chart there.
+        $fillHint = $(if (-not $reuse -and $type -eq 'perio_chart' -and $codes -contains $PerioMaintenanceCode) { '這位病患在牙周填表頁面沒有一年內的囊袋紀錄表：也可以請醫師在牙周填表頁面填一張 91018C 的囊袋紀錄表（病患清單上標著「91018C 需要囊袋紀錄表」），送出後再重新找片。' } else { '' })
+        if ($reuse) {
+            $recDay = $reuse.Date.ToString('yyyy/MM/dd')
+            # The pocket chart goes without the improvement rate (the clinic, 2026-12-09): a 91018C
+            # chart never had one, a course's chart is offered as a copy with that line painted over.
+            $sheetPath = $reuse.Path; $noRate = ''
+            if ($type -eq 'perio_chart' -and -not $reuse.TooOld) {
+                try { $sheetPath = Get-PerioChartFor91018 $reuse } catch { $sheetPath = $null; $noRate = "牙周填表頁面有紀錄日期 $recDay 的「$label」，但做不出去掉改善率的版本（$($_.Exception.Message)），沒有採用。" }
+            }
+            if ($reuse.TooOld) { $reuseNote = "牙周填表頁面有這位病患的「$label」，但紀錄日期 $recDay 距離這次就診超過一年，沒有採用。" + $(if ($type -eq 'perio_chart') { '請醫師在牙周填表頁面填一張 91018C 的囊袋紀錄表（病患清單上標著「91018C 需要囊袋紀錄表」）。' } else { '' }) }
+            elseif (-not $sheetPath) { $reuseNote = $noRate }
+            elseif (@($own | Where-Object { $_.Time.Date -gt $reuse.Date }).Count -gt 0) { $reuseNote = "牙周填表頁面另有紀錄日期 $recDay 的「$label」，比拍照的這張舊，沒有採用。" }
+            else {
+                $sm = $reuse.Summary
+                $done = ([datetime]$reuse.Info.finishedAt).ToString('yyyy/MM/dd HH:mm')
+                $gap = $(if ($reuse.Stale) { "送出之後又改過（$(([datetime]$reuse.Info.savedAt).ToString('yyyy/MM/dd HH:mm'))），這張圖是舊的；請醫師重新鎖定後，在牙周填表的病患清單再按一次「批次送出給助理審核」，然後重新找片" } else { '' })
+                [void]$found.Add([pscustomobject]@{
+                    Id = "${baseId}1"; Name = $name; VisitDate = $display; Code = $code; DocType = $type
+                    Via = "牙周填表頁面產生的「$label」（紀錄日期 $recDay，在這次就診前一年內；$done 送出" + $(if ($type -eq 'perio_chart') { $(if ($reuse.IsMaint) { '；91018C 的囊袋紀錄表' } else { '；統合治療的表，已去掉改善率' }) } else { '' }) + '）' + $(if ($gap) { "：$gap，請確認" } else { '' })
+                    Confidence = $(if ($gap) { 'mid' } else { 'high' })
+                    Source = $sheetPath; PhotoPath = $sheetPath
+                    Status = $(if ($type -eq 'plaque_record') { 'Plaque Score：' + ((@($sm.plaque) | Where-Object { [int]$_.recorded -gt 0 } | ForEach-Object { "$($_.score)%" }) -join ' → ') } else { '' })
+                    IdentityVerified = (-not $gap)
+                })
+                continue
+            }
+        }
         if ($own.Count -gt 0) {
             $i = 0
             foreach ($d in ($own | Select-Object -First 3)) {
@@ -261,7 +300,7 @@ foreach ($k in $todoKeys) {
                     Via = "$label（$($d.Time.ToString('yyyy/MM/dd')) 拍）：$($d.Reason)"
                     Confidence = @{ verified = 'high'; likely = 'mid'; weak = 'low' }[$d.Strength]
                     Source = $d.Path; PhotoPath = $d.Path
-                    Status = "辨識備註：$($d.Note)$several"
+                    Status = "辨識備註：$($d.Note)$several" + $(if ($reuseNote) { "　$reuseNote" } else { '' })
                     IdentityVerified = [bool]($d.Strength -eq 'verified' -and $own.Count -eq 1)
                 })
             }
@@ -271,7 +310,7 @@ foreach ($k in $todoKeys) {
         $orphans = @($inWindow | Where-Object { -not $_.OwnerPid } | Sort-Object { [Math]::Abs(($_.Time - $visitDay).TotalDays) } | Select-Object -First 3)
         if ($orphans.Count -eq 0) {
             $shownTo = $winTo.AddDays(-1); if ($shownTo -gt $to) { $shownTo = $to }
-            [void]$missing.Add([pscustomobject]@{ Id = $baseId; Name = $name; VisitDate = $display; Code = $code; Note = $(if ($docNoAi) { "沒有 AI 辨識，認不出相機資料夾裡哪張是「$label」（$($winFrom.ToString('yyyy/MM/dd')) ~ $($shownTo.ToString('yyyy/MM/dd'))）：請用「自己選檔案」選表單照片；牙周病檢查紀錄表、牙菌斑控制紀錄表也可以改用牙周填表頁面產生。" } else { "找不到「$label」的照片（相機資料夾 $($winFrom.ToString('yyyy/MM/dd')) ~ $($shownTo.ToString('yyyy/MM/dd'))）。請確認表單拍了沒有、照片有沒有留在相機資料夾。" }) })
+            [void]$missing.Add([pscustomobject]@{ Id = $baseId; Name = $name; VisitDate = $display; Code = $code; Note = $(if ($docNoAi) { "沒有 AI 辨識，認不出相機資料夾裡哪張是「$label」（$($winFrom.ToString('yyyy/MM/dd')) ~ $($shownTo.ToString('yyyy/MM/dd'))）：請用「自己選檔案」選表單照片；牙周病檢查紀錄表、牙菌斑控制紀錄表也可以改用牙周填表頁面產生。" } else { "找不到「$label」的照片（相機資料夾 $($winFrom.ToString('yyyy/MM/dd')) ~ $($shownTo.ToString('yyyy/MM/dd'))）。請確認表單拍了沒有、照片有沒有留在相機資料夾。" }) + $reuseNote + $fillHint })
             continue
         }
         $i = 0

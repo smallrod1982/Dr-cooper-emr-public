@@ -5,6 +5,8 @@
 # run of the attachment tool (run_attachment_review.ps1 -> doc_photo_match.ps1)
 # offers them for the course's 91022C / 91023C visit, so they go into Cooper
 # through the same review-and-upload step as everything else.
+# Since 2026-12-09 the list also carries 91018C visits that need a pocket chart of
+# their own (perio_data.ps1, the 91018C part): the same page with one examination.
 #
 #   powershell -ExecutionPolicy Bypass -File perio_server.ps1     (32-bit PowerShell, for the EzDent ODBC driver)
 #
@@ -36,14 +38,32 @@ if ($StorePath) { $script:Site.PerioFormsPath = $StorePath; $script:Site.PerioFo
 try { & "$PSScriptRoot\cleanup_old_files.ps1" -Auto } catch { Write-Host "自動清理沒有完成（不影響使用）：$($_.Exception.Message)" }
 $panoDir = Join-Path $PSScriptRoot 'xray_staging\perio_pano'
 $token = [guid]::NewGuid().ToString('N')
-$script:Courses = @(); $script:CoursesAt = [datetime]::MinValue
+$script:Courses = @(); $script:CourseList = @(); $script:CoursesAt = [datetime]::MinValue
 $script:EzConn = $null; $script:EzError = ''
 
-function Get-Courses([switch]$Fresh) {
+$script:MaintList = @(); $script:MaintAt = [datetime]::MinValue; $script:MaintRange = '|'
+function ConvertTo-ListDate([string]$s) {
+    $d = [datetime]::MinValue
+    if ($s -and [datetime]::TryParseExact($s, 'yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$d)) { return $d }
+    return $null
+}
+# The courses, and after them the 91018C visits that need a pocket chart of their own
+# (2026-12-09, perio_data.ps1). Those are listed for the dates the dentist set on the list
+# (-From / -To, yyyy-MM-dd); a call without them keeps the dates asked for last.
+function Get-Courses([switch]$Fresh, [string]$From, [string]$To) {
     if ($Fresh -or ((Get-Date) - $script:CoursesAt).TotalSeconds -gt 60) {
-        $script:Courses = @(Get-PerioCourses -SinceDays $SinceDays)
+        $script:CourseList = @(Get-PerioCourses -SinceDays $SinceDays)
         $script:CoursesAt = Get-Date
     }
+    $range = $(if ($PSBoundParameters.ContainsKey('From') -or $PSBoundParameters.ContainsKey('To')) { "$From|$To" } else { $script:MaintRange })
+    if ($Fresh -or $range -ne $script:MaintRange -or ((Get-Date) - $script:MaintAt).TotalSeconds -gt 60) {
+        $a = @{}; $f = ConvertTo-ListDate ($range -split '\|')[0]; $t = ConvertTo-ListDate ($range -split '\|')[1]
+        if ($f) { $a.From = $f }; if ($t) { $a.To = $t }
+        # A failure here must not take the course list away.
+        try { $script:MaintList = @(Get-PerioMaintenanceCharts @a) } catch { $script:MaintList = @(); Write-Host "讀不到 91018C 的就診（統合治療的清單不受影響）：$($_.Exception.Message)" }
+        $script:MaintRange = $range; $script:MaintAt = Get-Date
+    }
+    $script:Courses = @($script:CourseList) + @($script:MaintList)
     return $script:Courses
 }
 $script:Manual = @{}
@@ -52,6 +72,13 @@ function Find-Course([string]$Key) {
     if ($c) { return $c }
     # Opened by chart number (no perio code in Cooper yet): only today's date is allowed.
     if ($script:Manual.ContainsKey($Key)) { return $script:Manual[$Key] }
+    # A 91018C chart outside the dates now on the list (the dates were changed, the page was
+    # open before): looked up by its own visit.
+    if (Test-PerioMaintKey $Key) {
+        $d = ConvertFrom-PerioRocDate ((($Key -split '_')[1]).TrimEnd('m'))
+        if ($d) { $m = @(Get-PerioMaintenanceCharts -From $d -To $d | Where-Object { $_.Key -eq $Key })[0]; if ($m) { $script:Manual[$Key] = $m; return $m } }
+        return $null
+    }
     $parts = $Key -split '_'
     if ($parts.Count -eq 2 -and $parts[1] -eq (ConvertTo-RocDateString (Get-Date))) {
         $m = New-PerioManualCourse $parts[0]
@@ -66,6 +93,7 @@ function ConvertTo-CourseInfo($c, [switch]$WithId) {
         visits = @($c.Visits | ForEach-Object { [ordered]@{ codes = @($_.Codes); date = (Format-RocDisplay $_.RocDate) } })
     }
     if ($WithId) { $o.idNo = $c.IdNo }
+    if ($c.PSObject.Properties['Kind'] -and $c.Kind) { $o.kind = $c.Kind }    # 'maint': a 91018C pocket chart
     return $o
 }
 # What the list shows about a course's chart, from its saved file.
@@ -95,6 +123,7 @@ function New-RecordText([string]$StateText, $Summary, [string]$FinishedAt, $Fini
 function Get-PerioUnconfirmed([string]$StateText) {
     $s = $StateText | ConvertFrom-Json
     $names = @{ pre = '術前囊袋'; post = '術後囊袋'; pl0 = '第 1 次牙菌斑'; pl1 = '第 2 次牙菌斑'; pl2 = '第 3 次牙菌斑' }
+    if ($s.kind -eq 'maint') { $names.pre = '囊袋紀錄' }    # a 91018C chart has the one examination
     $problems = @()
     foreach ($sec in 'pre', 'post', 'pl0', 'pl1', 'pl2') {
         $data = $(if ($sec -in 'pre', 'post') { $s.exam.$sec.pd } else { $p = @($s.plaque)[[int]$sec.Substring(2)]; if ($p) { $p.sites } })
@@ -160,7 +189,8 @@ try { $listener.Start() } catch { Write-Host "執行中斷：無法啟動牙周�
 
 Write-Host '讀取 Cooper 的牙周病統合治療就診…'
 try { $n = @(Get-Courses -Fresh).Count } catch { Write-Host "執行中斷：$($_.Exception.Message)"; exit 1 }
-Write-Host "最近 $SinceDays 天有 $n 個牙周病統合治療療程。"
+$nMaint = @($script:Courses | Where-Object { $_.PSObject.Properties['Kind'] -and $_.Kind -eq 'maint' }).Count
+Write-Host "最近 $SinceDays 天有 $($n - $nMaint) 個牙周病統合治療療程；上個月 1 號到今天，需要醫師填囊袋紀錄表的 91018C 就診 $nMaint 筆（頁面上可以改日期）。"
 if ($script:Site.PerioFormsFallback) { Write-Host "注意：連不到共用資料夾，填表內容這次存在這台電腦（$($script:Site.PerioFormsPath)）。" }
 else { Write-Host "填表內容存在：$($script:Site.PerioFormsPath)" }
 Write-Host "牙周填表頁面已就緒：$url"
@@ -176,7 +206,8 @@ while ($listener.IsListening) {
             $html = [IO.File]::ReadAllText("$PSScriptRoot\perio_form.html", [Text.Encoding]::UTF8).Replace('/*__PERIO_API__*/', "const PERIO_API = { token: `"$token`" };")
             Send-Bytes $ctx 200 'text/html; charset=utf-8' ([Text.Encoding]::UTF8.GetBytes($html))
         } elseif ($path -eq '/api/courses') {
-            $list = @(Get-Courses -Fresh:([bool]$q['fresh']))
+            # from / to: the dates of the 91018C visits to list, set by the dentist on the page.
+            $list = @(Get-Courses -Fresh:([bool]$q['fresh']) -From ([string]$q['from']) -To ([string]$q['to']))
             $out = foreach ($c in $list) { $o = ConvertTo-CourseInfo $c; $o.status = Get-RecordStatus $c.Key; $o }
             Send-Json $ctx 200 ([ordered]@{ courses = @($out); store = $script:Site.PerioFormsPath; storeLocal = [bool]$script:Site.PerioFormsFallback })
         } elseif ($path -eq '/api/record' -and -not $isPost) {
@@ -185,7 +216,10 @@ while ($listener.IsListening) {
             $raw = Read-PerioRecord $c.Key
             if ($raw) { try { $null = $raw | ConvertFrom-Json } catch { Send-Json $ctx 500 @{ error = "這位病患的存檔讀不懂（$(Get-PerioRecordPath $c.Key)），可能存到一半被中斷。請把這個檔名告訴管理的人，不要重新填，以免蓋掉。" }; continue } }
             $info = (ConvertTo-CourseInfo $c -WithId | ConvertTo-Json -Depth 6 -Compress)
-            Send-JsonText $ctx ('{"course":' + $info + ',"record":' + $(if ($raw) { $raw } else { 'null' }) + '}')
+            # A 91018C chart can be started from the patient's record before it (「套用上次的紀錄當草稿」).
+            $prev = $null
+            if (Test-PerioMaintKey $c.Key) { try { $prev = Get-PerioPreviousRecordText $c.Key } catch {} }
+            Send-JsonText $ctx ('{"course":' + $info + ',"record":' + $(if ($raw) { $raw } else { 'null' }) + ',"prev":' + $(if ($prev) { $prev } else { 'null' }) + '}')
         } elseif ($path -eq '/api/record' -or $path -eq '/api/finish') {
             $c = Find-Course ([string]$q['key'])
             if (-not $c) { Send-Json $ctx 404 @{ error = '找不到這個療程' }; continue }
@@ -199,6 +233,8 @@ while ($listener.IsListening) {
                 if ($unconfirmed.Count) { Send-Json $ctx 400 @{ error = "還不能產生申報表單：$($unconfirmed -join '；')。" }; continue }
                 foreach ($t in 'perio_chart', 'plaque_record') {
                     $data = [string]$body.sheets.$t
+                    # A 91018C chart comes with a plaque sheet only when a plaque record was made with it.
+                    if (-not $data -and $t -eq 'plaque_record' -and (Test-PerioMaintKey $c.Key)) { continue }
                     if ($data -notmatch '^data:image/jpeg;base64,') { throw "缺少 $t 圖檔" }
                     $bytes = [Convert]::FromBase64String($data.Substring($data.IndexOf(',') + 1))
                     if ($bytes.Length -lt 1000 -or $bytes[0] -ne 0xFF -or $bytes[1] -ne 0xD8) { throw "$t 圖檔格式不對" }

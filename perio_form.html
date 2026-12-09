@@ -124,6 +124,7 @@
   button.pl:focus{outline:2px solid var(--accent)}
   button.pl:disabled{background:var(--cell-off);border-color:transparent;cursor:default}
   .toothBtn.sel{background:var(--accent);color:#fff}
+  .toothBtn.diff{box-shadow:0 0 0 2px var(--warn)}   /* post-op page: set differently from before treatment */
   .absent{display:inline-flex;align-items:center;justify-content:center;width:56px;height:24px;margin:1px;border-radius:4px;font-size:12px;font-weight:600;background:var(--cell-off);color:var(--muted)}
   .absent.pdh{height:26px}
   .absent.implant{background:var(--good-bg);color:var(--good)}
@@ -184,6 +185,8 @@
 <section id="listView" class="hide">
   <div class="listBar">
     <label>醫師 <select id="docSel" onchange="rememberDoctor();drawList()"></select></label>
+    <label>種類 <select id="kindSel" onchange="drawList()" title="91018C：做完統合治療後回診做支持性治療、一年內沒有囊袋紀錄表的病患，要請醫師填一張囊袋紀錄表"><option value="">全部</option><option value="course">統合治療（91021C～23C）</option><option value="maint">91018C 囊袋紀錄表</option></select></label>
+    <label title="清單只列出這段日期裡有就診的病患：統合治療（91021C～23C）有一次就診在這段日期裡的療程，以及這段日期裡的 91018C 就診（一年內沒有囊袋紀錄表、Cooper 裡也還沒附好的）。每次打開都是上個月 1 號到今天">就診日期 <input type="date" id="maintFrom" onchange="setMaintRange()"> ～ <input type="date" id="maintTo" onchange="setMaintRange()"></label>
     <label><input type="checkbox" id="onlyOpen" checked onchange="drawList()"> 只顯示還沒完成的</label>
     <input id="findBox" placeholder="找姓名或病歷號" oninput="drawList()" size="16">
     <button onclick="loadCourses(true)">重新讀取</button>
@@ -227,9 +230,11 @@
         <div style="font-weight:700;margin-bottom:6px">操作方式</div>
         <div class="hint">
           ・囊袋：直接按數字鍵，游標自動跳下一格；方向鍵移動，Backspace 清除並退一格。10mm 以上按 Shift+數字（Shift+0＝10、Shift+1＝11…，上排數字鍵和右邊的數字鍵盤都可以）。格子裡原本有數字不用先刪，新的會直接蓋掉。<br>
-          ・點牙位號碼切換：正常 → 缺牙 → 植牙 → 殘根 → 阻生齒。後面四種都不填、不列入齒數計算。術前、術後囊袋和三次牙菌斑共用同一份牙位設定，在任何一頁改，其他頁和輸出的表單都會跟著變。<br>
+          ・點牙位號碼切換：正常 → 缺牙 → 植牙 → 殘根 → 阻生齒。後面四種都不填、不列入齒數計算。術前囊袋和三次牙菌斑共用同一份牙位設定；術後囊袋預設跟術前一樣。<br>
+          ・治療期間拔了牙（或做了植牙）：在「② 術後囊袋」按「改術後牙位」，再點那顆的牙位號碼。只改術後，術前和牙菌斑紀錄不會跟著變；跟術前不同的牙位號碼會有外框。<br>
           ・牙菌斑：點一下切換有／無，或按 1／0 連續輸入。<br>
           ・🤖 草稿：「AI 判讀並產生初稿」（或清單上的批次）讓 AI 看環口片的牙位和骨吸收分級，缺牙、植牙、殘根、阻生齒自動遮起來，空格依固定規則預填；牙菌斑可用快捷鍵或染色照片預填；術後可「一鍵填入基準值」（術前數值）。預填的格子都是草稿（虛線框），依實測改過的格子虛線會消失。<br>
+          ・91018C（支持性治療）：統合治療送出過的囊袋表一年內可以沿用，不用再填。超過一年的病患會出現在病患清單，標著「91018C 需要囊袋紀錄表」：打開後只有一頁囊袋紀錄，可以按「套用上次的紀錄當草稿」再依這次探診修改，鎖定後回清單送出。這張表不算改善率。<br>
           ・🔒 每一部分核對完按「醫師確認並鎖定」；還有草稿或沒鎖定的部分時，不能送出。<br>
           ・術後那一頁，格子裡淡色的數字是術前的值；底部綠線表示該部位改善 2mm 以上。<br>
           ・資料會自動儲存（從病患清單開啟時存在診所的共用資料夾，換電腦也接得上）。<br>
@@ -274,10 +279,19 @@ let dirty = false, saving = null;    // unsaved changes; the save request in fli
 function blankExam(){ return { date:'', doctor:'', pd:{}, mob:{}, furc:{} }; }
 // Five parts of a chart, each confirmed and locked by the dentist on its own.
 const SECS = { pre: '術前囊袋', post: '術後囊袋', pl0: '第 1 次牙菌斑', pl1: '第 2 次牙菌斑', pl2: '第 3 次牙菌斑' };
+// A 91018C pocket chart (2026-12-09, the clinic: 「如果沒有一年內的牙周囊袋紀錄表，需要請醫師填寫
+// 牙周囊袋紀錄表格 (不用計算改善率)，可以套用之前牙周統合三階段術後的表格為草稿，之後再請醫師修改」):
+// the same chart file with kind 'maint'. It has one examination, kept where a course keeps the
+// pre-op one (S.exam.pre, part 'pre'), so typing, drafts, the AI reading and the lock are the
+// same code; there is no post-op page, no enrolment condition and no improvement rate.
+// prevRec: the patient's record before it, as the server sent it (applyPrev).
+let prevRec = null;
+const maint = () => !!(S && S.kind === 'maint');
+const secName = sec => maint() && sec === 'pre' ? '囊袋紀錄' : SECS[sec];
 function blankDraft(){ return { pre: [], post: [], pl0: [], pl1: [], pl2: [] }; }
 function blankLocks(){ return { pre: null, post: null, pl0: null, pl1: null, pl2: null }; }
 function blank(){
-  return { patient: demo, teeth:{}, exam:{ pre: blankExam(), post: blankExam() },
+  return { patient: demo, teeth:{}, teethPost:{}, exam:{ pre: blankExam(), post: blankExam() },
            plaque:[ {date:'',doctor:'',sites:{}}, {date:'',doctor:'',sites:{}}, {date:'',doctor:'',sites:{}} ],
            // draft[part]: cells ("16b0" = tooth 16, buccal, first cell) that were pre-filled
            // (AI draft, a fill button, the copied baseline) and not yet changed by hand.
@@ -297,6 +311,7 @@ function save(){
 function normalize(st){
   st = st || {};
   st.teeth = st.teeth || {};
+  st.teethPost = st.teethPost || {};
   st.exam = st.exam || {};
   for (const ex of ['pre', 'post']) st.exam[ex] = Object.assign(blankExam(), st.exam[ex] || {});
   st.plaque = Array.isArray(st.plaque) ? st.plaque : [];
@@ -313,6 +328,14 @@ function writeLocal(){ try { localStorage.setItem(STORAGE_PREFIX + course.key, J
 function dropLocal(key){ try { localStorage.removeItem(STORAGE_PREFIX + key); } catch(e){} }
 const status = t => S.teeth[t] || 'ok';
 const present = t => status(t) === 'ok';
+// The post-op chart has its own tooth list (2026-12-09, the clinic: 「術後的牙周囊袋紀錄有可能會有
+// 治療期間拔牙，所以缺牙會跟術前不同，術後的牙周囊袋要可以單獨設定缺牙 (不會跟術前同步)」).
+// S.teeth is the pre-op list (the plaque records use it too). S.teethPost holds only the teeth
+// set differently on the post-op page ('ok' included: missing before, present after); a tooth
+// not in it is as before treatment. Nothing set on the post-op page ever changes S.teeth.
+const statusIn = (ex, t) => (ex === 'post' && S.teethPost[t]) || status(t);
+const presentIn = (ex, t) => statusIn(ex, t) === 'ok';
+const postDiff = () => ALL.filter(t => S.teethPost[t] && S.teethPost[t] !== status(t));
 function pdOf(ex, t, side){ const e = S.exam[ex].pd[t]; return (e && e[side]) || [null,null,null]; }
 // ---- drafts and locks ----
 const plSec = k => 'pl' + k;
@@ -332,8 +355,8 @@ function secHasData(sec){
 function unconfirmed(){
   const out = [];
   for (const sec of Object.keys(SECS)) {
-    if (S.draft[sec].length) out.push(`${SECS[sec]}還有 ${S.draft[sec].length} 格草稿沒確認`);
-    else if (secHasData(sec) && !locked(sec)) out.push(`${SECS[sec]}還沒按「醫師確認並鎖定」`);
+    if (S.draft[sec].length) out.push(`${secName(sec)}還有 ${S.draft[sec].length} 格草稿沒確認`);
+    else if (secHasData(sec) && !locked(sec)) out.push(`${secName(sec)}還沒按「醫師確認並鎖定」`);
   }
   return out;
 }
@@ -346,13 +369,19 @@ function setPlRaw(k, t, side, i, v){ const e = S.plaque[k].sites[t] || (S.plaque
 
 // ---- numbers the official note asks for ----
 function calc(){
-  const teeth = ALL.filter(present);
+  const teeth = ALL.filter(present), after = ALL.filter(t => presentIn('post', t));
   const maxPre = t => Math.max(0, ...['b','l'].flatMap(s => pdOf('pre', t, s)).map(v => v || 0));
   const deep = teeth.filter(t => maxPre(t) >= 5);
-  const improved = deep.filter(t => ['b','l'].some(s => pdOf('pre', t, s).some((v, i) => { const a = pdOf('post', t, s)[i]; return v != null && a != null && v - a >= 2; })));
-  const filled = ex => teeth.reduce((n, t) => n + ['b','l'].flatMap(s => pdOf(ex, t, s)).filter(v => v != null).length, 0);
-  const rate = deep.length ? Math.round(1000 * improved.length / deep.length) / 10 : null;
-  return { total: teeth.length, deep: deep.length, improved: improved.length, rate, sites: teeth.length * 6, preFilled: filled('pre'), postFilled: filled('post') };
+  // A ≥5mm tooth that is gone after treatment (extracted) has no post-op value. The clinic,
+  // 2026-12-09, asked whether it counts as not improved or leaves the rate: 「從分母扣掉」. So the
+  // rate is improved / (≥5mm teeth still there after treatment). The pre-op figures (total, ≥5mm)
+  // stay as before treatment: they are "治療前" on the official sheet and the enrolment condition.
+  const deepLeft = deep.filter(t => presentIn('post', t));
+  const improved = deepLeft.filter(t => ['b','l'].some(s => pdOf('pre', t, s).some((v, i) => { const a = pdOf('post', t, s)[i]; return v != null && a != null && v - a >= 2; })));
+  const filled = (ex, list) => list.reduce((n, t) => n + ['b','l'].flatMap(s => pdOf(ex, t, s)).filter(v => v != null).length, 0);
+  const rate = deepLeft.length ? Math.round(1000 * improved.length / deepLeft.length) / 10 : null;
+  return { total: teeth.length, deep: deep.length, improved: improved.length, rate, sites: teeth.length * 6, postSites: after.length * 6,
+           rateBase: deepLeft.length, deepGone: deep.length - deepLeft.length, preFilled: filled('pre', teeth), postFilled: filled('post', after) };
 }
 function plaqueScore(k){
   const teeth = ALL.filter(present);
@@ -369,46 +398,49 @@ function renderTabs(){
   // No fourth step any more (2026-12-07, the clinic: 「移除第四步的 預覽輸出表單，改成在列表裡面新增一個批次…
   // 的按鈕」, 「傳到附件工具讓助理審核」, 「只有醫師已經確認鎖定的可以」): the sheets are made and handed over
   // from the patient list, batchSend below.
-  const defs = [['pre','① 術前囊袋'],['post','② 術後囊袋'],['plaque','③ 牙菌斑']];
+  const defs = maint() ? [['pre','① 囊袋紀錄（91018C）'],['plaque','② 牙菌斑（有做才填）']] : [['pre','① 術前囊袋'],['post','② 術後囊袋'],['plaque','③ 牙菌斑']];
   document.getElementById('tabs').innerHTML = defs.map(([k, l]) => `<button class="${tab===k?'on':''}" onclick="go('${k}')">${l}</button>`).join('');
 }
 // What the chart fails, in words -- shown above the figures all the time and
 // popped up when the dentist goes to produce the sheets.
 function warnings(){
   const c = calc(), w = [];
+  // A 91018C chart: no enrolment condition, no rate. Only what is still empty.
+  if (maint()) { if (c.preFilled > 0 && c.preFilled < c.sites) w.push(`囊袋紀錄還有 ${c.sites - c.preFilled} 個部位沒填。`); return w; }
   if (c.preFilled > 0) {
     if (c.total < 16) w.push(`治療前總齒數只有 ${c.total} 顆，收案條件要 16 顆以上。`);
     if (c.deep < 6) w.push(`治療前囊袋 5mm 以上的牙齒只有 ${c.deep} 顆，收案條件要 6 顆以上。`);
     if (c.preFilled < c.sites) w.push(`術前還有 ${c.sites - c.preFilled} 個部位沒填。`);
   }
   if (c.postFilled > 0) {
-    if (c.rate != null && c.rate < 70) w.push(`術後改善率 ${c.rate}%（${c.improved}／${c.deep} 顆），第三階段要 70% 以上。`);
-    if (c.postFilled < c.sites) w.push(`術後還有 ${c.sites - c.postFilled} 個部位沒填。`);
+    if (c.rate != null && c.rate < 70) w.push(`術後改善率 ${c.rate}%（${c.improved}／${c.rateBase} 顆${c.deepGone ? `，已扣掉治療期間拔除的 ${c.deepGone} 顆` : ''}），第三階段要 70% 以上。`);
+    if (c.postFilled < c.postSites) w.push(`術後還有 ${c.postSites - c.postFilled} 個部位沒填。`);
   }
   return w;
 }
 function go(k){
-  if (k !== tab) siteSel.clear();
-  tab = k; draw();
+  if (k !== tab) { siteSel.clear(); postEdit = false; }
+  tab = maint() && k === 'post' ? 'pre' : k; draw();
 }
 
 // ---- 批次輸入實測值: chosen sites all get one value ----
 // What is chosen is single sites (tooth | side | point), on the pre-op and the post-op page
 // alike (2026-12-07, the clinic: 「除了點牙位(六個點位)批次修改 也可以點圈起來的個別點位
 // 批次修改」, 「術前的也是」). A whole tooth is its six sites.
-//   - post-op: a tooth number chooses the tooth, as before (its status is set on the pre-op page)
+//   - post-op: a tooth number chooses the tooth; with 「改術後牙位」 on it changes the tooth's
+//     post-op status instead (cyclePostTooth -- the post-op list only, see statusIn)
 //   - pre-op: a tooth number changes missing/implant/...; with 選取模式 on, or Ctrl/Shift held, it chooses the tooth
 //   - a cell: with 選取模式 on, or Ctrl/Shift held, a click chooses it; pressing on a cell and
 //     dragging over others chooses them all (no mode needed); a plain click still just types
 // then a number -- the bar's buttons or the keyboard -- sets them. These are entered values, not drafts.
-let siteSel = new Set(), selMode = false;
+let siteSel = new Set(), selMode = false, postEdit = false, postStash = {};
 const siteKey = (t, s, i) => `${t}|${s}|${i}`;
 const toothKeys = t => ['b', 'l'].flatMap(s => [0, 1, 2].map(i => siteKey(t, s, i)));
 const toothSel = t => toothKeys(t).every(k => siteSel.has(k));
 const examTab = () => tab === 'pre' || tab === 'post';
 function blurCell(){ const a = document.activeElement; if (a && a.classList && a.classList.contains('pd')) a.blur(); }
 function toggleToothSel(t){
-  if (!examTab() || locked(tab) || !present(t)) return;
+  if (!examTab() || locked(tab) || !presentIn(tab, t)) return;
   const on = toothSel(t); for (const k of toothKeys(t)) { if (on) siteSel.delete(k); else siteSel.add(k); }
   blurCell(); draw();
 }
@@ -418,13 +450,13 @@ function setSelMode(on){ selMode = !!on; document.body.classList.toggle('selMode
 function clearSel(){ siteSel.clear(); draw(); }
 function setSel(v){
   if (!examTab() || locked(tab) || !siteSel.size) return;
-  for (const k of siteSel) { const [t, s, i] = k.split('|'); if (present(+t)) setPd(tab, +t, s, +i, v); }
+  for (const k of siteSel) { const [t, s, i] = k.split('|'); if (presentIn(tab, +t)) setPd(tab, +t, s, +i, v); }
   siteSel.clear(); save(); draw();
 }
 function postSetSel(v){ setSel(v); }
 function selBar(ex){
   const lk = locked(ex) ? 'disabled' : '', n = siteSel.size;
-  const whole = ALL.filter(t => present(t) && toothSel(t)), loose = n - whole.length * 6;
+  const whole = ALL.filter(t => presentIn(ex, t) && toothSel(t)), loose = n - whole.length * 6;
   const what = !n ? '還沒選' : `已選 <b>${n}</b> 個點` + (whole.length ? `（整顆：${whole.join('、')}${loose ? `，另外 ${loose} 個點` : ''}）` : '');
   return `<div class="aiRes selBar"><button class="${selMode ? 'on' : ''}" ${lk} title="開著的時候：點格子選單一個點${ex === 'pre' ? '、點牙位號碼選整顆' : ''}；再按一次關掉" onclick="setSelMode(!selMode)">${selMode ? '✓ 選取模式：開' : '選取模式'}</button>
       <span>批次輸入實測值：${what}，設為</span>
@@ -433,10 +465,16 @@ function selBar(ex){
       <span class="hint">${ex === 'post' ? '點牙位號碼選整顆（六個點）。' : ''}選個別的點：開「選取模式」再點格子${ex === 'pre' ? '或牙位號碼' : ''}，或直接按住格子拖曳連選（按住 Ctrl 再點也可以）。選好後按上面的數字或鍵盤 1～9（10 以上按 Shift+數字，Shift+0＝10）。這是醫師輸入的實測值（不是草稿）。</span></div>`;
 }
 function toothCell(t){
-  const st = status(t);
-  if (tab === 'post' && st === 'ok') {
-    return `<button class="toothBtn ok ${toothSel(t) ? 'sel' : ''}" ${locked('post') ? 'disabled' : ''} title="點一下選取／取消整顆（六個點），再用上方的「批次輸入實測值」一次填" onclick="toggleToothSel(${t})">${t}</button>`;
+  if (tab === 'post') {
+    // The post-op page: its own tooth list. A click chooses the tooth for batch entry;
+    // with 「改術後牙位」 on, a click changes the tooth's post-op status.
+    const sp = statusIn('post', t), lkp = locked('post'), diff = sp !== status(t);
+    const lab = TOOTH_TAG[sp] ? `${t} ${TOOTH_TAG[sp]}` : t, was = diff ? `（術前：${statusName(status(t))}）` : '';
+    if (postEdit && !lkp) return `<button class="toothBtn ${sp} ${diff ? 'diff' : ''}" title="點一下切換術後的牙位狀態：正常／缺牙／植牙／殘根／阻生齒。只改術後，術前不變${was}" onclick="cyclePostTooth(${t})">${lab}</button>`;
+    if (sp === 'ok') return `<button class="toothBtn ok ${diff ? 'diff' : ''} ${toothSel(t) ? 'sel' : ''}" ${lkp ? 'disabled' : ''} title="點一下選取／取消整顆（六個點），再用上方的「批次輸入實測值」一次填${was}" onclick="toggleToothSel(${t})">${t}</button>`;
+    return `<button class="toothBtn ${sp} ${diff ? 'diff' : ''}" ${lkp ? 'disabled' : ''} title="${lkp ? '術後已鎖定，要改請先解除鎖定' : '要改這顆在術後的狀態：先按上面的「改術後牙位」，再點牙位號碼'}${was}" onclick="setPostEdit(true)">${lab}</button>`;
   }
+  const st = status(t);
   const label = TOOTH_TAG[st] ? `${t} ${TOOTH_TAG[st]}` : t;
   // The tooth list is shared by every part, so it cannot change once any part is locked;
   // choosing a tooth for batch entry on the pre-op page only needs that page unlocked.
@@ -450,17 +488,31 @@ function cycleTooth(t){
   if (next === 'ok') delete S.teeth[t]; else S.teeth[t] = next;
   save(); draw();
 }
+// The post-op list only. A tooth set back to what it was before treatment is no longer "different".
+// A tooth that is no longer there keeps what was typed (a mis-click loses nothing), but its hidden
+// cells stop being drafts waiting for the dentist; they are drafts again if it comes back in this sitting.
+function setPostEdit(on){ postEdit = !!on && !locked('post'); if (postEdit) siteSel.clear(); draw(); }
+function cyclePostTooth(t){
+  if (locked('post')) return;
+  const cur = statusIn('post', t);
+  const next = { ok:'missing', missing:'implant', implant:'residual', residual:'impacted', impacted:'ok' }[cur];
+  if (next === status(t)) delete S.teethPost[t]; else S.teethPost[t] = next;
+  const mine = k => k.startsWith(t + 'b') || k.startsWith(t + 'l');
+  if (cur === 'ok') { postStash[t] = S.draft.post.filter(mine); S.draft.post = S.draft.post.filter(k => !mine(k)); for (const k of toothKeys(t)) siteSel.delete(k); }
+  else if (next === 'ok') { for (const k of postStash[t] || []) { const v = pdOf('post', t, k.slice(-2, -1))[+k.slice(-1)]; if (v != null && !S.draft.post.includes(k)) S.draft.post.push(k); } delete postStash[t]; }
+  save(); draw();
+}
 
 // A missing or implant tooth has no sites to fill: one cell that says so
 // (same tooth settings for the pocket chart and the plaque record).
-function absentCell(t, ti, extra){
-  const st = status(t);
-  return (ti === 8 ? '<td class="gap"></td>' : '') + `<td><span class="absent ${st} ${extra || ''}" title="在牙位號碼上點一下可以改回正常">${statusName(st)}</span></td>`;
+function absentCell(t, ti, extra, ex){
+  const st = statusIn(ex, t);
+  return (ti === 8 ? '<td class="gap"></td>' : '') + `<td><span class="absent ${st} ${extra || ''}" title="${ex === 'post' ? '要改：先按上面的「改術後牙位」，再點牙位號碼' : '在牙位號碼上點一下可以改回正常'}">${statusName(st)}</span></td>`;
 }
 function probingRow(ex, teeth, side){
   return teeth.map((t, ti) => {
-    if (!present(t)) return absentCell(t, ti, 'pdh');
-    const vals = pdOf(ex, t, side), pre = ex === 'post' ? pdOf('pre', t, side) : [null,null,null], lk = locked(ex);
+    if (!presentIn(ex, t)) return absentCell(t, ti, 'pdh', ex);
+    const vals = pdOf(ex, t, side), pre = ex === 'post' && present(t) ? pdOf('pre', t, side) : [null,null,null], lk = locked(ex);
     const cells = [0,1,2].map(i => {
       const v = vals[i];
       const better = ex === 'post' && v != null && pre[i] != null && pre[i] - v >= 2;
@@ -473,14 +525,14 @@ function probingRow(ex, teeth, side){
 function mobilityRow(ex, teeth){
   return teeth.map((t, ti) => {
     const g = S.exam[ex].mob[t] || 0;
-    return (ti === 8 ? '<td class="gap"></td>' : '') + `<td><button class="mini ${g ? 'set' : ''}" ${present(t) && !locked(ex) ? '' : 'disabled'} onclick="cycleMob('${ex}',${t})">${g ? '動搖 ' + GRADES[g] : '—'}</button></td>`;
+    return (ti === 8 ? '<td class="gap"></td>' : '') + `<td><button class="mini ${g ? 'set' : ''}" ${presentIn(ex, t) && !locked(ex) ? '' : 'disabled'} onclick="cycleMob('${ex}',${t})">${g ? '動搖 ' + GRADES[g] : '—'}</button></td>`;
   }).join('');
 }
 function furcRow(ex, teeth){
   return teeth.map((t, ti) => {
     const sites = furcSites(t), f = S.exam[ex].furc[t] || {};
     const txt = sites.filter(s => f[s]).map(s => s + GRADES[f[s]]).join(' ');
-    const btn = sites.length ? `<button class="mini ${txt ? 'set' : ''}" ${present(t) && !locked(ex) ? '' : 'disabled'} title="依序設定 ${sites.join('、')} 的根叉等級" onclick="editFurc('${ex}',${t})">${txt || '根叉'}</button>` : '';
+    const btn = sites.length ? `<button class="mini ${txt ? 'set' : ''}" ${presentIn(ex, t) && !locked(ex) ? '' : 'disabled'} title="依序設定 ${sites.join('、')} 的根叉等級" onclick="editFurc('${ex}',${t})">${txt || '根叉'}</button>` : '';
     return (ti === 8 ? '<td class="gap"></td>' : '') + `<td>${btn}</td>`;
   }).join('');
 }
@@ -500,10 +552,10 @@ function editFurc(ex, t){
 function examPanel(ex){
   const e = S.exam[ex], lk = locked(ex) ? 'disabled' : '';
   let html = `<div class="card"><div class="meta">
-      <label>${ex === 'pre' ? '術前' : '術後'}檢查日期 <input type="date" value="${esc(e.date)}" ${lk} onchange="S.exam['${ex}'].date=this.value;save()"></label>
+      <label>${maint() ? '' : ex === 'pre' ? '術前' : '術後'}檢查日期 <input type="date" value="${esc(e.date)}" ${lk} onchange="S.exam['${ex}'].date=this.value;save()"></label>
       <label>醫師 <input value="${esc(e.doctor)}" size="8" ${lk} onchange="S.exam['${ex}'].doctor=this.value;save()"></label>
       <label style="margin-left:auto"><input type="checkbox" ${showMore ? 'checked' : ''} onchange="showMore=this.checked;draw()"> 顯示動搖度、根叉</label>
-    </div>${lockBar(ex)}${ex === 'pre' ? aiPanoBox() + `<div class="aiBox">${selBar('pre')}</div>` : postTools()}<div class="archWrap">`;
+    </div>${lockBar(ex)}${ex === 'pre' ? prevBox() + aiPanoBox() + `<div class="aiBox">${selBar('pre')}</div>` : postTools()}<div class="archWrap">`;
   for (const arch of ARCHES) {
     html += '<table class="arch">';
     const more = which => showMore ? `<tr><th>${which === 'mob' ? '動搖度' : '根叉'}</th>${which === 'mob' ? mobilityRow(ex, arch.teeth) : furcRow(ex, arch.teeth)}</tr>` : '';
@@ -579,13 +631,18 @@ function renderStats(){
   const enrol = c.total >= 16 && c.deep >= 6, stage3 = c.rate != null && c.rate >= 70;
   document.getElementById('warnBox').innerHTML = warnings().map(t => `<div class="warn">⚠ ${esc(t)}</div>`).join('');
   const box = (n, l, k) => `<div class="stat ${k || ''}"><div class="n">${n}</div><div class="l">${l}</div></div>`;
+  if (maint()) {    // a 91018C chart: counts only
+    document.getElementById('stats').innerHTML = box(c.total, '總齒數（扣掉缺牙、植牙、殘根、阻生齒）') + box(c.deep, '囊袋 ≥5mm 齒數') + box(`${c.preFilled} / ${c.sites}`, '已填部位數') +
+      box('不用算', '改善率（91018C 的囊袋紀錄表不填改善率）');
+    return;
+  }
   document.getElementById('stats').innerHTML =
     box(c.total, '治療前總齒數（扣掉缺牙、植牙、殘根、阻生齒）') +
     box(c.deep, '治療前囊袋 ≥5mm 齒數') +
     box(enrol ? '符合' : '未達', '收案條件：總齒數 ≥16 且 ≥5mm 齒數 ≥6', c.preFilled ? (enrol ? 'ok' : 'no') : '') +
     box(c.improved, '治療後至少一個部位改善 2mm 齒數') +
     box(c.rate == null ? '—' : c.rate + '%', '改善率（第三階段需 ≥70%）', c.postFilled ? (stage3 ? 'ok' : 'no') : '') +
-    box(`${c.preFilled} / ${c.postFilled}`, `術前／術後已填部位數（各 ${c.sites} 個）`);
+    box(`${c.preFilled} / ${c.postFilled}`, c.postSites === c.sites ? `術前／術後已填部位數（各 ${c.sites} 個）` : `術前／術後已填部位數（術前 ${c.sites} 個、術後 ${c.postSites} 個）`);
 }
 
 function draw(){
@@ -757,7 +814,7 @@ function aiPanoBox(){
   if (!API || !course) return '<div class="aiBox"><span class="hint">🤖 AI 判讀並產生初稿：從病患清單開啟時才能用。</span></div>';
   const p = S.ai && S.ai.pano, lk = locked('pre') || noAi();
   let html = `<div class="aiBox"><button class="primary" onclick="aiPano(false)" ${aiBusy || lk ? 'disabled' : ''}>🤖 ${aiBusy === 'pano' ? 'AI 判讀中…（約半分鐘）' : 'AI 判讀並產生初稿'}</button>
-    <span class="hint">${noAi() ? '🚫 ' + NO_AI_TEXT : lk ? '術前已鎖定，要重新產生初稿請先解除鎖定。' : 'AI 只判讀環口片看得到的牙位狀態和骨吸收分級；缺牙、植牙、殘根、阻生齒自動遮起來，空格依固定規則預填成草稿（虛線框），請逐格依探診結果修改。'}</span>`;
+    <span class="hint">${noAi() ? '🚫 ' + NO_AI_TEXT : lk ? `${secName('pre')}已鎖定，要重新產生初稿請先解除鎖定。` : 'AI 只判讀環口片看得到的牙位狀態和骨吸收分級；缺牙、植牙、殘根、阻生齒自動遮起來，空格依固定規則預填成草稿（虛線框），請逐格依探診結果修改。'}</span>`;
   if (p && p.teeth) {
     const list = st => ALL.filter(t => p.teeth[t] && p.teeth[t].status === st).join('、') || '無';
     const when = (p.at || '').replace('T', ' ').slice(0, 16), d = p.panoDate || '', ap = p.applied;
@@ -796,19 +853,72 @@ function secMeta(sec){ return sec === 'pre' || sec === 'post' ? S.exam[sec] : S.
 function lockSec(sec){
   const m = secMeta(sec), n = S.draft[sec].length;
   if (!m.doctor || !m.date) { alert('請先填這一部分的日期和醫師。'); return; }
-  const empty = ALL.filter(present).reduce((a, t) => a + ['b','l'].reduce((b, s) => b + (sec.startsWith('pl') ? plOf(+sec.slice(2), t, s) : pdOf(sec, t, s)).filter(v => v == null).length, 0), 0);
-  const msg = `${m.doctor} 醫師確認：${SECS[sec]}（${m.date}）的數值是實際檢查的結果。` +
+  const empty = ALL.filter(t => presentIn(sec, t)).reduce((a, t) => a + ['b','l'].reduce((b, s) => b + (sec.startsWith('pl') ? plOf(+sec.slice(2), t, s) : pdOf(sec, t, s)).filter(v => v == null).length, 0), 0);
+  const msg = `${m.doctor} 醫師確認：${secName(sec)}（${m.date}）的數值是實際檢查的結果。` +
     (n ? `\n\n注意：還有 ${n} 格是預填的草稿、沒有逐格修改過，確認後會當成實測值。` : '') +
     (empty ? `\n\n還有 ${empty} 個部位空白。` : '') + '\n\n鎖定後不能修改，要改需先解除鎖定。確定嗎？';
   if (!confirm(msg)) return;
   S.locks[sec] = { at: nowLocal(), doctor: m.doctor, keptDrafts: n };
   S.draft[sec] = [];
+  if (sec === 'post') { postEdit = false; postStash = {}; }
   save(); draw();
   if (API && course) banner('已鎖定。鎖定不會上傳任何東西；要交給助理，請回「病患清單」勾選這位病患，按「批次送出給助理審核」。', 'ok');
 }
 function unlockSec(sec){
-  if (!confirm(`解除「${SECS[sec]}」的鎖定？改完要重新按「醫師確認並鎖定」${finishedAt ? '，也要回病患清單再按一次「批次送出給助理審核」' : ''}。`)) return;
+  if (!confirm(`解除「${secName(sec)}」的鎖定？改完要重新按「醫師確認並鎖定」${finishedAt ? '，也要回病患清單再按一次「批次送出給助理審核」' : ''}。`)) return;
   S.locks[sec] = null; save(); draw();
+}
+
+// ---- a 91018C chart started from the patient's record before it ----
+// The clinic: 「可以套用之前牙周統合三階段術後的表格為草稿，之後再請醫師修改」. What is copied is the
+// post-op examination of that record (its own tooth list included), or its one examination when
+// it has no post-op part (a course never finished, an earlier 91018C chart). Empty cells only,
+// and every copied value is a draft: the dentist changes what today's probing found and locks.
+function prevSource(){
+  if (!prevRec || !prevRec.state) return null;
+  const p = normalize(JSON.parse(JSON.stringify(prevRec.state)));
+  const has = ex => Object.values(p.exam[ex].pd).some(e => ['b','l'].some(s => (e[s] || []).some(v => v != null)));
+  const ex = has('post') ? 'post' : (has('pre') ? 'pre' : null);
+  if (!ex) return null;
+  const isMaint = p.kind === 'maint';
+  return { p, ex, date: p.exam[ex].date || '', what: isMaint ? '上次的 91018C 囊袋紀錄' : (ex === 'post' ? '統合治療的術後囊袋' : '統合治療的術前囊袋'),
+           status: t => (ex === 'post' && p.teethPost[t]) || p.teeth[t] || 'ok' };
+}
+function prevBox(){
+  if (!maint()) return '';
+  const src = prevSource(), lk = locked('pre') ? 'disabled' : '';
+  if (!src) return '<div class="aiBox"><span class="hint">這位病患在牙周填表頁面沒有之前的囊袋紀錄可以套用，請直接填（也可以用下面的 AI 判讀先遮起缺牙）。</span></div>';
+  const from = S.prevFrom ? `已套用：${esc(S.prevFrom.what)}${S.prevFrom.date ? '（' + esc(S.prevFrom.date) + '）' : ''}。` : '';
+  return `<div class="aiBox"><button ${lk} onclick="applyPrev()">套用上次的紀錄當草稿</button>
+    <span class="hint">上次的紀錄：${esc(src.what)}${src.date ? '（' + esc(src.date) + '）' : ''}。把牙位（缺牙、植牙）和囊袋數值複製到還空著的格子當草稿（虛線框），請依這次探診的結果修改，再按「醫師確認並鎖定」。${from}</span></div>`;
+}
+function applyPrev(){
+  if (!maint() || locked('pre') || !prevSource()) return;
+  const n = copyPrev(true);
+  save(); draw();
+  if (!n) alert('沒有可以複製的格子（上次的紀錄沒有值，或這張表已經填了）。');
+}
+function applyPrevQuiet(){ copyPrev(false); }    // the batch: nobody to ask, a tooth list already set is kept
+function copyPrev(ask){
+  const src = prevSource();
+  const mine = ALL.filter(t => S.teeth[t]).map(t => `${t}${S.teeth[t]}`).join(','), theirs = ALL.filter(t => src.status(t) !== 'ok').map(t => `${t}${src.status(t)}`).join(',');
+  if (mine !== theirs && !anyLocked() && (!mine || ask && confirm('牙位設定（缺牙、植牙等）跟上次的紀錄不一樣。要改成跟上次的紀錄一樣嗎？\n\n按「取消」保留現在的牙位設定，只複製囊袋數值。'))) {
+    S.teeth = {}; for (const t of ALL) if (src.status(t) !== 'ok') S.teeth[t] = src.status(t);
+  }
+  let n = 0;
+  for (const t of ALL.filter(present)) {
+    if (src.status(t) !== 'ok') continue;
+    const e = src.p.exam[src.ex].pd[t];
+    for (const s of ['b','l']) for (const i of [0,1,2]) {
+      const v = e && e[s] ? e[s][i] : null;
+      if (v == null || pdOf('pre', t, s)[i] != null) continue;
+      setPd('pre', t, s, i, v, true); n++;
+    }
+    if (!S.exam.pre.mob[t] && src.p.exam[src.ex].mob[t]) S.exam.pre.mob[t] = src.p.exam[src.ex].mob[t];
+    if (!S.exam.pre.furc[t] && src.p.exam[src.ex].furc[t]) S.exam.pre.furc[t] = Object.assign({}, src.p.exam[src.ex].furc[t]);
+  }
+  S.prevFrom = { key: prevRec.key || '', what: src.what, date: src.date, filled: n };
+  return n;
 }
 
 // ---- post-op helpers: no improvement is ever generated ----
@@ -816,16 +926,19 @@ function unlockSec(sec){
 // a "healthy" default: the stage-3 rule (70% of ≥5mm teeth improved ≥2mm) is
 // what NHI pays on, so any improvement has to be entered by the dentist.
 function postTools(){
-  const lk = locked('post') ? 'disabled' : '';
+  const lk = locked('post') ? 'disabled' : '', on = postEdit && !locked('post'), diff = postDiff();
   return `<div class="aiBox"><button ${lk} onclick="copyBaseline()">產生術後編輯底稿（複製術前紀錄）</button>
-    <span class="hint">把術前數值複製到術後還空著的格子當草稿（等於「沒有改善」），探診後只改有變化的點。牙位架構（缺牙、植牙、殘根、阻生齒）跟術前共用。</span>
+    <span class="hint">把術前數值複製到術後還空著的格子當草稿（等於「沒有改善」），探診後只改有變化的點。</span>
+    <div class="aiRes"><button class="${on ? 'on' : ''}" ${lk} title="治療期間拔了牙、做了植牙：開著的時候點牙位號碼，切換這顆在術後的狀態。只改術後，術前和牙菌斑紀錄不變；再按一次關掉" onclick="setPostEdit(!postEdit)">${on ? '✓ 改術後牙位：開' : '改術後牙位（治療期間拔牙等）'}</button>
+      <span>${diff.length ? `術後跟術前不同的牙位：<b>${diff.map(t => `${t} ${statusName(statusIn('post', t))}`).join('、')}</b>` : '術後的牙位目前跟術前一樣。'}</span>
+      <span class="hint">${on ? '現在點牙位號碼會切換：正常 → 缺牙 → 植牙 → 殘根 → 阻生齒。改完請再按一次按鈕關掉。' : '治療期間拔了牙：按這個按鈕，再點那顆的牙位號碼改成缺牙。只影響術後這一頁和輸出表單的術後部分。'}</span></div>
     ${selBar('post')}
     ${complianceBar()}</div>`;
 }
 function copyBaseline(){
   if (locked('post')) return;
   let n = 0;
-  for (const t of ALL.filter(present)) for (const s of ['b','l']) for (const i of [0,1,2]) {
+  for (const t of ALL.filter(t => present(t) && presentIn('post', t))) for (const s of ['b','l']) for (const i of [0,1,2]) {
     const pre = pdOf('pre', t, s)[i];
     if (pre == null || pdOf('post', t, s)[i] != null) continue;
     setPd('post', t, s, i, pre, true); n++;
@@ -837,9 +950,10 @@ function copyBaseline(){
 function complianceBar(){
   const c = calc(), d = S.draft.post.length;
   if (!c.deep) return '<div class="aiRes hint">術前還沒有 ≥5mm 的牙，算不出改善率。</div>';
+  if (!c.rateBase) return `<div class="aiRes hint">術前 ≥5mm 的 ${c.deep} 顆牙在術後都已經不在（拔除等），算不出改善率。</div>`;
   const rate = c.rate == null ? 0 : c.rate, ok = rate >= 70;
   return `<div class="aiRes"><div class="meter"><div class="fill ${ok ? 'ok' : ''}" style="width:${Math.min(100, rate)}%"></div><div class="mark" style="left:70%"></div></div>
-    <span>術前 ≥5mm 的牙 ${c.deep} 顆，術後至少一點改善 ≥2mm 的 ${c.improved} 顆：<b class="${ok ? 'okText' : 'badText'}">${c.rate == null ? 0 : c.rate}%</b>（第三階段要 ≥70%）${d ? `；術後還有 ${d} 格草稿` : ''}</span>
+    <span>術前 ≥5mm 的牙 ${c.deep} 顆${c.deepGone ? `，扣掉術後已經不在（拔除等）的 ${c.deepGone} 顆，剩 ${c.rateBase} 顆` : ''}，術後至少一點改善 ≥2mm 的 ${c.improved} 顆：<b class="${ok ? 'okText' : 'badText'}">${c.rate == null ? 0 : c.rate}%</b>（${c.deepGone ? `${c.improved}／${c.rateBase}；` : ''}第三階段要 ≥70%）${d ? `；術後還有 ${d} 格草稿` : ''}</span>
     <span>牙菌斑指數：${[0,1,2].map(k => { const p = plaqueScore(k); return p.score == null ? null : `第 ${k + 1} 次 ${p.score}%`; }).filter(Boolean).join(' → ') || '還沒有紀錄'}</span></div>`;
 }
 function aiPlaqueBox(){
@@ -906,6 +1020,7 @@ function sheetCanvases(){
   h.innerHTML = '<canvas id="sheet1" width="1600" height="2140"></canvas><canvas id="sheet2" width="1600" height="2140"></canvas>';
   document.body.appendChild(h);
 }
+let sheetNote = null;    // where drawSheets put the Note box of sheet 1 ({y, h}); null for a 91018C chart
 function rocDate(iso){ if (!iso) return ''; const [y, m, d] = iso.split('-'); return `${+y - 1911}.${m}.${d}`; }
 
 function drawSheets(){
@@ -926,7 +1041,7 @@ function drawSheets(){
     opt = opt || {};
     box(M, y, LBL, h, '#ddd'); text(label, M + LBL / 2, y + h / 2, 17, {bold:true});
     teeth.forEach((t, ti) => {
-      const x0 = M + LBL + ti * 3 * CW, st = status(t);
+      const x0 = M + LBL + ti * 3 * CW, st = statusIn(opt.ex, t);
       if (st !== 'ok') { box(x0, y, 3 * CW, h, '#f1f1f1'); if (st !== 'missing') text(statusName(st), x0 + 1.5 * CW, y + h / 2, 16); else { g.beginPath(); g.moveTo(x0, y); g.lineTo(x0 + 3 * CW, y + h); g.moveTo(x0 + 3 * CW, y); g.lineTo(x0, y + h); g.stroke(); } return; }
       [0,1,2].forEach(i => { box(x0 + i * CW, y, CW, h); const v = values(t)[i]; if (v != null) text(String(v), x0 + i * CW + CW / 2, y + h / 2, 20, {bold: opt.bold && opt.bold(v), color: opt.color ? opt.color(v) : '#111'}); });
       g.lineWidth = 2; g.strokeRect(x0 + .5, y + .5, 3 * CW, h); g.lineWidth = 1;
@@ -942,27 +1057,49 @@ function drawSheets(){
   const deepC = v => v >= 5 ? '#b00020' : '#111';
   const examBlock = (y, ex, title) => {
     box(M, y, W - 2 * M, 44, '#444'); text(title, W / 2, y + 22, 24, {bold:true, color:'#fff'}); y += 44;
-    y = toothRow(y, 36, 'Mobility', UPPER, t => GRADES[S.exam[ex].mob[t] || 0]);
-    y = toothRow(y, 36, 'Furcation', UPPER, t => furcText(ex, t));
-    y = cellRow(y, 46, 'Buccal PD', UPPER, t => pdOf(ex, t, 'b'), {color: deepC, bold: v => v >= 5});
+    // The post-op block is drawn with the post-op tooth list (a tooth extracted during treatment
+    // is crossed out there and not in the pre-op block).
+    const pdOpt = {color: deepC, bold: v => v >= 5, ex};
+    const mobText = t => presentIn(ex, t) ? GRADES[S.exam[ex].mob[t] || 0] : '', fText = t => presentIn(ex, t) ? furcText(ex, t) : '';
+    y = toothRow(y, 36, 'Mobility', UPPER, mobText);
+    y = toothRow(y, 36, 'Furcation', UPPER, fText);
+    y = cellRow(y, 46, 'Buccal PD', UPPER, t => pdOf(ex, t, 'b'), pdOpt);
     y = toothRow(y, 38, 'Tooth', UPPER, t => String(t));
-    y = cellRow(y, 46, 'Palatal PD', UPPER, t => pdOf(ex, t, 'l'), {color: deepC, bold: v => v >= 5}) + 12;
-    y = cellRow(y, 46, 'Lingual PD', LOWER, t => pdOf(ex, t, 'l'), {color: deepC, bold: v => v >= 5});
+    y = cellRow(y, 46, 'Palatal PD', UPPER, t => pdOf(ex, t, 'l'), pdOpt) + 12;
+    y = cellRow(y, 46, 'Lingual PD', LOWER, t => pdOf(ex, t, 'l'), pdOpt);
     y = toothRow(y, 38, 'Tooth', LOWER, t => String(t));
-    y = cellRow(y, 46, 'Buccal PD', LOWER, t => pdOf(ex, t, 'b'), {color: deepC, bold: v => v >= 5});
-    y = toothRow(y, 36, 'Furcation', LOWER, t => furcText(ex, t));
-    y = toothRow(y, 36, 'Mobility', LOWER, t => GRADES[S.exam[ex].mob[t] || 0]);
+    y = cellRow(y, 46, 'Buccal PD', LOWER, t => pdOf(ex, t, 'b'), pdOpt);
+    y = toothRow(y, 36, 'Furcation', LOWER, fText);
+    y = toothRow(y, 36, 'Mobility', LOWER, mobText);
     return y + 30;
   };
   const p = S.patient;
-  let y = head(g, '牙周病檢查紀錄表（版本B）', 'Periodontal Chart（術前、術後分開填寫）', [
+  let y;
+  if (maint()) {
+    // A 91018C chart: the one examination, and no Note box -- the clinic, 2026-12-09:
+    // 「91018C的表格最下方不需要填治療改善率」, 「(不用計算改善率)」.
+    y = head(g, '牙周病檢查紀錄表', 'Periodontal Chart（牙周病支持性治療 91018C）', [
+      [['患者姓名', p.name], ['身分證字號', p.id], ['檢查日期', rocDate(S.exam.pre.date)], ['醫師', S.exam.pre.doctor, '#b00020']],
+      [['性別', p.sex], ['年齡', String(p.age)]] ]);    // no tooth counts either (the clinic, 2026-12-09: 「這個也不用」)
+    y = examBlock(y, 'pre', '囊袋深度紀錄');
+    sheetNote = null;
+  } else {
+  y = head(g, '牙周病檢查紀錄表（版本B）', 'Periodontal Chart（術前、術後分開填寫）', [
     [['患者姓名', p.name], ['身分證字號', p.id], ['術前日期', rocDate(S.exam.pre.date)], ['術前醫師', S.exam.pre.doctor, '#b00020']],
     [['性別', p.sex], ['年齡', String(p.age)], ['術後日期', rocDate(S.exam.post.date)], ['術後醫師', S.exam.post.doctor, '#b00020']] ]);
   y = examBlock(y, 'pre', '術前');
   y = examBlock(y, 'post', '術後');
-  box(M, y, W - 2 * M, 110);
+  // With a ≥5mm tooth extracted during treatment the rate is over the teeth that are left
+  // (calc), so the sheet says so: 6 and 5 with 100% would otherwise look like a wrong sum.
+  // Where this box is goes into the summary (sendOne): for a later 91018C claim the attachment
+  // tool paints the whole box over on a copy of the image (perio_data.ps1 Get-PerioChartFor91018),
+  // so nothing else may be drawn within a few pixels of it.
+  sheetNote = { y, h: c.deepGone ? 150 : 110 };
+  box(M, y, W - 2 * M, sheetNote.h);
   text(`治療前總齒數  ${c.total}　；治療前囊袋 ≧5mm 齒數  ${c.deep}`, M + 30, y + 34, 24, {align:'left'});
   text(`治療後至少一部位改善 2mm 齒數  ${c.improved}　；改善率  ${c.rate == null ? '—' : c.rate} %`, M + 30, y + 78, 24, {align:'left'});
+  if (c.deepGone) text(`（治療前囊袋 ≧5mm 的牙有 ${c.deepGone} 顆於治療期間拔除，不列入改善率計算：${c.improved} ÷ ${c.rateBase}）`, M + 30, y + 120, 20, {align:'left'});
+  }
 
   // sheet 2: plaque control record, up to three dates
   const ctx2 = document.getElementById('sheet2').getContext('2d');
@@ -1013,14 +1150,45 @@ function showList(){
   setSaveState(''); banner('');
   if (courses.length) loadCourses(false);
 }
+// Which visits the list shows: the dates the dentist sets (2026-12-09, the clinic: 「每個月都會
+// 填表 所以只要列出醫師設定的日期清單即可」, then 「填牙周跟finding 預設都是上個月1號到今天」).
+// Every time the page is opened it starts from the first of last month to today, like the
+// finding page -- not remembered, so a range set last month is not still there this month.
+// The 91018C visits are looked up for these dates by the server; the courses come as before
+// (those with a visit in the last 240 days) and are narrowed here to the ones with a visit
+// in the dates (inRange).
+const dayIso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function maintRange(){
+  const f = document.getElementById('maintFrom'), t = document.getElementById('maintTo');
+  if (!f.value && !t.value) {
+    const now = new Date();
+    f.value = dayIso(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+    t.value = dayIso(now);
+  }
+  return { from: f.value, to: t.value };
+}
+function setMaintRange(){
+  const f = document.getElementById('maintFrom'), t = document.getElementById('maintTo');
+  if (!f.value || !t.value) return;    // half typed
+  if (f.value > t.value) { alert('就診日期：開始的日期比結束的晚，請再確認。'); return; }
+  loadCourses(false);
+}
+// A course is on the list when one of its visits falls in the dates; one opened by chart
+// number today (no visit in Cooper yet) always is.
+function inRange(c){
+  const r = maintRange();
+  return c.kind === 'maint' || !c.visits.length || c.visits.some(v => { const d = isoOf(v.date); return d >= r.from && d <= r.to; });
+}
 async function loadCourses(fresh){
   const hint = document.getElementById('listHint');
   hint.textContent = '讀取中…';
   try {
-    const j = await api('/api/courses' + (fresh ? '?fresh=1' : ''));
+    const mr = maintRange();
+    const j = await api(`/api/courses?from=${mr.from}&to=${mr.to}` + (fresh ? '&fresh=1' : ''));
     courses = j.courses || [];
     if (!aiInfo) { try { aiInfo = await api('/api/ai/info'); } catch(e){} }
-    hint.textContent = `最近的療程 ${courses.length} 個。填表內容存在 ${j.store}` + (j.storeLocal ? '（連不到共用資料夾，暫存在這台電腦）' : '');
+    const nMaint = courses.filter(c => c.kind === 'maint').length, nCourse = courses.filter(c => c.kind !== 'maint' && inRange(c)).length;
+    hint.textContent = `就診日期 ${mr.from.replace(/-/g, '/')}～${mr.to.replace(/-/g, '/')}：統合治療的療程 ${nCourse} 個，需要囊袋紀錄表的 91018C ${nMaint} 筆。填表內容存在 ${j.store}` + (j.storeLocal ? '（連不到共用資料夾，暫存在這台電腦）' : '');
     const docs = [...new Set(courses.map(c => c.doctor || '（未填醫師）'))].sort();
     const sel = document.getElementById('docSel');
     let keep = sel.value; if (!keep) { try { keep = localStorage.getItem('perio_doctor') || ''; } catch(e){} }
@@ -1032,9 +1200,22 @@ function rememberDoctor(){ try { localStorage.setItem('perio_doctor', document.g
 function statusChips(c){
   const s = c.status, sm = s && s.summary;
   const chip = (t, k) => `<span class="chip ${k || ''}">${t}</span>`;
-  if (!s) return chip('還沒開始');
-  if (s.broken) return chip('存檔讀不懂', 'part');
+  const tag = c.kind === 'maint' ? chip('91018C 需要囊袋紀錄表', s && s.finishedAt ? '' : 'part') : '';
+  if (!s) return tag + chip('還沒開始');
+  if (s.broken) return tag + chip('存檔讀不懂', 'part');
   const when = s.finishedAt ? shortTime(s.finishedAt).slice(0, 10) : '';
+  if (c.kind === 'maint') {    // a 91018C pocket chart: one examination, sent once
+    const stale = !!s.finishedAt && s.savedAt > s.finishedAt;
+    let h = tag + (s.finishedAt ? chip((stale ? '之前送出 ' : '已送出 ') + when, stale ? 'part' : 'ok') : '');
+    if (stale) h += chip('送出後又改過，要再送一次', 'part');
+    else if (!s.finishedAt && sm && sm.ready) h += chip('🔒 已鎖定，可以送出', 'ok');
+    if (sm) {
+      h += chip(`囊袋 ${sm.preFilled}/${sm.sites}`, sm.preFilled >= sm.sites && sm.sites ? 'ok' : (sm.preFilled ? 'part' : ''));
+      if (sm.plaqueDone) h += chip(`牙菌斑 ${sm.plaqueDone} 次`, 'ok');
+      if (sm.drafts) h += chip(`📝 草稿 ${sm.drafts} 格待醫師確認`, 'part');
+    }
+    return h + (batchMsg[c.key] ? `<div class="hint">${esc(batchMsg[c.key])}</div>` : '');
+  }
   // Sent = the sheets were made and saved for the attachment tool (finishedAt). Changed since: must be sent again.
   const stale = !!s.finishedAt && s.savedAt > s.finishedAt;
   let h = s.finishedAt ? (courseDone(c) ? chip('已送出・全部完成 ' + when, 'ok') : chip((stale ? '之前送出 ' : '已送出・第一階段 ') + when, 'part')) : '';
@@ -1042,7 +1223,7 @@ function statusChips(c){
   else if (!s.finishedAt && sm && sm.ready) h += chip('🔒 已鎖定，可以送出', 'ok');
   if (sm) {
     const part = (n, all) => n >= all && all ? 'ok' : (n ? 'part' : '');
-    h += chip(`術前 ${sm.preFilled}/${sm.sites}`, part(sm.preFilled, sm.sites)) + chip(`術後 ${sm.postFilled}/${sm.sites}`, part(sm.postFilled, sm.sites)) + chip(`牙菌斑 ${sm.plaqueDone} 次`, sm.plaqueDone >= 2 ? 'ok' : (sm.plaqueDone ? 'part' : ''));
+    h += chip(`術前 ${sm.preFilled}/${sm.sites}`, part(sm.preFilled, sm.sites)) + chip(`術後 ${sm.postFilled}/${postSitesOf(sm)}`, part(sm.postFilled, postSitesOf(sm))) + chip(`牙菌斑 ${sm.plaqueDone} 次`, sm.plaqueDone >= 2 ? 'ok' : (sm.plaqueDone ? 'part' : ''));
     if (sm.drafts) h += chip(`📝 草稿 ${sm.drafts} 格待醫師確認`, 'part');
   }
   return h + (batchMsg[c.key] ? `<div class="hint">${esc(batchMsg[c.key])}</div>` : '');
@@ -1080,7 +1261,8 @@ function batchStep(text){ if (batchProg) { batchProg.step = text; batchProg.step
 // A patient a batch has just dealt with stays on the list with its result line, finished or not.
 function listRows(){
   const doc = document.getElementById('docSel').value, only = document.getElementById('onlyOpen').checked, find = document.getElementById('findBox').value.trim();
-  return courses.filter(c => (!doc || (c.doctor || '（未填醫師）') === doc) && (!only || !courseDone(c) || batchMsg[c.key]) && (!find || c.name.includes(find) || c.pid.includes(find)))
+  const kind = document.getElementById('kindSel').value;
+  return courses.filter(c => (inRange(c) || batchMsg[c.key]) && (!kind || (c.kind || 'course') === kind) && (!doc || (c.doctor || '（未填醫師）') === doc) && (!only || !courseDone(c) || batchMsg[c.key]) && (!find || c.name.includes(find) || c.pid.includes(find)))
     .sort((a, b) => lastDate(b).localeCompare(lastDate(a)));
 }
 function selectAll(on){ batchSel = new Set(on ? listRows().map(c => c.key) : []); drawList(); }
@@ -1092,7 +1274,7 @@ async function batchDraft(){
   if (!keys.length) { alert('請先勾選要處理的病患（表頭的勾選框可以全選目前清單）。'); return; }
   let info = {}; try { info = await api('/api/ai/info'); } catch(e){}
   const who = (info.label || '設定的 AI 服務') + (info.model ? `（${info.model}）` : '');
-  if (!confirm(`幫勾選的 ${keys.length} 位病患產生草稿：\n\n・每位的環口片送到 ${who} 判讀（已判讀過的片子不會重複收費），每位約半分鐘。\n・術前囊袋：遮起缺牙、植牙、殘根、阻生齒，空格依骨吸收分級預填草稿。\n・第 1 次牙菌斑：還沒有資料的話，依風險區預填草稿。\n・術後囊袋不會填；已鎖定的部分不會動。\n・所有預填的格子都是草稿，要醫師逐位打開核對、修改後按「醫師確認並鎖定」。\n\n提醒：${AI_REF_TEXT}\n\n處理時請不要關掉這個頁面。要開始嗎？`)) return;
+  if (!confirm(`幫勾選的 ${keys.length} 位病患產生草稿：\n\n・每位的環口片送到 ${who} 判讀（已判讀過的片子不會重複收費），每位約半分鐘。\n・術前囊袋：遮起缺牙、植牙、殘根、阻生齒，空格依骨吸收分級預填草稿。\n・第 1 次牙菌斑：還沒有資料的話，依風險區預填草稿。\n・術後囊袋不會填；已鎖定的部分不會動。\n・91018C 的囊袋紀錄表：這位病患之前有紀錄的話，改成套用上次的紀錄當草稿（不送 AI）；沒有才判讀環口片。\n・所有預填的格子都是草稿，要醫師逐位打開核對、修改後按「醫師確認並鎖定」。\n\n提醒：${AI_REF_TEXT}\n\n處理時請不要關掉這個頁面。要開始嗎？`)) return;
   aiAsked = true;
   const r = await runBatch('ai', keys, batchOne, '沒有完成：');
   alert(`批次${r.skipped ? '已停止' : '完成'}（${r.used}）：${r.ok} 位產生草稿${r.fail ? `，${r.fail} 位沒有完成` : ''}${r.skipped ? `，${r.skipped} 位還沒處理` : ''}。${r.fail ? `\n\n沒有完成的：\n${failLines(r.fails)}` : ''}\n\n請醫師逐位打開，對照探診結果修改虛線框的草稿，再按「醫師確認並鎖定」。`);
@@ -1149,27 +1331,43 @@ async function sendOne(key){
   course = j.course; const rec = j.record;
   if (!rec || !rec.state) throw new Error('還沒有填表');
   S = normalize(rec.state);
+  if (course.kind === 'maint') S.kind = 'maint';
   S.patient = { name: course.name, chart: course.pid, id: course.idNo || '', sex: course.sex, age: course.age };
   if (!anyLocked()) throw new Error('醫師還沒有按「確認並鎖定」');
+  if (maint() && !locked('pre')) throw new Error('囊袋紀錄還沒有按「醫師確認並鎖定」');
   const u = unconfirmed();
   if (u.length) throw new Error(u.join('；'));
   if (rec.finishedAt && !(rec.savedAt > rec.finishedAt)) return `之前送過了（${shortTime(rec.finishedAt)}），之後沒有改，不用再送`;
   batchStep('產生表單圖檔');
   sheetCanvases(); drawSheets();
   const sheets = { perio_chart: document.getElementById('sheet1').toDataURL('image/jpeg', 0.92), plaque_record: document.getElementById('sheet2').toDataURL('image/jpeg', 0.92) };
+  // A 91018C chart: the plaque sheet goes along only when a plaque record was made with it.
+  if (maint() && ![0, 1, 2].some(k => plaqueScore(k).recorded > 0)) delete sheets.plaque_record;
   batchStep('存到共用資料夾');
-  await api('/api/finish?key=' + encodeURIComponent(key), { body: { stateText: stateText(), summary: summaryOf(), baseSavedAt: rec.savedAt, sheets } });
+  const sm = summaryOf(); sm.note = sheetNote;    // what the image just drawn looks like
+  await api('/api/finish?key=' + encodeURIComponent(key), { body: { stateText: stateText(), summary: sm, baseSavedAt: rec.savedAt, sheets } });
   const w = warnings();
+  if (maint()) return '✓ 已送出（91018C 的囊袋紀錄表' + (sheets.plaque_record ? '、牙菌斑紀錄表' : '') + '），等助理在健保附件工具審核上傳' + (rec.finishedAt ? '（蓋掉之前送的）' : '') + (w.length ? '　⚠ ' + w.join(' ') : '');
   return '✓ 已送出，等助理在健保附件工具審核上傳' + (rec.finishedAt ? '（蓋掉之前送的）' : '') + (w.length ? '　⚠ ' + w.join(' ') : '');
 }
 async function batchOne(key){
   const j = await api('/api/record?key=' + encodeURIComponent(key));
   course = j.course; const rec = j.record;
   S = rec && rec.state ? normalize(rec.state) : blank();
+  if (course.kind === 'maint') S.kind = 'maint';
   if (!rec) prefill();
   S.patient = { name: course.name, chart: course.pid, id: '', sex: course.sex, age: course.age };
   const notes = [];
-  if (locked('pre')) notes.push('術前已鎖定，沒有動');
+  // A 91018C chart: the record before it, when there is one, is the better start (what was
+  // measured, not a rule): it is copied as the draft and the film is not sent to the AI.
+  prevRec = j.prev || null;
+  if (maint() && !locked('pre') && prevSource()) {
+    applyPrevQuiet(); notes.push(`套用上次的紀錄當草稿 ${S.prevFrom.filled} 格（${S.prevFrom.what}${S.prevFrom.date ? ' ' + S.prevFrom.date : ''}）`);
+    batchStep('儲存草稿');
+    await api('/api/record?key=' + encodeURIComponent(key), { body: { stateText: stateText(), summary: summaryOf(), baseSavedAt: rec ? rec.savedAt : '' } });
+    return '✓ ' + notes.join('；') + '（草稿，待醫師確認）';
+  }
+  if (locked('pre')) notes.push(`${secName('pre')}已鎖定，沒有動`);
   else {
     try {
       batchStep('取環口片、送 AI 判讀（沒判讀過的片子約半分鐘）');
@@ -1178,7 +1376,7 @@ async function batchOne(key){
       notes.push(`術前預填 ${r.filled} 格` + (r.changed.length ? `，牙位 ${r.changed.join('、')}` : ''));
     } catch (e) { notes.push('環口片沒有判讀：' + e.message); }
   }
-  if (!locked('pl0') && !secHasData('pl0')) notes.push(`第 1 次牙菌斑預填 ${plaqueRiskDraft(0)} 格`);
+  if (!maint() && !locked('pl0') && !secHasData('pl0')) notes.push(`第 1 次牙菌斑預填 ${plaqueRiskDraft(0)} 格`);
   batchStep('儲存草稿');
   await api('/api/record?key=' + encodeURIComponent(key), { body: { stateText: stateText(), summary: summaryOf(), baseSavedAt: rec ? rec.savedAt : '' } });
   return '✓ ' + notes.join('；') + (Object.values(S.draft).some(a => a.length) ? '（草稿，待醫師確認）' : '');
@@ -1189,8 +1387,12 @@ async function batchOne(key){
 function courseDone(c){
   const s = c.status; if (!s || !s.finishedAt) return false;
   const f = s.finishedSummary || s.summary || {};
-  return f.sites > 0 && f.postFilled >= f.sites && f.plaqueDone >= 2 && !(s.savedAt > s.finishedAt);
+  if (c.kind === 'maint') return f.sites > 0 && f.preFilled >= f.sites && !(s.savedAt > s.finishedAt);    // a 91018C chart: sent with the chart complete
+  return f.sites > 0 && f.postFilled >= postSitesOf(f) && f.plaqueDone >= 2 && !(s.savedAt > s.finishedAt);
 }
+// How many sites the post-op chart has: its own count since the post-op tooth list can differ
+// (2026-12-09); a record saved before that has only the one count.
+function postSitesOf(sm){ return sm.postSites != null ? sm.postSites : sm.sites; }
 function drawList(){
   const rows = listRows(), dis = batchRunning ? 'disabled' : '';
   const nSel = rows.filter(c => batchSel.has(c.key)).length;
@@ -1212,6 +1414,7 @@ function prefill(){
   const v1 = course.visits[0], v3 = course.visits.find(v => v.codes.includes('91023C')), dr = course.doctor || '';
   const first = v1 ? isoOf(v1.date) : new Date().toISOString().slice(0, 10);    // opened by chart number: today
   S.exam.pre.date = first; S.exam.pre.doctor = dr;
+  if (maint()) { S.plaque.forEach(p => { p.doctor = dr; }); return; }    // a 91018C chart: the date of that visit, nothing else
   S.plaque[0].date = first;
   S.plaque.forEach(p => { p.doctor = dr; });
   if (v3) { S.exam.post.date = isoOf(v3.date); S.exam.post.doctor = dr; }
@@ -1231,10 +1434,13 @@ async function openCourse(key){
     else {
       if (local) { dropLocal(key); kind = 'bad'; note = '這台電腦有一份還沒存到的舊內容，但別台電腦之後改過這份表，所以沒有套用。'; }
       S = rec && rec.state ? normalize(rec.state) : blank();
+      if (course.kind === 'maint') S.kind = 'maint';
       if (!rec) prefill();
     }
+    if (course.kind === 'maint') S.kind = 'maint';
+    prevRec = j.prev || null;
     S.patient = { name: course.name, chart: course.pid, id: course.idNo || '', sex: course.sex, age: course.age };
-    tab = 'pre'; plaqueIdx = 0; siteSel.clear(); selMode = false; document.body.classList.remove('selMode');
+    tab = 'pre'; plaqueIdx = 0; siteSel.clear(); selMode = false; postEdit = false; postStash = {}; document.body.classList.remove('selMode');
     document.getElementById('listView').classList.add('hide');
     for (const id of ['formView', 'backBtn', 'ptBar']) document.getElementById(id).classList.remove('hide');
     const fin = finishedAt ? `這份表已在 ${shortTime(finishedAt)} 送出給助理審核。之後再修改的話，改完要重新鎖定，再回病患清單送出一次，附件工具才會用新的內容。` : '';
@@ -1249,7 +1455,7 @@ function openNew(){
   const raw = document.getElementById('newPid').value.replace(/\D/g, '');
   if (!raw) { alert('請輸入病歷號'); return; }
   const pid = raw.padStart(9, '0');
-  const open = courses.find(c => c.pid === pid && !courseDone(c));
+  const open = courses.find(c => c.pid === pid && c.kind !== 'maint' && !courseDone(c));
   if (open) { openCourse(open.key); return; }
   const d = new Date(), roc = String(d.getFullYear() - 1911).padStart(3, '0') + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
   openCourse(pid + '_' + roc);
@@ -1257,7 +1463,11 @@ function openNew(){
 function summaryOf(){
   const c = calc();
   const plaque = [0, 1, 2].map(k => { const p = plaqueScore(k); return { date: S.plaque[k].date, recorded: p.recorded, score: p.score }; });
-  return { preFilled: c.preFilled, postFilled: c.postFilled, sites: c.sites, total: c.total, deep: c.deep, improved: c.improved, rate: c.rate,
+  if (maint()) return { kind: 'maint', preFilled: c.preFilled, postFilled: 0, sites: c.sites, postSites: 0, total: c.total, deep: c.deep, improved: null, rate: null,
+           plaqueDone: plaque.filter(p => p.recorded > 0).length, plaque, preDate: S.exam.pre.date, postDate: '', doctor: S.exam.pre.doctor,
+           drafts: Object.values(S.draft).reduce((a, x) => a + x.length, 0), locked: Object.keys(SECS).filter(locked),
+           ready: locked('pre') && unconfirmed().length === 0 };
+  return { preFilled: c.preFilled, postFilled: c.postFilled, sites: c.sites, postSites: c.postSites, total: c.total, deep: c.deep, improved: c.improved, rate: c.rate, rateBase: c.rateBase, deepGone: c.deepGone,
            plaqueDone: plaque.filter(p => p.recorded > 0).length, plaque, preDate: S.exam.pre.date, postDate: S.exam.post.date, doctor: S.exam.pre.doctor || S.exam.post.doctor,
            drafts: Object.values(S.draft).reduce((a, x) => a + x.length, 0), locked: Object.keys(SECS).filter(locked),
            ready: anyLocked() && unconfirmed().length === 0 };    // nothing left unconfirmed: may be sent from the list

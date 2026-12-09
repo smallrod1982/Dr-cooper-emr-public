@@ -62,7 +62,10 @@
     ];
     document.getElementById('docSel').innerHTML = '<option value="">全部醫師</option><option selected>陳醫師</option><option>林醫師</option>';
     document.getElementById('onlyOpen').checked = false;
-    document.getElementById('listHint').textContent = '最近的療程 4 個。填表內容存在診所的共用資料夾';
+    // The list only shows visits between its two dates (the page starts them at the first of
+    // last month ~ today): fixed here, so the made-up visits are on it whenever this is recorded.
+    document.getElementById('maintFrom').value = '2026-08-01'; document.getElementById('maintTo').value = '2026-11-30';
+    document.getElementById('listHint').textContent = '就診日期 2026/08/01～2026/11/30：統合治療的療程 4 個，需要囊袋紀錄表的 91018C 0 筆。填表內容存在診所的共用資料夾';
     for (const id of ['formView', 'ptBar']) document.getElementById(id).classList.add('hide');
     document.getElementById('backBtn').classList.add('hide');
     document.getElementById('listView').classList.remove('hide');

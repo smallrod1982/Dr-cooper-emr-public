@@ -71,6 +71,9 @@ const PERIO_API = { token: 'demo' };
   const typeSome = (ex, teeth) => { for (const t of teeth) if (present(t)) for (const sd of ['b','l']) for (const i of [0,1,2]) { const d = pdOf(ex, t, sd)[i]; setPd(ex, t, sd, i, Math.max(2, (d || 3) + pick(-1, 1))); } };
   const deepPre = () => ALL.filter(present).filter(t => Math.max(...['b','l'].flatMap(sd => pdOf('pre', t, sd)).map(x => x || 0)) >= 5);
 
+  // The list only shows visits between its two dates (the page starts them at the first of
+  // last month ~ today): fixed here, so the made-up visits are on it whenever this is built.
+  document.getElementById('maintFrom').value = '2026-08-01'; document.getElementById('maintTo').value = '2026-11-30';
   await loadCourses(false);
   document.getElementById('docSel').value = '陳醫師'; document.getElementById('onlyOpen').checked = true; drawList();
   if (s === 'list') { selectAll(true); mark(document.getElementById('batchBtn')); mark(document.getElementById('selAll').closest('th')); return; }
