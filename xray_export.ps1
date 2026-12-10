@@ -15,24 +15,50 @@ Assert-CooperReachable
 . "$PSScriptRoot\fastdbf.ps1"
 . "$PSScriptRoot\dimaxis_sql_export.ps1"
 . "$PSScriptRoot\ezdent_pano_sql.ps1"
+. "$PSScriptRoot\willmaster_export.ps1"
 . "$PSScriptRoot\periapical_read.ps1"
 
-# Periapical/panoramic export now goes straight through Dimaxis's SOLID
-# database via SQL (dimaxis_sql_export.ps1) -- Dimaxis itself no longer
-# needs to be open. Connect-DimaxisSolidDb pulls the saved credential from
-# Windows Credential Manager, or pops a GUI prompt once if it's missing.
-$dimaxisConn = Connect-DimaxisSolidDb
-Write-Host "已連線至 Dimaxis 資料庫"
+# Which imaging software holds the films (site_config.ps1 xraySystem):
+#   Dimaxis (periapicals, and its own panoramics) with EzDent-i for panoramics, or
+#   Will-Master for both (2026-12-10, willmaster_export.ps1).
+# $filmSource / $panoSource are the names used in the notes; $panoConn is the
+# connection panoramic films are looked up on ($null = not reachable).
+$useWillMaster = $script:Site.XraySystem -eq 'willmaster'
+$dimaxisConn = $null; $ezConn = $null; $wmConn = $null
+if ($useWillMaster) {
+    $wmConn = Connect-WillMasterDb
+    Write-Host "已連線至 Will-Master 資料庫（根尖片與環口片）"
+    $filmSource = 'Will-Master'; $panoSource = 'Will-Master'
+} else {
+    # Periapical/panoramic export now goes straight through Dimaxis's SOLID
+    # database via SQL (dimaxis_sql_export.ps1) -- Dimaxis itself no longer
+    # needs to be open. Connect-DimaxisSolidDb pulls the saved credential from
+    # Windows Credential Manager, or pops a GUI prompt once if it's missing.
+    $dimaxisConn = Connect-DimaxisSolidDb
+    Write-Host "已連線至 Dimaxis 資料庫"
 
-# EzDent-i is only the panoramic fallback, so failing to reach it must not stop
-# the Dimaxis export. -NoPrompt: never block a batch run on a password popup.
-$ezConn = $null
-try {
-    $ezConn = Connect-EzDentPanoDb -NoPrompt
-    Write-Host "已連線至 EzDent-i 資料庫（環口片備援）"
-} catch {
-    # [提醒] so the launcher shows it in colour (a plain warning was easy to miss, 2026-11-30).
-    Write-Host "[提醒] 連不上 EzDent-i 環口片資料庫，這次不會找環口片（需要環口片的就診會列為找不到）：$($_.Exception.Message)。按「檢查這台電腦的設定」看原因。"
+    # EzDent-i is only the panoramic fallback, so failing to reach it must not stop
+    # the Dimaxis export. -NoPrompt: never block a batch run on a password popup.
+    try {
+        $ezConn = Connect-EzDentPanoDb -NoPrompt
+        Write-Host "已連線至 EzDent-i 資料庫（環口片備援）"
+    } catch {
+        # [提醒] so the launcher shows it in colour (a plain warning was easy to miss, 2026-11-30).
+        Write-Host "[提醒] 連不上 EzDent-i 環口片資料庫，這次不會找環口片（需要環口片的就診會列為找不到）：$($_.Exception.Message)。按「檢查這台電腦的設定」看原因。"
+    }
+    $filmSource = 'Dimaxis'; $panoSource = 'EzDent-i'
+}
+$panoConn = $(if ($useWillMaster) { $wmConn } else { $ezConn })
+
+# The panoramic film(s) for a visit, from whichever software the clinic uses.
+function Export-PanoForVisit([string]$PatientID, [string]$VisitDateYmd, [string]$OutDir, [string]$NamePrefix, [bool]$AllowOlder) {
+    if ($useWillMaster) { return @(Export-WillMasterVisitPano -Conn $wmConn -PatientID $PatientID -VisitDateYmd $VisitDateYmd -OutDir $OutDir -NamePrefix $NamePrefix -AllowOlder:$AllowOlder) }
+    return @(Export-VisitPanoSql -Conn $ezConn -PatientID $PatientID -VisitDateYmd $VisitDateYmd -OutDir $OutDir -NamePrefix $NamePrefix -AllowOlder:$AllowOlder)
+}
+function Close-XrayConnections {
+    if ($dimaxisConn) { $dimaxisConn.Close() }
+    if ($ezConn -is [System.Data.Odbc.OdbcConnection]) { $ezConn.Close() }
+    if ($wmConn) { $wmConn.Close() }
 }
 
 # NHI proof rules told by the clinic: code lists live in nhi_rules.ps1.
@@ -112,8 +138,7 @@ Write-Host "missing visits: $(($missingVisits | Measure-Object).Count)"
 
 if (-not $missingVisits -or ($missingVisits | Measure-Object).Count -eq 0) {
     Write-Host "沒有需要處理的項目。"
-    $dimaxisConn.Close()
-    if ($ezConn -is [System.Data.Odbc.OdbcConnection]) { $ezConn.Close() }
+    Close-XrayConnections
     return @()
 }
 
@@ -144,25 +169,27 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
     if ($env:DRCOOPER_PROGRESS) { Write-Host "##progress 1 $($i2 - 1) $($missingVisits.Count) 第 $i2／$($missingVisits.Count) 筆就診" }
     Write-Host ("  [{0}/{1}] {2} 就診{3}次{4} ..." -f $i2, $missingVisits.Count, $pid_, $visitDate, $visitNo) -NoNewline
     $visitYmd = Roc7-ToYmd $visitDate
-    $files = @(Export-VisitXraysSql -Conn $dimaxisConn -PatientID $pid_ -VisitDateYmd $visitYmd -OutDir $outDir -NamePrefix $namePrefix)
+    # The day's films: Dimaxis's, or Will-Master's (panoramic and intra-oral alike).
+    if ($useWillMaster) { $files = @(Export-WillMasterVisitFilms -Conn $wmConn -PatientID $pid_ -VisitDateYmd $visitYmd -OutDir $outDir -NamePrefix $namePrefix) }
+    else { $files = @(Export-VisitXraysSql -Conn $dimaxisConn -PatientID $pid_ -VisitDateYmd $visitYmd -OutDir $outDir -NamePrefix $namePrefix) }
     $codes = @($codesByKey[(Key $v.病歷編號 $v.就診次數)])
     $notes = @()
 
-    # Nothing in Dimaxis + extraction code: any EzDent-i panoramic film counts.
+    # Nothing taken that day + extraction code: any panoramic film counts.
     if ($files.Count -eq 0 -and @($codes | Where-Object { $_ -in $panoOkCodes }).Count -gt 0) {
-        if (-not $ezConn) {
-            $notes += 'EzDent-i 未連線，環口片未查'
+        if (-not $panoConn) {
+            $notes += "$panoSource 未連線，環口片未查"
         } else {
             try {
-                $pano = @(Export-VisitPanoSql -Conn $ezConn -PatientID $pid_ -VisitDateYmd $visitYmd -OutDir $outDir -NamePrefix $namePrefix -AllowOlder)
+                $pano = @(Export-PanoForVisit $pid_ $visitYmd $outDir $namePrefix $true)
                 if ($pano.Count -gt 0) {
                     $files += $pano
-                    $takenOn = @($pano | ForEach-Object { if ($_ -match '_PAN_(\d{8})_E\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
-                    $notes += "EzDent-i 環口片（拍攝日 $($takenOn -join '、')）"
+                    $takenOn = @($pano | ForEach-Object { if ($_ -match '_PAN_(\d{8})_[EW]\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
+                    $notes += "$panoSource 環口片（拍攝日 $($takenOn -join '、')）"
                     $kindNote = Get-EzDentPanoKindNote $pano; if ($kindNote) { $notes = @($kindNote) + @($notes) }
                 }
             } catch {
-                $notes += "EzDent-i 查詢失敗：$($_.Exception.Message)"
+                $notes += "$panoSource 查詢失敗：$($_.Exception.Message)"
             }
         }
     }
@@ -180,7 +207,23 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
     # 「14 Image FMX」）就附整套，沒有才附環口片。片套要在這次就診當天或之前
     # $perioFmxMaxAgeDays 天內拍的（太舊的不算治療前 X 光）。
     $hasFmx = $false
-    if ($wantPerioXray) {
+    if ($wantPerioXray -and $useWillMaster) {
+        # Will-Master has no 片套: a day with many periapicals covering all four
+        # quadrants is taken as the full-mouth set (willmaster_export.ps1
+        # Get-WillMasterFmxSet), and the note asks for it to be checked.
+        try {
+            $fmx = Get-WillMasterFmxSet -Conn $wmConn -PatientID $pid_ -OnOrBeforeYmd $visitYmd -MaxAgeDays $perioFmxMaxAgeDays
+            if ($fmx) {
+                $fmxFiles = @(Export-WillMasterFilmRows -Conn $wmConn -PatientID $pid_ -Films $fmx.Films -OutDir $outDir -NamePrefix $namePrefix)
+                foreach ($f in $fmxFiles) { if ($files -notcontains $f) { $files += $f } }    # taken today: already exported above
+                $hasFmx = $fmxFiles.Count -gt 0
+                $shown = '{0}/{1}/{2}' -f $fmx.Date.Substring(0, 4), $fmx.Date.Substring(4, 2), $fmx.Date.Substring(6, 2)
+                $notes += "Will-Master 在 $shown 有 $($fmxFiles.Count) 張根尖片，當作全口根尖片：請確認是不是整套"
+            }
+        } catch {
+            $notes += "Will-Master 全口根尖片查詢失敗：$($_.Exception.Message)"
+        }
+    } elseif ($wantPerioXray) {
         try {
             $fmx = Get-DimaxisFmxSet -Conn $dimaxisConn -PatientID $pid_ -OnOrBeforeYmd $visitYmd -MaxAgeDays $perioFmxMaxAgeDays
             if ($fmx) {
@@ -209,25 +252,25 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
         $perioNeedsPeriapicals = $wantPerioXray -and -not $wantSameDayPano -and -not $wantPanoRequired -and ($null -ne $age) -and $age -lt $perioPanoMinAge
         if ($perioNeedsPeriapicals) {
             $notes += "牙周病統合治療：病患 $age 歲（未滿 $perioPanoMinAge 歲），治療前 X 光要全口根尖片，不能只附環口片"
-        } elseif (-not $ezConn) {
-            $notes += 'EzDent-i 未連線，環口片未查'
+        } elseif (-not $panoConn) {
+            $notes += "$panoSource 未連線，環口片未查"
         } else {
             try {
-                $pano = @(Export-VisitPanoSql -Conn $ezConn -PatientID $pid_ -VisitDateYmd $visitYmd -OutDir $outDir -NamePrefix $namePrefix -AllowOlder:(-not $wantSameDayPano))
+                $pano = @(Export-PanoForVisit $pid_ $visitYmd $outDir $namePrefix (-not $wantSameDayPano))
                 if ($pano.Count -gt 0) {
                     $files += $pano
-                    $takenOn = @($pano | ForEach-Object { if ($_ -match '_PAN_(\d{8})_E\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
-                    $notes += "EzDent-i 環口片（拍攝日 $($takenOn -join '、')）"
+                    $takenOn = @($pano | ForEach-Object { if ($_ -match '_PAN_(\d{8})_[EW]\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
+                    $notes += "$panoSource 環口片（拍攝日 $($takenOn -join '、')）"
                     $kindNote = Get-EzDentPanoKindNote $pano; if ($kindNote) { $notes = @($kindNote) + @($notes) }
                 } elseif ($wantSameDayPano) {
-                    $notes += '00315C 需要當天的環口片，EzDent-i 找不到當天拍的'
+                    $notes += "00315C 需要當天的環口片，$panoSource 找不到當天拍的"
                 } elseif ($wantPerioXray) {
-                    $notes += '牙周病統合治療需要治療前環口片，EzDent-i 找不到'
+                    $notes += "牙周病統合治療需要治療前環口片，$panoSource 找不到"
                 } else {
-                    $notes += "$(@($codes | Where-Object { $_ -in $panoRequiredCodes }) -join '、') 需要環口片，EzDent-i 找不到"
+                    $notes += "$(@($codes | Where-Object { $_ -in $panoRequiredCodes }) -join '、') 需要環口片，$panoSource 找不到"
                 }
             } catch {
-                $notes += "EzDent-i 查詢失敗：$($_.Exception.Message)"
+                $notes += "$panoSource 查詢失敗：$($_.Exception.Message)"
             }
         }
     }
@@ -252,19 +295,19 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
     # 一定要根尖片，環口片不能頂替，所以只在完全沒有根尖片時才查環口片。
     $preOpPanoFiles = @()
     if ($hasPreOpCode -and $periapicalFiles.Count -eq 0) {
-        if (-not $ezConn) {
-            $notes += '90015C術前片：EzDent-i 未連線，環口片未查'
+        if (-not $panoConn) {
+            $notes += "90015C術前片：$panoSource 未連線，環口片未查"
         } else {
             try {
-                $preOpPanoFiles = @(Export-VisitPanoSql -Conn $ezConn -PatientID $pid_ -VisitDateYmd $visitYmd -OutDir $outDir -NamePrefix $namePrefix -AllowOlder)
+                $preOpPanoFiles = @(Export-PanoForVisit $pid_ $visitYmd $outDir $namePrefix $true)
                 if ($preOpPanoFiles.Count -gt 0) {
                     $files += $preOpPanoFiles
-                    $takenOn = @($preOpPanoFiles | ForEach-Object { if ($_ -match '_PAN_(\d{8})_E\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
-                    $notes += "90015C術前片改用EzDent-i環口片（拍攝日 $($takenOn -join '、')）"
+                    $takenOn = @($preOpPanoFiles | ForEach-Object { if ($_ -match '_PAN_(\d{8})_[EW]\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
+                    $notes += "90015C術前片改用${panoSource}環口片（拍攝日 $($takenOn -join '、')）"
                     $kindNote = Get-EzDentPanoKindNote $preOpPanoFiles; if ($kindNote) { $notes = @($kindNote) + @($notes) }
                 }
             } catch {
-                $notes += "90015C術前片：EzDent-i查詢失敗：$($_.Exception.Message)"
+                $notes += "90015C術前片：${panoSource}查詢失敗：$($_.Exception.Message)"
             }
         }
     }
@@ -346,19 +389,19 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
     $prePostCodes = @($codes | Where-Object { $_ -in $prePostFilmCodes } | Select-Object -Unique)
     if ($prePostCodes.Count -gt 0) {
         if ($files.Count -lt 2 -and @($files | Where-Object { $_ -match '_PAN_' }).Count -eq 0) {
-            if (-not $ezConn) {
-                $notes += 'EzDent-i 未連線，環口片未查'
+            if (-not $panoConn) {
+                $notes += "$panoSource 未連線，環口片未查"
             } else {
                 try {
-                    $pano = @(Export-VisitPanoSql -Conn $ezConn -PatientID $pid_ -VisitDateYmd $visitYmd -OutDir $outDir -NamePrefix $namePrefix -AllowOlder)
+                    $pano = @(Export-PanoForVisit $pid_ $visitYmd $outDir $namePrefix $true)
                     if ($pano.Count -gt 0) {
                         $files += $pano
-                        $takenOn = @($pano | ForEach-Object { if ($_ -match '_PAN_(\d{8})_E\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
-                        $notes += "EzDent-i 環口片（拍攝日 $($takenOn -join '、')）"
+                        $takenOn = @($pano | ForEach-Object { if ($_ -match '_PAN_(\d{8})_[EW]\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
+                        $notes += "$panoSource 環口片（拍攝日 $($takenOn -join '、')）"
                         $kindNote = Get-EzDentPanoKindNote $pano; if ($kindNote) { $notes = @($kindNote) + @($notes) }
                     }
                 } catch {
-                    $notes += "EzDent-i 查詢失敗：$($_.Exception.Message)"
+                    $notes += "$panoSource 查詢失敗：$($_.Exception.Message)"
                 }
             }
         }
@@ -369,6 +412,17 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
         } else {
             $needsPeriapical = $true
             $notes += "$label 需術前、術後各一張，目前只找到 $($files.Count) 張"
+        }
+    }
+
+    # Will-Master keeps the tooth numbers chosen when a periapical was taken
+    # (Dimaxis keeps none): shown beside each film, after the AI's reading if any.
+    if ($useWillMaster) {
+        foreach ($f in @($files | Where-Object { $_ -match '_INTRA_' })) {
+            $t = (Get-WillMasterFilmTooth $f) -replace '[^0-9,.]', ''
+            if (-not $t) { continue }
+            $leaf = Split-Path $f -Leaf
+            $stageByFile[$leaf] = (@($stageByFile[$leaf], "Will-Master 記錄的牙位：$t") | Where-Object { $_ }) -join '，'
         }
     }
 
@@ -413,6 +467,5 @@ if ($toPick.Count -gt 0) {
 }
 Write-Host ("`n暫存資料夾: {0}" -f $StagingRoot)
 Write-Host ("總表: {0}" -f $csvPath)
-$dimaxisConn.Close()
-if ($ezConn -is [System.Data.Odbc.OdbcConnection]) { $ezConn.Close() }
+Close-XrayConnections
 return $summary

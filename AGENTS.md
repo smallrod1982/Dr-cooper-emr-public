@@ -39,6 +39,7 @@ Claude Code 都會讀專案根目錄的 `AGENTS.md`；Claude Code 另外透過 `
 | 電子病歷 | 北昕酷博士 Cooper（Visual FoxPro DBF） | **不支援**，停止 |
 | 根尖片 | Planmeca **Dimaxis**（SOLID 資料庫，ScanX 等掃描器掃進 Dimaxis 的也算） | 要改寫 `dimaxis_sql_export.ps1` 的對應程式 |
 | 環口片 | VATECH **EzDent-i**（PostgreSQL 資料庫 + DICOM 檔） | 要改寫 `ezdent_pano_sql.ps1` 的對應程式 |
+| 根尖片＋環口片（另一種） | HDX WILL **Will-Master**（SQL Server 資料庫 + DICOM 檔，`willmaster_export.ps1`）；用它的診所不需要 Dimaxis、EzDent-i | 只在資料庫主機上驗證過，其他電腦要測試 |
 | 口內照片 | 相機照片自動存到某個網路資料夾，檔名是 `yyyyMMdd_HHmmss.jpg` | 檔名格式不同要改 `nas_photo_scan.ps1` 的 `ConvertFrom-CameraFileName` |
 | 照片辨識 | Claude／OpenAI／Gemini／DeepSeek 其中一家的看圖 API | 在審核頁面的「設定」選 |
 | 健保證明規則 | `nhi_rules.ps1`（這間原始診所的慣例） | **每間診所都要跟醫師逐條確認** |
@@ -75,8 +76,11 @@ Claude Code 都會讀專案根目錄的 `AGENTS.md`；Claude Code 另外透過 `
 ```powershell
 # 這台電腦裝了哪些影像軟體
 Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
-  Where-Object { $_.DisplayName -match 'VATECH|EzDent|Planmeca|Dimaxis|Romexis|ScanX|Air Techniques|Sidexis|Carestream|CS Imaging' } |
+  Where-Object { $_.DisplayName -match 'VATECH|EzDent|Planmeca|Dimaxis|Romexis|ScanX|Air Techniques|Sidexis|Carestream|CS Imaging|HDX|Will-Master' } |
   Select-Object DisplayName, DisplayVersion, InstallLocation
+# Will-Master（HDX WILL）不一定出現在上面的清單：看它的資料夾和資料庫服務
+Get-ChildItem C:\,D:\,E:\ -Directory -Filter 'Will-Master*' -ErrorAction SilentlyContinue | Select-Object FullName
+Get-Service 'MSSQL$HDXWILL' -ErrorAction SilentlyContinue
 # 32-bit ODBC 資料來源與驅動（Dimaxis 的 SOLID、EzDent 的 PostgreSQL 都是 32-bit）
 Get-OdbcDsn -Platform 32-bit
 Get-OdbcDriver -Platform 32-bit | Select-Object Name
@@ -103,6 +107,14 @@ net view \\192.168.1.200                      # 看有哪些分享資料夾
   裡找（`ezdentFilesPath` 預設 `auto`）；其他電腦要先用有權限的帳號登入過主機的
   分享（請使用者在主機上設好分享）。需要 32-bit 的 psqlODBC 驅動；密碼請使用者自己放進
   `ezdent_password.txt` 或用 `setup_ezdent_login.ps1` 跳出的視窗輸入。
+- **Will-Master（HDX WILL）**：根尖片、環口片都在它的 SQL Server（執行個體
+  `HDXWILL`）。程式會自己判斷（`xraySystem` 預設 `auto`：這台電腦沒有 Dimaxis 的
+  資料來源、但找得到 Will-Master 就用它），資料庫主機和影像資料夾也是自己找
+  （`willMasterServer`、`willMasterFilesPath` 預設 `auto`）。用它的診所**不用裝
+  ffmpeg 和 psqlODBC**，也不用設 Dimaxis、EzDent-i。資料庫主機上用 Windows 登入
+  就連得上；其他電腦會跳出視窗請使用者輸入資料庫帳號密碼（這段還沒有實際驗證過，
+  要跟使用者說明並測試）。Will-Master 的 `Argument.ini` 裡有目前拍攝中病患的姓名，
+  **不要讀那個檔**；要找主機位置只看 `WillMaster.ini` 的 `[SERVER]` 那一段。
 - 細節（資料表、踩過的坑）都在 `README.md` 和各支程式開頭的註解，先讀再動手。
 
 ## 4. 口內照片放在哪

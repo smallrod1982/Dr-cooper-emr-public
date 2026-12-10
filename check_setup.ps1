@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\credmgr.ps1"
 . "$PSScriptRoot\vision_providers.ps1"
 . "$PSScriptRoot\ezdent_pano_sql.ps1"    # Connect-EzDentPanoDb, for the real connection test
+. "$PSScriptRoot\willmaster_export.ps1"  # Connect-WillMasterDb, the same for a clinic on Will-Master
 
 function Get-SetupReport {
     $rows = New-Object System.Collections.ArrayList
@@ -38,6 +39,29 @@ function Get-SetupReport {
     if ($cams.Count -eq 0) { & $add '相機照片資料夾' $false '還沒設定' '在啟動視窗按「位置設定」，在「口內照片資料夾」按「新增」，選相機存照片的資料夾（可以好幾個）。' }
     else { & $add '相機照片資料夾' (@($cams | Where-Object { -not $_.Ok }).Count -eq 0) (($cams | ForEach-Object { "$($_.Path)$(if ($_.Ok) { '' } else { '（連不到）' })" }) -join '；') '在檔案總管開一次這個網路資料夾並記住帳密；位置不對時到「位置設定」修改。' }
 
+    # Which imaging software the films come from (site_config.ps1 xraySystem): the
+    # items below are Will-Master's, or Dimaxis's and EzDent-i's -- not both.
+    $wm = $site.XraySystem -eq 'willmaster'
+    & $add 'X 光片軟體' $true $(if ($wm) { 'Will-Master（HDX WILL）：根尖片和環口片都從它的資料庫找' } else { 'Dimaxis（根尖片）＋ EzDent-i（環口片）' }) ''
+    if ($wm) {
+        $wmConn = $null; $wmMsg = ''
+        if (-not $site.WillMasterServer) { $wmMsg = '這台電腦找不到 Will-Master 的資料庫（沒有 HDXWILL 這個 SQL Server，也找不到 Will-Master 的設定檔）' }
+        else {
+            try {
+                $wmConn = Connect-WillMasterDb -NoPrompt
+                $n = @(Invoke-WillMasterQuery -Conn $wmConn -Sql "SELECT SUM(CASE WHEN TYPE_CODE = '03' THEN 1 ELSE 0 END) AS pano, SUM(CASE WHEN TYPE_CODE = '05' THEN 1 ELSE 0 END) AS intra FROM image")[0]
+                $wmMsg = "$($site.WillMasterServer)（$($site.WillMasterServerHow)）連得上（環口片 $($n.pano) 張、根尖片 $($n.intra) 張）"
+            } catch { $wmMsg = "$($site.WillMasterServer)（$($site.WillMasterServerHow)）連不上：$($_.Exception.Message)" }
+        }
+        & $add 'Will-Master 資料庫連線（根尖片、環口片）' ([bool]$wmConn) $wmMsg '確認 Will-Master 的資料庫主機有開機、網路通。這台電腦不是資料庫主機時，第一次找片會跳出視窗請你輸入資料庫（SQL Server）的帳號密碼；主機位置不對時，在 attachment_settings.json 的 site.willMasterServer 填「主機名稱\HDXWILL」。'
+        if ($wmConn) {
+            $wmRoot = $null; $wmRootOk = $false
+            try { $wmRoot = Get-WillMasterStorageRoot -Conn $wmConn -StorageNum 0; if ($wmRoot) { $wmRootOk = Test-Path -LiteralPath $wmRoot } } catch {}
+            & $add 'Will-Master 影像資料夾' $wmRootOk $(if ($wmRootOk) { $wmRoot } elseif ($wmRoot) { "$wmRoot 連不到" } else { '找不到（資料庫記的位置這台電腦開不了）' }) "在檔案總管開啟 \\$(Get-WillMasterServerHost) 用有權限的帳號登入並勾「記住我的認證」，再檢查一次；還是不行就在 attachment_settings.json 的 site.willMasterFilesPath 填影像資料夾（裡面是一個病歷編號一個資料夾）。"
+            $wmConn.Close()
+        }
+    }
+    if (-not $wm) {
     $dsn = $null
     if ($site.DimaxisDsn) {
         try { $dsn = Get-OdbcDsn -Name $site.DimaxisDsn -Platform '32-bit' -ErrorAction Stop } catch {}
@@ -90,6 +114,7 @@ function Get-SetupReport {
         $ezAuth = $ezMsg -match 'password|authentication|密碼'
         & $add 'EzDent-i 資料庫連線（環口片）' $ezOk $ezMsg "$(if ($ezAuth) { '帳號或密碼不對：按「自動安裝缺少的元件」重新輸入（帳號通常是 postgres）。' } else { "確認資料庫主機 $($site.EzDentHost) 有開機、網路通；主機的 PostgreSQL 也要允許這台電腦連線。" })連不上時找片照常跑，但不會找環口片。" $(if ($ezAuth) { 'ezdentpwfix' })
     }
+    }    # not Will-Master
 
     # Installed = registered (32-bit view, since this runs 32-bit). Opening Cooper's
     # tables is the real test, but needs the Cooper folder: without it, an

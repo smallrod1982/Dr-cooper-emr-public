@@ -53,7 +53,9 @@ X 光系統不是 Dimaxis／EzDent-i 的診所，AI 會先找出那套系統的�
    含 92014C/92015C/92016C（拔牙類）的，`xray_export.ps1` 會自動用
    `ezdent_pano_sql.ps1` 去 EzDent-i 資料庫找環口片（不限同一天拍的都可以，
    見下方「NHI 證明規則」）。含 34001C/34002C 但沒有根尖片的就診會在總表標
-   記「缺根尖片」。
+   記「缺根尖片」。**片子都存在 HDX WILL「Will-Master」的診所**（2026-12-10）
+   改走 `willmaster_export.ps1`：根尖片和環口片都從 Will-Master 的資料庫找，
+   規則一樣，見下方「Will-Master 資料庫直連」。
 3. **90012C（橡皮障）照片路徑** — 這類就診的證明不是 X 光，是當天診間拍的
    手機照片（含健保卡或姓名紙條）。`xray_photo_match.ps1` 是主程式：找出當月
    需要照片證明的就診、用 `nas_photo_scan.ps1` 掃 NAS 相機資料夾並依拍攝時間
@@ -95,6 +97,7 @@ X 光系統不是 Dimaxis／EzDent-i 的診所，AI 會先找出那套系統的�
 | `build_review_tool.ps1` / `review_tool_shell.html` | 產生本機離線的審核頁面 `review_tool.html`（內嵌縮圖，`.gitignore` 排除，不會進 repo），執行完自動開啟 |
 | `progress_web_ui.ps1` | 批次執行時的即時進度網頁（本機 `System.Net.HttpListener`，.NET 內建不用額外安裝），依日期分類顯示已處理案例與上傳狀態，最後列出完全找不到檔案的案例 |
 | `ezdent_pano_sql.ps1` | 直連 EzDent-i 的 PostgreSQL 資料庫匯出環口片（`Export-VisitPanoSql`），不需要開 EzDent-i；`xray_export.ps1` 的環口片備援。資料庫主機跟一般看診電腦兩邊都已驗證過，見下方「EzDent-i 環口片資料庫直連」一節 |
+| `willmaster_export.ps1` | 直連 HDX WILL「Will-Master」的 SQL Server 資料庫匯出根尖片和環口片（`Export-WillMasterVisitFilms`、`Export-WillMasterVisitPano`），不需要開 Will-Master；`site.xraySystem` 是 `willmaster` 時 `xray_export.ps1`、finding 頁面、牙周填表都改用它。只在資料庫主機上驗證過，見下方「Will-Master 資料庫直連」一節 |
 | `run_attachment_review.ps1` | 整個流程的入口：找 X 光片與 90012C 照片候選 → 開審核頁面 → 頁面按上傳後寫入 Cooper → 列出仍缺件的就診。要用 32-bit PowerShell |
 | `review_server.ps1` | 審核頁面的本機伺服器（`localhost:8788`），接收頁面送來的「上傳已確認項目」要求。頁面只送項目編號，對應的就診與檔案留在程式這邊 |
 | `attachment_gaps.ps1` | `Get-AttachmentGaps`：某段日期內附件數少於規則需要數量的就診（唯讀） |
@@ -233,6 +236,9 @@ NAS）連不到這類問題沒辦法自動處理，照檢查結果的說明做�
 | `dimaxisDsn` | `tcpip 192.168.1.100 1313` | Dimaxis SOLID 資料庫的 32-bit ODBC DSN 名稱 |
 | `ezdentHost` | `auto` | 跑 EzDent-i 資料庫的那台電腦。`auto`＝讀這台電腦 EzDent-i 自己的設定檔 `Setting\VTDBConfig.ini` 的 `[e2_db] hostname` |
 | `ezdentFilesPath` | `auto` | EzDent-i 的影像資料夾（`...\FMData\Files`，資料庫裡沒有記這個位置）。`auto`＝先找這台電腦的磁碟、連到主機的磁碟代號，再找主機的分享資料夾（`\\主機\D\VATECH\Common\FM\FMData\Files`，以及 `net view` 看得到的各個分享；主機的 IP 和電腦名稱都會試，因為 Windows 的分享登入是照名稱分開記的）。自己找不到時，在「自動安裝缺少的元件」選主機上的 **VATECH 資料夾**就好，底下的影像資料夾程式會自己找（`Resolve-EzDentFilesFolder`） |
+| `xraySystem` | `auto` | 片子存在哪套影像軟體：`dimaxis`＝Dimaxis（根尖片）＋EzDent-i（環口片）；`willmaster`＝HDX WILL Will-Master（兩種都是）。`auto`＝這台電腦沒有 Dimaxis 的資料來源、但找得到 Will-Master 時用 `willmaster`，其他情況用 `dimaxis` |
+| `willMasterServer` | `auto` | Will-Master 的 SQL Server，例如 `主機名稱\HDXWILL`。`auto`＝這台電腦自己有 `HDXWILL` 這個 SQL Server 就用它，否則讀這台電腦 `Will-Master\WillMaster.ini` 的 `[SERVER] IP` |
+| `willMasterFilesPath` | `auto` | Will-Master 的影像資料夾（裡面一個病歷編號一個資料夾）。`auto`＝照資料庫 `storagemgr` 資料表寫的位置（主機上是本機路徑，其他電腦是主機的分享） |
 
 **各台電腦的 Cooper 磁碟代號不一樣（2026-11-30 查證）**：E_rc13 裡 Cooper
 自己寫的 97,165 筆記錄是 `Z:\COOPER\...`（櫃台等電腦把 `\\Server\data` 掛成
@@ -2042,6 +2048,70 @@ Cooper 原本那筆 **390 bytes 裡 0 個 byte 不同**；縮圖尺寸相同
 
 ```powershell
 C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe -ExecutionPolicy Bypass -Command ". .\cooper_db_attach.ps1; Add-CooperAttachment -PatientId '<9碼病歷編號>' -VisitNo <次數> -SourceFile '<圖檔路徑>' -ForCode '<代碼>' -WhatIf"
+```
+
+## Will-Master 資料庫直連（2026-12-10，只在資料庫主機上驗證過）
+
+給根尖片、環口片、CT 都用 HDX WILL「Will-Master」拍和存的診所。
+`willmaster_export.ps1` 直接查 Will-Master 的資料庫、讀影像檔、轉成 JPEG，
+不需要開 Will-Master，也不操作它的畫面；只送 `SELECT`，不寫入 Will-Master。
+`site.xraySystem` 是 `willmaster`（或 `auto` 判斷出來）時，找片、X 光 finding
+頁面、牙周填表的環口片都走這條路，不連 Dimaxis 和 EzDent-i，也不需要 ffmpeg
+和 psqlODBC。
+
+**資料怎麼存的**（第一間使用的診所，Will-Master 1.8.0.1）：
+
+- 資料庫是 Microsoft SQL Server，執行個體 `HDXWILL`、資料庫 `willmaster`。
+  `image` 資料表一張片一筆：`PATIENT_ID` 就是 Cooper 的 9 碼病歷編號，
+  `STUDY_DATE`（yyyyMMdd）、`TYPE_CODE`（`03` 環口片、`05` 根尖片；`01`、
+  `02`、`07` 是 CT，不匯出）。根尖片的 `EXAMNAME` 是拍的時候選的牙位（例如
+  `36`、`36,37`），審核頁面會在每張根尖片旁邊顯示「Will-Master 記錄的牙位」。
+  在 Will-Master 刪掉的片子會移到 `deleteimage`，不會被找到。
+- 影像檔不在資料庫裡：`<儲存區>\<病歷編號>\<日期>\MULTI_2D\<時間>_<序號>.dcm`，
+  儲存區的位置寫在 `storagemgr` 資料表。
+- 檔案是 DICOM，絕大多數是無失真 JPEG（transfer syntax `1.2.840.10008.1.2.4.57`），
+  少數舊片是未壓縮的灰階或彩色。`dicomlib.ps1` 為此加了無失真 JPEG 解碼器
+  （`LosslessJpeg`），不靠外部程式。影像已經是 Will-Master 畫面上看到的樣子，
+  不用再調對比、也不用轉方向。
+
+**連線**：先用這台電腦的 Windows 登入（資料庫主機上的管理員帳號可以直接連）。
+連不上時（其他電腦）才跳出視窗請使用者輸入資料庫的帳號密碼，存進 Windows
+認證管理員（`WillMasterDB`）；程式不顯示也不記錄密碼。
+
+**匯出的檔名**：`<病歷末4碼>_<月日>_PAN_<拍攝日>_W<編號>.jpg`、
+`..._INTRA_<拍攝日>_W<編號>.jpg`。編號取自 Will-Master 自己檔名裡的拍攝時間
+（到毫秒）加序號，整個資料庫 10,727 張片在同一位病患同一天裡沒有重複。
+
+**驗證過的**（2026-12-10，都在資料庫主機上，只看數量和格式，沒有看片子內容）：
+
+- 解碼器：新舊各取樣的 96 張無失真 JPEG，逐像素跟 ffmpeg 解出來的完全一樣。
+  未壓縮的灰階片、彩色片各 2 張轉得出來、亮度分布正常。
+- 找片流程（`xray_export.ps1`，只匯出到 `xray_staging`，沒有寫入 Cooper）：
+  11/16～11/21 需要片子的 57 次就診找到 56 次（85 張）、11/23～11/28 的 39 次
+  找到 38 次（47 張）、12/7～12/8 的 38 次找到 35 次（49 張），每個檔案都開得
+  起來。跟 Cooper 裡助理已經附的件數比（含照片，所以只能當參考）：11/16～28
+  有 61 次張數相同、19 次程式找到的比較多、14 次比較少、2 次只有 Cooper 有。
+- X 光 finding 頁面和牙周填表的找片函式各自單獨跑過（沒有開整個頁面）。
+
+**還沒驗證、要注意的**：
+
+- **資料庫主機以外的電腦**：自動找主機、用帳號密碼登入、透過分享讀影像檔這
+  三段都寫了，但沒有實際在另一台電腦上跑過。
+- **匯出的片子還沒有人看過**：請診所人員在練習模式比對程式找到的跟自己手動
+  附的是不是同一張、畫面對不對。
+- **全口根尖片**（牙周病統合治療）：Will-Master 沒有「片套」，程式把「同一天
+  8 張以上、四個象限都有拍到」當作全口根尖片（這間診所 30 個 8 張以上的日子
+  裡有 23 個只是同幾顆牙重拍，所以不能只看張數），備註會請人確認。這是程式
+  的假設，要跟醫師確認他們的全口片怎麼拍。
+- **Will-Master 的咬翼片**：資料庫沒有另外標示，跟根尖片一樣列出來。
+- 「位置設定」視窗還沒有 Will-Master 的欄位（照常顯示 Dimaxis／EzDent-i 那
+  幾欄，不用填）；位置不對時直接改 `attachment_settings.json`。
+
+```powershell
+# 資料庫主機上手動測試（唯讀；輸出到暫存資料夾）
+. .\willmaster_export.ps1
+$conn = Connect-WillMasterDb
+Export-WillMasterVisitFilms -Conn $conn -PatientID '<9碼病歷編號>' -VisitDateYmd '<yyyyMMdd>' -OutDir "$PWD\xray_staging\test"
 ```
 
 ## EzDent-i 環口片資料庫直連（2026-11-27，資料庫主機上已可匯出）

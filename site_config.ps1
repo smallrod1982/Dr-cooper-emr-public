@@ -26,6 +26,16 @@
 #                   from EzDent-i's own VTDBConfig.ini on this PC.
 #   ezdentFilesPath EzDent-i's image folder (...\FMData\Files). "auto" = this
 #                   PC's disks, then the database host's shares.
+#   xraySystem      which imaging software holds the clinic's films:
+#                   "dimaxis"    = Dimaxis (periapicals) + EzDent-i (panoramics)
+#                   "willmaster" = HDX WILL Will-Master (both; willmaster_export.ps1)
+#                   "auto" (default) = "willmaster" when this PC has no Dimaxis
+#                   data source but does have Will-Master, else "dimaxis".
+#   willMasterServer  Will-Master's SQL Server, e.g. "SERVERPC\HDXWILL". "auto" =
+#                   this PC's own HDXWILL instance, else the server named in
+#                   Will-Master's WillMaster.ini on this PC.
+#   willMasterFilesPath  Will-Master's image folder (the one with a folder per
+#                   病歷編號). "auto" = as the database's storagemgr table says.
 #   photoCachePath  where AI photo readings are remembered. The clinic keeps one
 #                   shared file on the NAS (2026-11-28) so a photo read on one
 #                   PC is not paid for again on another. "local" = a file next
@@ -44,6 +54,9 @@ $script:SiteDefaults = [ordered]@{
     dimaxisDsn     = 'auto'
     ezdentHost     = 'auto'
     ezdentFilesPath = 'auto'
+    xraySystem     = 'auto'
+    willMasterServer = 'auto'
+    willMasterFilesPath = 'auto'
     # In the program folder unless a shared folder is chosen in 位置設定 (the clinic, 2026-11-30).
     photoCachePath = 'local'
     perioFormsPath = 'local'
@@ -64,6 +77,27 @@ function Find-DimaxisDsn {
     $found = @($found | Select-Object -Unique)
     if ($found.Count -eq 1) { return $found[0] }
     return ''
+}
+
+# Will-Master's SQL Server (2026-12-10, a clinic whose films are all in HDX WILL's
+# Will-Master): this PC's own HDXWILL instance when it is the database host,
+# else the server Will-Master on this PC is set up to use ([SERVER] IP in its
+# WillMaster.ini; only that one line is read). Nothing when neither is found.
+function Find-WillMasterServer {
+    $svc = $null; try { $svc = Get-Service -Name 'MSSQL$HDXWILL' -ErrorAction Stop } catch {}
+    if ($svc) { return [pscustomobject]@{ Server = 'localhost\HDXWILL'; How = '這台電腦就是 Will-Master 的資料庫主機' } }
+    foreach ($d in [IO.DriveInfo]::GetDrives()) {
+        if ($d.DriveType -ne 'Fixed') { continue }
+        $ini = Join-Path $d.Name 'Will-Master\WillMaster.ini'
+        if (-not [IO.File]::Exists($ini)) { continue }
+        $inServer = $false
+        foreach ($line in [IO.File]::ReadAllLines($ini)) {
+            if ($line -match '^\s*\[(.+?)\]') { $inServer = $Matches[1].Trim() -eq 'SERVER'; continue }
+            if ($inServer -and $line -match '^\s*IP\s*=\s*([\w.\-]+)\s*$' -and $Matches[1] -notin '127.0.0.1', 'localhost') {
+                return [pscustomobject]@{ Server = "$($Matches[1])\HDXWILL"; How = "從 Will-Master 的設定檔找到（$ini）" }
+            }
+        }
+    }
 }
 
 # ---- finding Cooper and EzDent-i on this PC (2026-11-30) ----
@@ -378,6 +412,16 @@ function Get-SiteConfig {
         $db = $global:SiteEzDentDb | Select-Object -First 1
         if ($db) { $ezHost = $db.Host; $ezPort = $db.Port; $ezHow = "從 EzDent-i 的設定檔找到（$($db.Source)）" } else { $ezHost = ''; $ezHow = '' }
     }
+    # Will-Master's database: the setting, else looked for once per process.
+    $wmServer = ([string]$cfg.willMasterServer).Trim(); $wmHow = '在 attachment_settings.json 指定'
+    if (-not $wmServer -or $wmServer -eq 'auto') {
+        if ($null -eq $global:SiteWillMaster) { $global:SiteWillMaster = @(Find-WillMasterServer | Where-Object { $_ }) }
+        $wm = $global:SiteWillMaster | Select-Object -First 1
+        if ($wm) { $wmServer = $wm.Server; $wmHow = $wm.How } else { $wmServer = ''; $wmHow = '' }
+    }
+    $dimaxisDsn = $(if ([string]$cfg.dimaxisDsn -in '', 'auto') { Find-DimaxisDsn } else { [string]$cfg.dimaxisDsn })    # '' = none found
+    $xraySystem = ([string]$cfg.xraySystem).Trim().ToLower()
+    if ($xraySystem -notin 'dimaxis', 'willmaster') { $xraySystem = $(if (-not $dimaxisDsn -and $wmServer) { 'willmaster' } else { 'dimaxis' }) }
     $localCache = "$PSScriptRoot\photo_cache.json"
     $cachePath = [string]$cfg.photoCachePath
     if (-not $cachePath -or $cachePath -eq 'local') { $cachePath = $localCache }
@@ -424,7 +468,11 @@ function Get-SiteConfig {
         CooperHow      = [string]$cooper.How
         CooperProblem  = [string]$cooper.Problem
         CameraFolders  = [string[]]@($cfg.cameraFolders)
-        DimaxisDsn     = $(if ([string]$cfg.dimaxisDsn -in '', 'auto') { Find-DimaxisDsn } else { [string]$cfg.dimaxisDsn })    # '' = none found
+        DimaxisDsn     = $dimaxisDsn    # '' = none found
+        XraySystem     = $xraySystem    # 'dimaxis' (Dimaxis + EzDent-i) or 'willmaster'
+        WillMasterServer = $wmServer    # '' when neither set nor found
+        WillMasterServerHow = $wmHow
+        WillMasterFilesSetting = ([string]$cfg.willMasterFilesPath).Trim().TrimEnd('\')    # 'auto' or a folder; see Get-WillMasterStorageRoot
         EzDentHost     = $ezHost    # '' when neither set nor found
         EzDentPort     = $ezPort
         EzDentHostHow  = $ezHow

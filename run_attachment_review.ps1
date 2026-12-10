@@ -340,7 +340,7 @@ foreach ($c in $candidates) {
         $stage = @(([string]$c.Row.判讀) -split '\|' | Where-Object { $_ -like "$leaf=*" } | ForEach-Object { $_.Substring($leaf.Length + 1) }) | Select-Object -First 1
         $item = [pscustomobject]@{
             Id = $id; Name = ([string]$c.Name).Trim(); VisitDate = (ConvertTo-DisplayDate $c.RocDate); Code = $(if ($forCode) { $forCode } else { '—' })
-            Via = $(if ($isPano) { '環口片：病歷編號相符' } else { 'Dimaxis 根尖片：病歷編號與就診當天日期相符' })
+            Via = $(if ($isPano) { '環口片：病歷編號相符' } else { "$(if ($script:Site.XraySystem -eq 'willmaster') { 'Will-Master' } else { 'Dimaxis' }) 根尖片：病歷編號與就診當天日期相符" })
             Confidence = $(if ($pick -or $filmSplitNote.ContainsKey($k)) { 'mid' } else { 'high' }); Source = $c.Path
             Status = (@($filmAiNote[$c.Path], $stage, $c.Row.備註, $filmSplitNote[$k], $warn) | Where-Object { $_ }) -join '　'
             PhotoPath = $c.Path

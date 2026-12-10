@@ -628,12 +628,13 @@ function decisionClass(id){
 // the file name, so a film or photo from another day stands out):
 //   camera photo   20261123_144124.jpg       -> 2026/11/23 14:41
 //   EzDent-i pano  ..._PAN_20261123_E21007    -> 2026/11/23
+//   Will-Master    ..._INTRA_20261123_W144124512 (and _PAN_) -> 2026/11/23
 //   Dimaxis film   4349_1123_INTRA_13.jpg     -> 11/23 of the visit's year
 function shotInfo(item){
   const f = String(item.source || item.file || '').split(/[\\/]/).pop();
   let m, d = '', t = '';
   if ((m = f.match(/^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})\d{2}/))) { d = `${m[1]}/${m[2]}/${m[3]}`; t = `${m[4]}:${m[5]}`; }
-  else if ((m = f.match(/_PAN_(\d{4})(\d{2})(\d{2})/))) d = `${m[1]}/${m[2]}/${m[3]}`;
+  else if ((m = f.match(/_(?:PAN|INTRA)_(\d{4})(\d{2})(\d{2})_/))) d = `${m[1]}/${m[2]}/${m[3]}`;
   else if ((m = f.match(/^\d+_(\d{2})(\d{2})_/)) && /^\d{4}\//.test(item.visitDate || '')) d = `${item.visitDate.slice(0, 4)}/${m[1]}/${m[2]}`;
   if (!d) return null;
   let diff = 0;

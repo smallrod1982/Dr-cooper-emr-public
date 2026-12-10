@@ -30,6 +30,7 @@ try {
     . "$PSScriptRoot\fastdbf.ps1"
     . "$PSScriptRoot\perio_data.ps1"
     . "$PSScriptRoot\ezdent_pano_sql.ps1"
+    . "$PSScriptRoot\willmaster_export.ps1"
     . "$PSScriptRoot\perio_ai.ps1"
 } catch { Write-Host "執行中斷：$($_.Exception.Message)"; exit 1 }
 if ($StorePath) { $script:Site.PerioFormsPath = $StorePath; $script:Site.PerioFormsFallback = $false }
@@ -142,16 +143,21 @@ function Get-SavedAt([string]$Key) { $s = Get-RecordStatus $Key; if ($s) { [stri
 # (Export-VisitPanoSql skips films it already converted). A failed connection
 # is retried after a minute rather than given up on for the day.
 $script:PanoByKey = @{}; $script:EzFailedAt = [datetime]::MinValue
+# The pano comes from EzDent-i, or from Will-Master at a clinic whose films are
+# all in it (site_config.ps1 xraySystem, 2026-12-10); $script:EzConn is whichever.
+$panoFromWillMaster = $script:Site.XraySystem -eq 'willmaster'
+$panoSource = $(if ($panoFromWillMaster) { 'Will-Master' } else { 'EzDent-i' })
 function Get-CoursePano($c) {
     if ($script:PanoByKey.ContainsKey($c.Key) -and [IO.File]::Exists($script:PanoByKey[$c.Key])) { return $script:PanoByKey[$c.Key] }
     $d = ConvertFrom-PerioRocDate $c.StartRoc
     for ($try = 1; $try -le 2; $try++) {
         if (-not $script:EzConn) {
             if (((Get-Date) - $script:EzFailedAt).TotalSeconds -lt 60) { throw $script:EzError }
-            try { $script:EzConn = Connect-EzDentPanoDb } catch { $script:EzFailedAt = Get-Date; $script:EzError = "連不到 EzDent-i 的資料庫（一分鐘後可再試）：$($_.Exception.Message)"; throw $script:EzError }
+            try { $script:EzConn = $(if ($panoFromWillMaster) { Connect-WillMasterDb } else { Connect-EzDentPanoDb }) } catch { $script:EzFailedAt = Get-Date; $script:EzError = "連不到 $panoSource 的資料庫（一分鐘後可再試）：$($_.Exception.Message)"; throw $script:EzError }
         }
         try {
-            $files = @(Export-VisitPanoSql -Conn $script:EzConn -PatientID $c.Pid -VisitDateYmd $d.ToString('yyyyMMdd') -OutDir $panoDir -NamePrefix $c.Key -AllowOlder)
+            if ($panoFromWillMaster) { $files = @(Export-WillMasterVisitPano -Conn $script:EzConn -PatientID $c.Pid -VisitDateYmd $d.ToString('yyyyMMdd') -OutDir $panoDir -NamePrefix $c.Key -AllowOlder) }
+            else { $files = @(Export-VisitPanoSql -Conn $script:EzConn -PatientID $c.Pid -VisitDateYmd $d.ToString('yyyyMMdd') -OutDir $panoDir -NamePrefix $c.Key -AllowOlder) }
             if ($files.Count -eq 0) { return $null }
             $script:PanoByKey[$c.Key] = $files[0]
             return $files[0]
@@ -266,7 +272,7 @@ while ($listener.IsListening) {
             if (-not $c) { Send-Json $ctx 404 @{ error = '找不到這個療程' }; continue }
             $file = $null
             try { $file = Get-CoursePano $c } catch { Send-Json $ctx 503 @{ error = $_.Exception.Message }; continue }
-            if (-not $file) { Send-Json $ctx 404 @{ error = 'EzDent-i 裡找不到這位病患的環口片' }; continue }
+            if (-not $file) { Send-Json $ctx 404 @{ error = "$panoSource 裡找不到這位病患的環口片" }; continue }
             Write-Host "AI 判讀環口片：$($c.Key)"
             try { $r = Get-PerioPanoReading -ImagePath $file -Fresh:([bool]$q['fresh']) } catch { Send-Json $ctx 502 @{ error = "AI 判讀失敗：$($_.Exception.Message)" }; continue }
             $name = [IO.Path]::GetFileName($file)
@@ -291,7 +297,7 @@ while ($listener.IsListening) {
             if (-not $c) { Send-Json $ctx 404 @{ error = '找不到這個療程' }; continue }
             $file = $null
             try { $file = Get-CoursePano $c } catch { Send-Json $ctx 503 @{ error = $_.Exception.Message }; continue }
-            if (-not $file) { Send-Json $ctx 404 @{ error = 'EzDent-i 裡找不到這位病患的環口片' }; continue }
+            if (-not $file) { Send-Json $ctx 404 @{ error = "$panoSource 裡找不到這位病患的環口片" }; continue }
             $name = [IO.Path]::GetFileName($file)
             $ctx.Response.Headers['X-Pano-Date'] = $(if ($name -match '_PAN_(\d{8})_') { $Matches[1] } else { '' })
             Send-Bytes $ctx 200 'image/jpeg' ([IO.File]::ReadAllBytes($file))

@@ -42,6 +42,7 @@ try {
     . "$PSScriptRoot\cooper_chart_write.ps1"
     . "$PSScriptRoot\dimaxis_sql_export.ps1"
     . "$PSScriptRoot\ezdent_pano_sql.ps1"
+    . "$PSScriptRoot\willmaster_export.ps1"
     . "$PSScriptRoot\finding_ai.ps1"
 } catch { Write-Host "執行中斷：$($_.Exception.Message)"; exit 1 }
 
@@ -86,14 +87,40 @@ function Get-FindingList([datetime]$From, [datetime]$To) {
 # ---- films ----
 $script:DxConn = $null; $script:DxFailedAt = [datetime]::MinValue; $script:DxError = ''
 $script:EzConn = $null; $script:EzFailedAt = [datetime]::MinValue; $script:EzError = ''
+$script:WmConn = $null; $script:WmFailedAt = [datetime]::MinValue; $script:WmError = ''
 $script:FilmsByVisit = @{}
 function Get-VisitFilms($r) {
     $vkey = "$($r.Pid)_$($r.Roc)_$('{0:D3}' -f $r.VisitNo)"
     if ($script:FilmsByVisit.ContainsKey($vkey)) { return $script:FilmsByVisit[$vkey] }
     $ymd = $r.Date -replace '/', ''
     $films = New-Object System.Collections.ArrayList; $notes = New-Object System.Collections.ArrayList
+    # Will-Master (a clinic whose films are all in it, 2026-12-10): that day's
+    # films, and for the pano codes an older pano when the day has none.
+    $wm = $script:Site.XraySystem -eq 'willmaster'
+    if ($wm) {
+        for ($try = 1; $try -le 2; $try++) {
+            try {
+                if (-not $script:WmConn) {
+                    if (((Get-Date) - $script:WmFailedAt).TotalSeconds -lt 60) { throw $script:WmError }
+                    try { $script:WmConn = Connect-WillMasterDb -NoPrompt } catch { $script:WmFailedAt = Get-Date; $script:WmError = "連不到 Will-Master 的資料庫（一分鐘後可再試）：$($_.Exception.Message)"; throw $script:WmError }
+                }
+                $got = @(Export-WillMasterVisitFilms -Conn $script:WmConn -PatientID $r.Pid -VisitDateYmd $ymd -OutDir $filmDir -NamePrefix $vkey)
+                if (@($got | Where-Object { $_ -match '_PAN_' }).Count -eq 0 -and ($r.Code -in $panoCodes -or $got.Count -eq 0)) {
+                    $got += @(Export-WillMasterVisitPano -Conn $script:WmConn -PatientID $r.Pid -VisitDateYmd $ymd -OutDir $filmDir -NamePrefix $vkey -AllowOlder:($r.Code -in $panoCodes))
+                }
+                foreach ($f in $got) {
+                    $d = $(if ($f -match '_(?:PAN|INTRA)_(\d{4})(\d{2})(\d{2})_W') { "$($Matches[1])/$($Matches[2])/$($Matches[3])" } else { $r.Date })
+                    [void]$films.Add([ordered]@{ file = [IO.Path]::GetFileName($f); kind = $(if ($f -match '_PAN_') { '環口片' } else { '根尖片／咬翼片' }); date = $d; source = 'Will-Master'; older = ($d -ne $r.Date) })
+                }
+                break
+            } catch {
+                if ($script:WmConn) { try { $script:WmConn.Close() } catch {}; $script:WmConn = $null; if ($try -eq 1) { continue } }
+                [void]$notes.Add([string]$_.Exception.Message); break
+            }
+        }
+    }
     # Dimaxis: that day's films.
-    if ($script:Site.DimaxisDsn) {
+    if (-not $wm -and $script:Site.DimaxisDsn) {
         for ($try = 1; $try -le 2; $try++) {
             try {
                 if (-not $script:DxConn) {
@@ -112,7 +139,7 @@ function Get-VisitFilms($r) {
         }
     }
     # EzDent-i: the pano, for the pano codes (or when Dimaxis had nothing).
-    if ($r.Code -in $panoCodes -or $films.Count -eq 0) {
+    if (-not $wm -and ($r.Code -in $panoCodes -or $films.Count -eq 0)) {
         for ($try = 1; $try -le 2; $try++) {
             try {
                 if (-not $script:EzConn) {
