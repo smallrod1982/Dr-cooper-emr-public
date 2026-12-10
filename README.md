@@ -113,6 +113,7 @@ X 光系統不是 Dimaxis／EzDent-i 的診所，AI 會先找出那套系統的�
 | `cooper_db_attach.ps1` | 不操作 Cooper 畫面，直接把圖檔複製進就診的圖片資料夾並在 `E_rc13` 新增記錄（`Add-CooperAttachment`），寫入前自動備份、可單筆復原。正式資料已寫入 1 筆並在 Cooper 畫面確認，見下方「直接寫入圖檔資料表」 |
 | `periapical_read.ps1` | 用 Claude Vision API 判讀一張根尖片是術前/術中(插針)/術後、牙位猜測（`Get-PeriapicalFilmReading`），`Test-PeriapicalStageCoverage` 把這個套用到一組候選檔案上並跟病歷記載的牙位比對。`xray_export.ps1` 在 90015C/90001C 家族、難症特別處理需要 2 張以上根尖片時會呼叫這個——2026-11-27 剛實作，準確度還沒驗證過，見下方「給『AI 視覺判讀』功能的備註」 |
 | `dicomlib.ps1` | 把 EzDent-i 的 DICOM／BMP 影像轉成 JPEG（內嵌 C#，只用 .NET） |
+| `setup_willmaster_reader.ps1` | 在 Will-Master 的**資料庫主機**上建立一個唯讀的 SQL Server 帳號（`drcooper_reader`，只能讀 `image`、`storagemgr`），給其他電腦的這套工具連資料庫用；密碼在跳出的視窗自己設定。從「位置設定」→「建立唯讀帳號…」開啟，見「Will-Master 資料庫直連」一節 |
 | `setup_ezdent_login.ps1` | 在其他電腦上檢查 EzDent-i 的驅動／影像分享／資料庫連線；沒有 `ezdent_password.txt` 時會請你輸入密碼並寫進 `pgpass.conf` |
 | `健保附件工具.exe` / `launcher\AttachmentTool.cs` / `build_exe.ps1` | 助理點兩下就能用的視窗（選日期、開始、練習模式、檢查設定）。exe 是啟動器，原始碼在 `launcher\`，用 `build_exe.ps1` 編譯。圖示是 `launcher\app.ico`（白色臼齒＋橘色打勾），由 `launcher\make_icon.ps1` 畫出，要改樣子就改它再重跑，然後重新編譯 |
 | `doc_photo_match.ps1` | 從相機資料夾找拍下來的記錄表（牙周確認單、囊袋記錄表、牙菌斑記錄表），判斷是哪位病患的、該附在哪次就診；認不準的標示給人工核對。見下方「記錄表照片自動配對」 |
@@ -2104,8 +2105,54 @@ C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe -ExecutionPolicy Bypas
   裡有 23 個只是同幾顆牙重拍，所以不能只看張數），備註會請人確認。這是程式
   的假設，要跟醫師確認他們的全口片怎麼拍。
 - **Will-Master 的咬翼片**：資料庫沒有另外標示，跟根尖片一樣列出來。
-- 「位置設定」視窗還沒有 Will-Master 的欄位（照常顯示 Dimaxis／EzDent-i 那
-  幾欄，不用填）；位置不對時直接改 `attachment_settings.json`。
+
+**「位置設定」的 X 光片欄位是通用的**（2026-12-10）：資料庫主機、「測試連線」、
+「選影像資料夾…」是同一組，照診所用的影像軟體運作（Will-Master 或 EzDent-i；用
+Will-Master 時 Dimaxis 那一列停用）。「選影像資料夾…」不分廠牌：選了之後程式自己
+判斷是哪一套軟體的影像資料夾（`site_config.ps1` 的 `Resolve-XrayImageFolder`），
+跟目前用的不同時會一起把 `xraySystem` 改過去。
+
+- 起因：另一台電腦上，有人用原本 EzDent-i 專用的「選 VATECH 資料夾…」選了
+  Will-Master 的影像分享（`\\主機\dicom`），程式一層一層翻遍幾萬個病患／日期
+  資料夾，視窗顯示「沒有回應」。現在 Will-Master 的資料夾只看前幾個就認得（同一
+  個分享 5 毫秒），EzDent-i 的搜尋最多看 300 個資料夾、8 秒就放棄並說明。
+- 其他電腦的做法：先在資料庫主機建唯讀帳號（下一段），再在這台電腦的「位置
+  設定」按「測試連線」→ 跳出視窗輸入那組帳號密碼（存進 Windows 認證管理員）→
+  訊息列顯示資料庫連不連得上、影像資料夾裡讀不讀得到最新一張片子。存錯帳密時
+  再按一次「測試連線」會請你重新輸入。
+
+**其他電腦用的唯讀帳號（`setup_willmaster_reader.ps1`，2026-12-10）**
+
+資料庫主機上，程式用 Windows 登入就讀得到資料庫；其他電腦要用 SQL Server 的帳號
+密碼。Will-Master 自己用的那組帳密不在任何設定檔裡（`WillMaster.ini` 的 `[Login]`
+是開啟 Will-Master 的操作員登入，而且加密過；`[SERVER]` 只有 `IP` 和 `DBPORT`），
+診所也不知道。所以不去找那組，改在資料庫主機上另外建一個只給這套工具用的帳號：
+
+1. 在**資料庫主機**打開「健保附件工具」→「位置設定」→「建立唯讀帳號…」（只有
+   資料庫主機上看得到這顆按鈕）。
+2. 在跳出的視窗自己設定一組密碼（至少 10 個字，輸入兩次），記下來。密碼直接送進
+   SQL Server，不寫進任何檔案，也不留在這台電腦。
+3. 到每一台其他電腦：「位置設定」→「測試連線」，帳號 `drcooper_reader`、密碼是
+   剛才設定的那組，只要輸入一次。
+
+這個帳號能做的事：讀 `willmaster` 資料庫的 `image`（片子記錄）和 `storagemgr`
+（影像資料夾位置）兩個資料表，就這樣——讀不到病患資料表，不能新增、修改、刪除
+任何東西，也沒有任何伺服器權限。Will-Master 自己的帳號和資料完全沒有動到。程式
+建好帳號後會用它登入實測這幾點，權限比預期大時會警告。
+
+- 忘記密碼：在資料庫主機再按一次「建立唯讀帳號…」重設，其他電腦再按「測試連線」
+  輸入新的。
+- 檢查帳號狀態（不改任何東西）：`powershell -ExecutionPolicy Bypass -STA -File setup_willmaster_reader.ps1 -Check`
+- 不要了：用管理員身分在資料庫執行
+  `USE willmaster; DROP USER drcooper_reader;` 再 `DROP LOGIN drcooper_reader;`
+- 需要 SQL Server 接受帳號密碼登入（混合模式；Will-Master 的用戶端本來就靠這個
+  連線）。只接受 Windows 登入的話程式會說明並停止，要找廠商處理。
+- **其他廠牌的 X 光軟體**：通用按鈕只能認得已經有匯出程式的軟體。每一家存片的
+  方式（資料庫、檔案格式）都不同，新的廠牌要寫一支匯出程式（比照
+  `willmaster_export.ps1`），再在 `site_config.ps1` 的 `$script:XrayImageFolderKinds`
+  和 `site_settings.ps1` 的 `$xraySystems` 各加一筆。
+- 只在資料庫主機上測過：視窗顯示、測試連線、選資料夾（含 `\\主機名稱\Dicom` 這
+  個分享）。其他電腦上輸入帳密連線這一段仍然沒有實際跑過。
 
 ```powershell
 # 資料庫主機上手動測試（唯讀；輸出到暫存資料夾）

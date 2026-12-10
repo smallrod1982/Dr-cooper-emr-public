@@ -53,11 +53,11 @@ function Get-SetupReport {
                 $wmMsg = "$($site.WillMasterServer)（$($site.WillMasterServerHow)）連得上（環口片 $($n.pano) 張、根尖片 $($n.intra) 張）"
             } catch { $wmMsg = "$($site.WillMasterServer)（$($site.WillMasterServerHow)）連不上：$($_.Exception.Message)" }
         }
-        & $add 'Will-Master 資料庫連線（根尖片、環口片）' ([bool]$wmConn) $wmMsg '確認 Will-Master 的資料庫主機有開機、網路通。這台電腦不是資料庫主機時，第一次找片會跳出視窗請你輸入資料庫（SQL Server）的帳號密碼；主機位置不對時，在 attachment_settings.json 的 site.willMasterServer 填「主機名稱\HDXWILL」。'
+        & $add 'Will-Master 資料庫連線（根尖片、環口片）' ([bool]$wmConn) $wmMsg '確認 Will-Master 的資料庫主機有開機、網路通。這台電腦不是資料庫主機時：先到資料庫主機打開「位置設定」→「建立唯讀帳號…」設定一組帳號密碼（只要做一次），再回這台電腦的「位置設定」按「測試連線」，在跳出的視窗輸入那組帳號密碼；主機位置不對也在那裡改，填「主機名稱\HDXWILL」。'
         if ($wmConn) {
             $wmRoot = $null; $wmRootOk = $false
             try { $wmRoot = Get-WillMasterStorageRoot -Conn $wmConn -StorageNum 0; if ($wmRoot) { $wmRootOk = Test-Path -LiteralPath $wmRoot } } catch {}
-            & $add 'Will-Master 影像資料夾' $wmRootOk $(if ($wmRootOk) { $wmRoot } elseif ($wmRoot) { "$wmRoot 連不到" } else { '找不到（資料庫記的位置這台電腦開不了）' }) "在檔案總管開啟 \\$(Get-WillMasterServerHost) 用有權限的帳號登入並勾「記住我的認證」，再檢查一次；還是不行就在 attachment_settings.json 的 site.willMasterFilesPath 填影像資料夾（裡面是一個病歷編號一個資料夾）。"
+            & $add 'Will-Master 影像資料夾' $wmRootOk $(if ($wmRootOk) { $wmRoot } elseif ($wmRoot) { "$wmRoot 連不到" } else { '找不到（資料庫記的位置這台電腦開不了）' }) "在檔案總管開啟 \\$(Get-WillMasterServerHost) 用有權限的帳號登入並勾「記住我的認證」，再檢查一次；還是不行就到「位置設定」按「選影像資料夾…」選（網路 → 資料庫主機 → dicom），再按「測試連線」。"
             $wmConn.Close()
         }
     }

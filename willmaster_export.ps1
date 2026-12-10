@@ -34,7 +34,10 @@
 # host accepts from its own administrator. Where that is refused -- another PC
 # -- a SQL Server account kept in Windows Credential Manager (target
 # "WillMasterDB"), asked for once in a popup; never seen or logged by this
-# script. NOT TESTED from another PC yet (2026-12-10: only the host itself).
+# script. The account meant for this is the read-only one that
+# setup_willmaster_reader.ps1 makes on the host (the account Will-Master itself
+# uses is in no settings file, and the clinic does not know it). NOT TESTED
+# from another PC yet (2026-12-10: only the host itself, with both sign-ins).
 # Only SELECT statements are sent.
 #
 # Usage:
@@ -50,6 +53,11 @@
 
 $script:WillMasterTypePano = '03'
 $script:WillMasterTypeIntra = '05'
+# The read-only account setup_willmaster_reader.ps1 makes on the database host
+# for the other PCs, and the only tables it may read -- so everything here must
+# get by on these two (2026-12-10).
+$script:WillMasterReaderLogin = 'drcooper_reader'
+$script:WillMasterReaderTables = @('image', 'storagemgr')
 # A full-mouth set (Get-WillMasterFmxSet): this many intra-oral films of one
 # patient on one day, with teeth of all four quadrants among them. Will-Master
 # has no "study" to say a set is one, and the count alone does not: of this
@@ -86,8 +94,11 @@ function Connect-WillMasterDb {
             return $c
         } catch { $winError = $_.Exception.Message }
         if ($NoPrompt) { throw "用這台電腦的 Windows 登入連不上 Will-Master 的資料庫（$server）：$winError 這台電腦也還沒有存資料庫的帳號密碼（Windows 認證管理員 WillMasterDB）。" }
-        $saved = Get-OrPromptWindowsCredential -Target 'WillMasterDB' -DefaultUsername 'sa'
-        if (-not $saved) { throw '沒有可用的 Will-Master 資料庫帳密（使用者取消輸入）。' }
+        # Its own wording: the people at the clinic did not set this account up and need to know whom to ask.
+        if (-not (Show-CredentialPromptDialog -Target 'WillMasterDB' -Title 'Will-Master 資料庫帳號密碼' -Message '請輸入在資料庫主機「位置設定 → 建立唯讀帳號…」設定的那組帳號密碼。' -DefaultUsername $script:WillMasterReaderLogin)) {
+            throw '沒有可用的 Will-Master 資料庫帳密（使用者取消輸入）。'
+        }
+        $saved = Get-WindowsCredential -Target 'WillMasterDB'
     }
     $base['Integrated Security'] = $false
     $base['User ID'] = $saved.Username; $base['Password'] = $saved.Password
@@ -135,6 +146,24 @@ function Get-WillMasterStorageRoot {
     }
     $script:WillMasterRoots[$StorageNum] = $root
     return $root
+}
+
+# Can this PC read the films: the image folder opens, and the newest film the
+# database lists is in it (a folder that opens but is another one is not).
+# Returns Root ('' when none), Reachable, FilmFound. Nothing about the film
+# itself is returned -- its path holds the patient's number.
+function Test-WillMasterImageFolder {
+    param([Parameter(Mandatory)]$Conn)
+    $root = Get-WillMasterStorageRoot -Conn $Conn -StorageNum 0
+    $out = [pscustomobject]@{ Root = [string]$root; Reachable = $false; FilmFound = $false }
+    if (-not $root) { return $out }
+    try { $out.Reachable = Test-Path -LiteralPath $root } catch {}
+    if (-not $out.Reachable) { return $out }
+    $row = @(Invoke-WillMasterQuery -Conn $Conn -Sql "SELECT TOP 1 FILE_PATH, FILE_NAME FROM image WHERE STORAGE_NUM = 0 AND TYPE_CODE IN ('$script:WillMasterTypePano', '$script:WillMasterTypeIntra') ORDER BY STUDY_DATE DESC, STUDY_TIME DESC") | Select-Object -First 1
+    if (-not $row) { $out.FilmFound = $true; return $out }    # no films yet: nothing to miss
+    $rel = Join-Path ([string]$row.FILE_PATH).Trim().Replace('/', '\') ([string]$row.FILE_NAME).Trim()
+    try { $out.FilmFound = [IO.File]::Exists((Join-Path $root $rel)) } catch {}
+    return $out
 }
 
 # The films of one patient, newest first: panoramic and/or intra-oral

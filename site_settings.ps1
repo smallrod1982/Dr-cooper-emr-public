@@ -7,10 +7,20 @@
 # Passwords are not handled here: they go through the usual entry popup into
 # Windows Credential Manager, never into this window or the settings file.
 #
+# The X-ray database part is one set of controls for whichever imaging software
+# the clinic uses (2026-12-10: on a Will-Master PC the only image-folder button
+# was EzDent-i's, and picking Will-Master's share with it made the window stop
+# answering; the clinic asked for a button that is not tied to one software,
+# since other makes may come). The host box, 「測試連線」 and 「選影像資料夾…」 work
+# through $xraySystems below; the folder picked says which software it is
+# (Resolve-XrayImageFolder, site_config.ps1). Another make is one more entry
+# there and in $script:XrayImageFolderKinds.
+#
 #   powershell -ExecutionPolicy Bypass -STA -File site_settings.ps1
 
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\ezdent_pano_sql.ps1"    # site_config, credmgr, credprompt, Connect-EzDentPanoDb
+. "$PSScriptRoot\willmaster_export.ps1"  # Connect-WillMasterDb, Test-WillMasterImageFolder
 Add-Type -AssemblyName System.Windows.Forms
 [Windows.Forms.Application]::EnableVisualStyles()
 
@@ -34,7 +44,13 @@ $state = @{
     cameraFolders   = [System.Collections.ArrayList]@($script:Site.CameraFolders)
     photoCachePath  = $(if ($raw.photoCachePath) { [string]$raw.photoCachePath } else { 'local' })
     perioFormsPath  = $(if ($raw.perioFormsPath) { [string]$raw.perioFormsPath } else { 'local' })
+    willMasterServer    = $(if ($raw.willMasterServer) { [string]$raw.willMasterServer } else { 'auto' })
+    willMasterFilesPath = $(if ($raw.willMasterFilesPath) { [string]$raw.willMasterFilesPath } else { 'auto' })
+    # Which imaging software, as the program sees it now ('dimaxis' = Dimaxis + EzDent-i).
+    # Saved only when picking an image folder changed it ($script:systemChanged).
+    xraySystem      = [string]$script:Site.XraySystem
 }
+$script:systemChanged = $false
 $script:dirty = $false
 
 $f = New-Object Windows.Forms.Form
@@ -73,23 +89,25 @@ $cooperPick = Add-Button '選擇大概位置…' 40 118 150
 $cooperAuto = Add-Button '自動' 200 118 80
 
 # ---- Dimaxis ----
-$null = Add-Label '根尖片資料庫（Dimaxis）' 20 168 300 26 -Bold
+$dimTitle = Add-Label '根尖片資料庫（Dimaxis）' 20 168 660 26 -Bold
 $null = Add-Label '資料來源' 40 200 80
 $dsnBox = New-Object Windows.Forms.ComboBox; $dsnBox.DropDownStyle = 'DropDownList'; $dsnBox.Location = New-Object Drawing.Point(120, 197); $dsnBox.Size = New-Object Drawing.Size(330, 28); $f.Controls.Add($dsnBox)
 $odbcBtn = Add-Button 'ODBC 設定…' 460 195 110
 $dimTest = Add-Button '測試連線' 580 195 100
 
-# ---- EzDent ----
-$null = Add-Label '環口片資料庫（EzDent-i）' 20 248 300 26 -Bold
+# ---- the X-ray database of whichever imaging software is in use (EzDent-i, Will-Master, ...) ----
+$xrayTitle = Add-Label '' 20 248 660 26 -Bold
 $null = Add-Label '資料庫主機' 40 280 96
-$hostBox = New-Object Windows.Forms.TextBox; $hostBox.Location = New-Object Drawing.Point(140, 277); $hostBox.Size = New-Object Drawing.Size(200, 28); $f.Controls.Add($hostBox)
-$hostAuto = Add-Button '自動' 350 275 70
+$hostBox = New-Object Windows.Forms.TextBox; $hostBox.Location = New-Object Drawing.Point(140, 277); $hostBox.Size = New-Object Drawing.Size(260, 28); $f.Controls.Add($hostBox)
+$hostAuto = Add-Button '自動' 410 275 70
 $ezTest = Add-Button '測試連線' 580 275 100
 $hostHint = Add-Label '' 140 308 540 22 $muted
 $null = Add-Label '影像資料夾' 40 338 96
 $filesVal = Add-Label '' 140 338 540 24
-$filesPick = Add-Button '選 VATECH 資料夾…' 140 366 180
+$filesPick = Add-Button '選影像資料夾…' 140 366 180
 $filesAuto = Add-Button '自動' 330 366 70
+# A step only some imaging software has ($xraySystems ... Extra), e.g. making Will-Master's read-only account.
+$extraBtn = Add-Button '' 500 366 180; $extraBtn.Visible = $false
 
 # ---- camera folders ----
 $null = Add-Label '口內照片資料夾（相機存照片的地方，可以好幾個）' 20 418 600 26 -Bold
@@ -126,6 +144,97 @@ $saveBtn = Add-Button '儲存' 470 750 100; $saveBtn.BackColor = [Drawing.Color]
 $closeBtn = Add-Button '關閉' 580 750 100
 $f.AcceptButton = $saveBtn; $f.CancelButton = $closeBtn
 
+# What the shared X-ray controls stand for, per imaging software (site.xraySystem):
+#   Title       the heading of that part
+#   UsesDimaxis the Dimaxis part above applies too
+#   HostKey / FilesKey  the settings the host box and the image folder are kept in
+#   HostEmpty   what to say when 「測試連線」 is pressed with no host
+#   FindHost    what 「自動」 shows for the host: @{ Host; Hint }
+#   FilesAuto   the image-folder line while it is 「自動」
+#   Test        「測試連線」, given the host box's text: @{ Lines; Ok }
+#   Extra       (optional) one more button: @{ Text; Show = when to show it; Script = the window it opens }
+$xraySystems = @{
+    dimaxis = @{
+        Title = '環口片資料庫（EzDent-i）'; UsesDimaxis = $true
+        HostKey = 'ezdentHost'; FilesKey = 'ezdentFilesPath'
+        HostEmpty = '請先填資料庫主機。'
+        FindHost = {
+            $db = Find-EzDentDbConfig
+            @{ Host = $(if ($db) { $db.Host } else { '' }); Hint = $(if ($db) { '自動：從這台電腦 EzDent-i 的設定檔讀到' } else { '自動：這台電腦沒有安裝 EzDent-i，請自己填主機位址' }) }
+        }
+        FilesAuto = '自動（按「測試連線」看找到哪裡）'
+        Test = {
+            param($h)
+            $script:EzDentDbHost = $h
+            $lines = @(); $dbOk = $false
+            try {
+                $c = Connect-EzDentPanoDb
+                $n = Invoke-EzDentPanoQuery -Conn $c -Sql "SELECT count(*) AS n FROM e2_img WHERE img_modality = 'Panorama'"
+                if ($c -is [System.Data.Odbc.OdbcConnection]) { $c.Close() }
+                $lines += "資料庫連得上（環口片 $($n.n) 筆）。"; $dbOk = $true
+            } catch { $lines += "資料庫連不上：$($_.Exception.Message)" }
+            $files = if ($state.ezdentFilesPath -ne 'auto') { [pscustomobject]@{ Path = $state.ezdentFilesPath; How = '自己選的' } } else { Find-EzDentFilesRoot $h }
+            $fOk = $false; if ($files.Path) { try { $fOk = Test-Path -LiteralPath $files.Path } catch {} }
+            $lines += $(if ($fOk) { "影像資料夾：$($files.Path)（$($files.How)）。" } elseif ($files.Path) { "影像資料夾連不到：$($files.Path)" } else { "影像資料夾：$($files.Problem)" })
+            if ($state.ezdentFilesPath -eq 'auto' -and $fOk) { $filesVal.Text = "自動：$($files.Path)" }
+            @{ Lines = $lines; Ok = ($dbOk -and $fOk) }
+        }
+    }
+    willmaster = @{
+        Title = 'X 光片資料庫（Will-Master：根尖片和環口片）'; UsesDimaxis = $false
+        HostKey = 'willMasterServer'; FilesKey = 'willMasterFilesPath'
+        HostEmpty = '請先填資料庫主機，例如「主機名稱\HDXWILL」。'
+        FindHost = {
+            $found = Find-WillMasterServer | Select-Object -First 1
+            @{ Host = $(if ($found) { $found.Server } else { '' }); Hint = $(if ($found) { "自動：$($found.How)" } else { '自動：這台電腦找不到 Will-Master，請自己填「主機名稱\HDXWILL」' }) }
+        }
+        FilesAuto = '自動（照 Will-Master 資料庫記的位置；按「測試連線」看找到哪裡）'
+        # On the database host only: the read-only account the other PCs sign in with.
+        Extra = @{ Text = '建立唯讀帳號…'; Script = 'setup_willmaster_reader.ps1'
+                   Show = { $svc = $null; try { $svc = Get-Service -Name 'MSSQL$HDXWILL' -ErrorAction Stop } catch {}; [bool]$svc } }
+        Test = {
+            param($h)
+            # Tried with what is on screen, saved or not; put back afterwards.
+            $keepServer = $script:Site.WillMasterServer; $keepFiles = $script:Site.WillMasterFilesSetting
+            $script:Site.WillMasterServer = $h; $script:Site.WillMasterFilesSetting = $state.willMasterFilesPath; $script:WillMasterRoots = @{}
+            $lines = @(); $dbOk = $false; $fOk = $false
+            try {
+                $c = $null
+                try { $c = Connect-WillMasterDb }
+                catch {
+                    # The account kept on this PC is refused (mistyped the first time): ask for it once more.
+                    $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }
+                    $kept = $null; try { $kept = Get-WindowsCredential -Target 'WillMasterDB' } catch {}
+                    if ($kept) { $kept.Password = $null }
+                    if ($kept -and $e -is [System.Data.SqlClient.SqlException] -and $e.Number -eq 18456 -and
+                        (Show-CredentialPromptDialog -Target 'WillMasterDB' -Title '重新輸入 Will-Master 資料庫帳號密碼' -Message '資料庫不接受這台電腦存的帳號密碼，請重新輸入（資料庫主機「建立唯讀帳號…」設定的那組）。' -DefaultUsername $script:WillMasterReaderLogin)) {
+                        $c = Connect-WillMasterDb
+                    } else { throw }
+                }
+                try {
+                    $n = @(Invoke-WillMasterQuery -Conn $c -Sql "SELECT SUM(CASE WHEN TYPE_CODE = '03' THEN 1 ELSE 0 END) AS pano, SUM(CASE WHEN TYPE_CODE = '05' THEN 1 ELSE 0 END) AS intra FROM image")[0]
+                    $lines += "資料庫連得上（環口片 $($n.pano) 張、根尖片 $($n.intra) 張）。"; $dbOk = $true
+                    $img = Test-WillMasterImageFolder -Conn $c
+                    if (-not $img.Root) { $lines += '影像資料夾找不到（資料庫記的位置這台電腦開不了）。請按「選影像資料夾…」選：網路 → 資料庫主機 → dicom。' }
+                    elseif (-not $img.Reachable) { $lines += "影像資料夾連不到：$($img.Root)。請先在檔案總管開一次這個位置並記住帳密。" }
+                    elseif (-not $img.FilmFound) { $lines += "影像資料夾 $($img.Root) 開得了，但裡面沒有資料庫最新的那張片子：可能不是這個資料夾。" }
+                    else {
+                        $fOk = $true; $lines += "影像資料夾：$($img.Root)（最新一張片子讀得到）。"
+                        if ($state.willMasterFilesPath -eq 'auto') { $filesVal.Text = "自動：$($img.Root)" }
+                    }
+                } finally { $c.Close() }
+            } catch {
+                $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }
+                if (-not $dbOk) { $lines += "資料庫連不上：$($e.Message)" } else { $lines += "檢查影像資料夾時出錯：$($e.Message)" }
+            } finally {
+                $script:Site.WillMasterServer = $keepServer; $script:Site.WillMasterFilesSetting = $keepFiles; $script:WillMasterRoots = @{}
+            }
+            @{ Lines = $lines; Ok = ($dbOk -and $fOk) }
+        }
+    }
+}
+function Get-XraySystem { $s = $xraySystems[[string]$state.xraySystem]; if (-not $s) { $s = $xraySystems['dimaxis'] }; return $s }
+
 # 32-bit ODBC data sources (system and this user's): name -> driver.
 function Get-Dsn32 {
     $out = [ordered]@{}
@@ -160,13 +269,22 @@ function Update-ViewInner {
         $ok = Test-CooperFolder $state.cooperRoot
         $cooperVal.Text = "$($state.cooperRoot)$(if (-not $ok) { '（連不到，或不是 Cooper 的資料夾）' })"; $cooperVal.ForeColor = $(if ($ok) { $ink } else { $bad })
     }
-    if ($state.ezdentHost -eq 'auto') {
-        $db = Find-EzDentDbConfig
-        $hostBox.Text = $(if ($db) { $db.Host } else { '' }); $hostBox.ReadOnly = $false
-        $hostHint.Text = $(if ($db) { '自動：從這台電腦 EzDent-i 的設定檔讀到' } else { '自動：這台電腦沒有安裝 EzDent-i，請自己填主機位址' })
-    } else { $hostBox.Text = $state.ezdentHost; $hostHint.Text = '自己填的' }
-    if ($state.ezdentFilesPath -eq 'auto') { $filesVal.Text = '自動（按「測試連線」看找到哪裡）'; $filesVal.ForeColor = $ink }
-    else { $ok = $false; try { $ok = Test-Path -LiteralPath $state.ezdentFilesPath } catch {}; $filesVal.Text = "$($state.ezdentFilesPath)$(if (-not $ok) { '（連不到）' })"; $filesVal.ForeColor = $(if ($ok) { $ink } else { $bad }) }
+    # The X-ray database part, for the imaging software in use.
+    $sys = Get-XraySystem
+    $xrayTitle.Text = $sys.Title
+    $dimTitle.Text = $(if ($sys.UsesDimaxis) { '根尖片資料庫（Dimaxis）' } else { '根尖片資料庫（Dimaxis）：這間診所的片子不在 Dimaxis，不用設定' })
+    $dimTitle.ForeColor = $(if ($sys.UsesDimaxis) { $ink } else { $muted })
+    foreach ($ctl in $dsnBox, $odbcBtn, $dimTest) { $ctl.Enabled = [bool]$sys.UsesDimaxis }
+    $extraBtn.Visible = [bool]($sys.Extra -and (& $sys.Extra.Show))
+    if ($sys.Extra) { $extraBtn.Text = $sys.Extra.Text }
+    if ($state[$sys.HostKey] -eq 'auto') {
+        $found = & $sys.FindHost
+        $hostBox.Text = [string]$found.Host; $hostBox.ReadOnly = $false
+        $hostHint.Text = $found.Hint
+    } else { $hostBox.Text = $state[$sys.HostKey]; $hostHint.Text = '自己填的' }
+    $files = [string]$state[$sys.FilesKey]
+    if ($files -eq 'auto') { $filesVal.Text = $sys.FilesAuto; $filesVal.ForeColor = $ink }
+    else { $ok = $false; try { $ok = Test-Path -LiteralPath $files } catch {}; $filesVal.Text = "$files$(if (-not $ok) { '（連不到）' })"; $filesVal.ForeColor = $(if ($ok) { $ink } else { $bad }) }
     $camList.Items.Clear()
     foreach ($c in $state.cameraFolders) { $ok = $false; try { $ok = Test-Path -LiteralPath $c } catch {}; [void]$camList.Items.Add("$c$(if (-not $ok) { '　（連不到）' })") }
     foreach ($row in @(@($cacheVal, $state.photoCachePath, $true), @($perioVal, $state.perioFormsPath, $false))) {
@@ -213,37 +331,46 @@ $dimTest.Add_Click({
     } finally { $f.TopMost = $true }
 })
 
-$hostBox.Add_TextChanged({ if ($script:loading) { return }; $state.ezdentHost = $hostBox.Text.Trim(); $script:dirty = $true; $hostHint.Text = '自己填的' })
-$hostAuto.Add_Click({ $state.ezdentHost = 'auto'; $script:dirty = $true; Update-View; Set-Msg '資料庫主機改回自動。按「儲存」生效。' })
+$hostBox.Add_TextChanged({ if ($script:loading) { return }; $state[(Get-XraySystem).HostKey] = $hostBox.Text.Trim(); $script:dirty = $true; $hostHint.Text = '自己填的' })
+$hostAuto.Add_Click({ $state[(Get-XraySystem).HostKey] = 'auto'; $script:dirty = $true; Update-View; Set-Msg '資料庫主機改回自動。按「儲存」生效。' })
+# One button for every imaging software: the folder picked tells which it is.
 $filesPick.Add_Click({
-    $p = Select-Folder '請選 EzDent-i 的 VATECH 資料夾（在資料庫主機上，例如：網路 → 主機名稱 → d → VATECH）。裡面的影像資料夾程式會自己找。'
+    $kinds = (Get-XrayImageFolderKindNames) -join '、'
+    $p = Select-Folder '請選 X 光片影像放的資料夾（例如：網路 → 存片的那台電腦 → dicom 或 VATECH）。是哪一套軟體的，程式會自己判斷。'
     if (-not $p) { return }
     Invoke-Busy {
-        $r = Resolve-EzDentFilesFolder $p
-        if (-not $r) { Set-Msg "$p 底下找不到 EzDent-i 的影像資料夾（Common\FM\FMData\Files）。請確認選的是 VATECH 資料夾。" $false; return }
-        $state.ezdentFilesPath = $r; $script:dirty = $true; Update-View; Set-Msg "找到影像資料夾：$r。按「儲存」生效。"
+        $r = Resolve-XrayImageFolder $p
+        if (-not $r) {
+            Set-Msg "$p 不是程式認得的影像資料夾（目前認得：$kinds）。$(if ($script:ResolveEzDentGaveUp) { '裡面的資料夾太多，沒有全部找完；' })請直接選放影像的那個資料夾。其他廠牌的 X 光軟體要先加上它的匯出程式才能用。" $false
+            return
+        }
+        $switched = $state.xraySystem -ne $r.System
+        if ($switched) { $state.xraySystem = $r.System; $script:systemChanged = $true }
+        $state[(Get-XraySystem).FilesKey] = $r.Path; $script:dirty = $true; Update-View
+        Set-Msg "這是 $($r.Name) 的影像資料夾：$($r.Path)。$(if ($switched) { "X 光片軟體改成 $($r.Name)。" })建議按「測試連線」，再按「儲存」。"
     }
 })
-$filesAuto.Add_Click({ $state.ezdentFilesPath = 'auto'; $script:dirty = $true; Update-View; Set-Msg '影像資料夾改回自動。按「儲存」生效。' })
+$filesAuto.Add_Click({ $state[(Get-XraySystem).FilesKey] = 'auto'; $script:dirty = $true; Update-View; Set-Msg '影像資料夾改回自動。按「儲存」生效。' })
+$extraBtn.Add_Click({
+    $extra = (Get-XraySystem).Extra
+    if (-not $extra) { return }
+    # Its own window, in its own process (the way the 考評表 window opens); this one steps back so it is not hidden.
+    try {
+        $psi = New-Object Diagnostics.ProcessStartInfo((Get-Process -Id $PID).Path, "-NoProfile -ExecutionPolicy Bypass -STA -File `"$PSScriptRoot\$($extra.Script)`"")
+        $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.WorkingDirectory = $PSScriptRoot
+        [void][Diagnostics.Process]::Start($psi)
+        $f.TopMost = $false
+    } catch { Set-Msg "打不開「$($extra.Text)」：$($_.Exception.Message)" $false }
+})
 $ezTest.Add_Click({
+    $sys = Get-XraySystem
     $h = $hostBox.Text.Trim()
-    if (-not $h) { Set-Msg '請先填資料庫主機。' $false; return }
+    if (-not $h) { Set-Msg $sys.HostEmpty $false; return }
     $f.TopMost = $false
     try {
         Invoke-Busy {
-            $script:EzDentDbHost = $h
-            $lines = @()
-            try {
-                $c = Connect-EzDentPanoDb
-                $n = Invoke-EzDentPanoQuery -Conn $c -Sql "SELECT count(*) AS n FROM e2_img WHERE img_modality = 'Panorama'"
-                if ($c -is [System.Data.Odbc.OdbcConnection]) { $c.Close() }
-                $lines += "資料庫連得上（環口片 $($n.n) 筆）。"; $dbOk = $true
-            } catch { $lines += "資料庫連不上：$($_.Exception.Message)"; $dbOk = $false }
-            $files = if ($state.ezdentFilesPath -ne 'auto') { [pscustomobject]@{ Path = $state.ezdentFilesPath; How = '自己選的' } } else { Find-EzDentFilesRoot $h }
-            $fOk = $false; if ($files.Path) { try { $fOk = Test-Path -LiteralPath $files.Path } catch {} }
-            $lines += $(if ($fOk) { "影像資料夾：$($files.Path)（$($files.How)）。" } elseif ($files.Path) { "影像資料夾連不到：$($files.Path)" } else { "影像資料夾：$($files.Problem)" })
-            if ($state.ezdentFilesPath -eq 'auto' -and $fOk) { $filesVal.Text = "自動：$($files.Path)" }
-            Set-Msg ($lines -join "`n") ($dbOk -and $fOk)
+            $r = & $sys.Test $h
+            Set-Msg ($r.Lines -join "`n") ([bool]$r.Ok)
         }
     } finally { $f.TopMost = $true }
 })
@@ -281,9 +408,12 @@ $perioLocal.Add_Click({ $state.perioFormsPath = 'local'; $script:dirty = $true; 
 $saveBtn.Add_Click({
     if ($state.cameraFolders.Count -eq 0) { Set-Msg '至少要有一個照片資料夾。' $false; return }
     Set-SiteSetting -Name cooperRoot -Value $state.cooperRoot
-    Set-SiteSetting -Name dimaxisDsn -Value $state.dimaxisDsn
-    Set-SiteSetting -Name ezdentHost -Value $(if ($state.ezdentHost) { $state.ezdentHost } else { 'auto' })
-    Set-SiteSetting -Name ezdentFilesPath -Value $state.ezdentFilesPath
+    # Only the settings of the imaging software in use; the software itself only when a picked folder changed it.
+    $sys = Get-XraySystem
+    if ($sys.UsesDimaxis) { Set-SiteSetting -Name dimaxisDsn -Value $state.dimaxisDsn }
+    Set-SiteSetting -Name $sys.HostKey -Value $(if ($state[$sys.HostKey]) { $state[$sys.HostKey] } else { 'auto' })
+    Set-SiteSetting -Name $sys.FilesKey -Value $state[$sys.FilesKey]
+    if ($script:systemChanged) { Set-SiteSetting -Name xraySystem -Value $state.xraySystem }
     Set-SiteSetting -Name cameraFolders -Value ([string[]]@($state.cameraFolders))
     Set-SiteSetting -Name photoCachePath -Value $state.photoCachePath
     Set-SiteSetting -Name perioFormsPath -Value $state.perioFormsPath

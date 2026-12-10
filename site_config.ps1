@@ -256,7 +256,17 @@ function Find-EzDentDbConfig {
 # From a folder a person picked -- normally VATECH, but the image folder itself
 # or anything in between works too -- to EzDent-i's image folder (the one
 # holding the Sub###### folders); $null when there is none under it.
+# The look through other layouts is kept short ($script:ResolveEzDentMaxFolders
+# folders, $script:ResolveEzDentMaxSeconds seconds): a folder picked by mistake
+# can hold tens of thousands of folders -- another clinic picked Will-Master's
+# image share, one folder per patient and per day, over the network, and the
+# 位置設定 window stopped answering (2026-12-10). $script:ResolveEzDentGaveUp
+# says the look was cut short.
+$script:ResolveEzDentMaxFolders = 300
+$script:ResolveEzDentMaxSeconds = 8
+$script:ResolveEzDentGaveUp = $false
 function Resolve-EzDentFilesFolder([string]$Picked) {
+    $script:ResolveEzDentGaveUp = $false
     if (-not $Picked) { return $null }
     $Picked = $Picked.TrimEnd('\')
     $isFiles = { param($p) try { @([IO.Directory]::GetDirectories($p, 'Sub*')).Count -gt 0 } catch { $false } }
@@ -266,20 +276,81 @@ function Resolve-EzDentFilesFolder([string]$Picked) {
         if ((Test-Path -LiteralPath $p) -and (& $isFiles $p)) { return $p }
     }
     # Another layout: any folder named Files, up to four levels down, that holds Sub folders.
-    $level = @($Picked)
+    $clock = [Diagnostics.Stopwatch]::StartNew(); $listed = 0
+    $level = New-Object System.Collections.Generic.List[string]; $level.Add($Picked)
     for ($depth = 1; $depth -le 4 -and $level.Count; $depth++) {
-        $next = @()
+        $next = New-Object System.Collections.Generic.List[string]
         foreach ($d in $level) {
-            try { $kids = [IO.Directory]::GetDirectories($d) } catch { continue }
-            foreach ($k in $kids) {
-                if ((Split-Path $k -Leaf) -ieq 'Files' -and (& $isFiles $k)) { return $k }
-                if ((Split-Path $k -Leaf) -notlike 'Sub*') { $next += $k }
-            }
+            if ($listed -ge $script:ResolveEzDentMaxFolders -or $clock.Elapsed.TotalSeconds -ge $script:ResolveEzDentMaxSeconds) { $script:ResolveEzDentGaveUp = $true; return $null }
+            $listed++
+            try {
+                # Enumerated one at a time, so a folder with thousands of folders in it costs no more than the limit.
+                foreach ($k in [IO.Directory]::EnumerateDirectories($d)) {
+                    $leaf = [IO.Path]::GetFileName($k)
+                    if ($leaf -ieq 'Files' -and (& $isFiles $k)) { return $k }
+                    if ($leaf -notlike 'Sub*') {
+                        if ($next.Count -ge $script:ResolveEzDentMaxFolders) { $script:ResolveEzDentGaveUp = $true; break }
+                        $next.Add($k)
+                    }
+                    if ($clock.Elapsed.TotalSeconds -ge $script:ResolveEzDentMaxSeconds) { $script:ResolveEzDentGaveUp = $true; return $null }
+                }
+            } catch { continue }
         }
         $level = $next
     }
     return $null
 }
+
+# Is this Will-Master's image folder: a folder per patient, and in it a folder
+# per day (yyyyMMdd). Only the first few folders are looked at -- the real one
+# holds thousands.
+function Test-WillMasterFilesFolder([string]$Path) {
+    if (-not $Path) { return $false }
+    $seen = 0
+    try {
+        foreach ($k in [IO.Directory]::EnumerateDirectories($Path)) {
+            if (++$seen -gt 40) { break }
+            if ([IO.Path]::GetFileName($k) -like 'Sub*') { continue }    # EzDent-i's
+            $n = 0
+            try {
+                foreach ($d in [IO.Directory]::EnumerateDirectories($k)) {
+                    if ([IO.Path]::GetFileName($d) -match '^(19|20)\d{6}$') { return $true }
+                    if (++$n -ge 5) { break }
+                }
+            } catch {}
+        }
+    } catch {}
+    return $false
+}
+
+# From a folder a person picked in 位置設定 with the one "choose the image
+# folder" button (2026-12-10, the clinic asked for a button that is not tied to
+# one imaging software): which software's image folder it is, and the folder
+# itself. System is the site.xraySystem value that software belongs to.
+# $null when it is none of the kinds known.
+#
+# Another make of X-ray software (the clinic, 2026-12-10: "there may be other
+# brands") is one more entry in $script:XrayImageFolderKinds -- how to tell its
+# folder -- next to its own export script; every make keeps its films its own
+# way, so there is no reading them without that script. Quick checks first:
+# the first kind that recognises the folder wins.
+$script:XrayImageFolderKinds = @(
+    @{ System = 'willmaster'; Name = 'Will-Master'
+       Find = { param($p) foreach ($c in $p, "$p\DICOM") { if (Test-WillMasterFilesFolder $c) { return $c } } } }
+    @{ System = 'dimaxis'; Name = 'EzDent-i'
+       Find = { param($p) Resolve-EzDentFilesFolder $p } }
+)
+function Resolve-XrayImageFolder([string]$Picked) {
+    $script:ResolveEzDentGaveUp = $false
+    if (-not $Picked) { return $null }
+    $Picked = $Picked.TrimEnd('\')
+    foreach ($kind in $script:XrayImageFolderKinds) {
+        $found = & $kind.Find $Picked | Select-Object -First 1
+        if ($found) { return [pscustomobject]@{ System = $kind.System; Name = $kind.Name; Path = [string]$found } }
+    }
+    return $null
+}
+function Get-XrayImageFolderKindNames { return @($script:XrayImageFolderKinds | ForEach-Object { $_.Name }) }
 
 function Get-HostIPv4([string]$Name) {
     try { return @([Net.Dns]::GetHostAddresses($Name) | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | ForEach-Object { $_.IPAddressToString }) } catch { return @() }
