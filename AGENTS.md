@@ -240,7 +240,9 @@ Get-ChildItem '\\NAS名稱\camera\1F camera' -Filter *.jpg | Select-Object -Last
 - 32-bit psqlODBC（用 EzDent-i 時需要）。
 - 照片辨識的 API key（**選用**）：使用者自己到服務商申請，在審核頁面的「設定」輸入。
   沒有 key 也能用，AI 那幾步會改成人工比對（見 README「沒有 API key 也能用嗎？」），
-  先跟使用者說明差別，讓他決定要不要申請。
+  先跟使用者說明差別，讓他決定要不要申請。要申請時，照 `README.md`「怎麼申請 API
+  key」帶他做（四家的申請網址、步驟、各家資料條款要注意的地方都在那裡）；提醒他
+  **API key 跟 AI 助手的訂閱是兩回事**，而且 key 只在跳出的視窗輸入，不要貼給你。
 
 ## 9. 檢查、試跑、上線
 
