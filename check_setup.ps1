@@ -61,7 +61,7 @@ function Get-SetupReport {
         & $add 'Dimaxis 資料庫連線（根尖片）' $dimOk $dimMsg $(if ($dimAuth) { '帳號或密碼不對：按「自動安裝缺少的元件」重新輸入。' } else { '確認 Dimaxis 的資料庫電腦有開機、網路通；在「位置設定」確認選的是 Dimaxis 的資料來源。' }) $(if ($dimAuth) { 'dimaxiscredfix' })
     }
 
-    & $add 'ffmpeg（轉 Dimaxis 影像）' (Test-Path -LiteralPath "$PSScriptRoot\tools\ffmpeg.exe") 'tools\ffmpeg.exe' '按「自動安裝缺少的元件」，會從專案附的 tools\ffmpeg.zip 解出來（見 README 安裝需求）。' 'ffmpeg'
+    & $add 'ffmpeg（轉 Dimaxis 影像）' (Test-Path -LiteralPath "$PSScriptRoot\tools\ffmpeg.exe") 'tools\ffmpeg.exe' '按「自動安裝缺少的元件」：有專案附的 tools\ffmpeg.zip 就從裡面解出來，沒有（公開版）會下載約 115 MB，下載時會顯示進度（見 README 安裝需求）。只有 Dimaxis 的根尖片用得到。' 'ffmpeg'
 
     & $add 'EzDent-i 資料庫主機（環口片）' ([bool]$site.EzDentHost) $(if ($site.EzDentHost) { "$($site.EzDentHost)（$($site.EzDentHostHow)）" } else { '這台電腦沒有安裝 EzDent-i，找不到它的設定' }) '在這台電腦安裝 EzDent-i，程式會從它的設定讀到主機；或按「自動安裝缺少的元件」輸入資料庫主機的位址。' 'ezdenthost'
     $ezLoc = if ($site.EzDentHost -or ($site.EzDentFilesSetting -and $site.EzDentFilesSetting -ne 'auto')) { Get-EzDentFilesLocation } else { [pscustomobject]@{ Path = $null; How = ''; Problem = '要先知道資料庫主機' } }

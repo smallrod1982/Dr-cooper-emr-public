@@ -195,9 +195,9 @@ Invoke-WebRequest https://raw.githubusercontent.com/smallrod1982/Dr-cooper-emr-p
 
 | 缺的項目 | 自動怎麼處理 |
 |---|---|
-| ffmpeg | 專案附的 `tools\ffmpeg.zip`（2026-11-30 起；`ffmpeg.exe` 105 MB 超過 GitHub 單檔 100 MB 上限，所以壓縮成 39 MB 放進來）解出 `tools\ffmpeg.exe`，核對記錄的 SHA-256；第一次轉 Dimaxis 影像時也會自動解。沒有 zip 時（公開版）才從 www.gyan.dev 下載 essentials 版（約 115 MB），核對官方公布的 SHA-256 |
+| ffmpeg | 專案附的 `tools\ffmpeg.zip`（2026-11-30 起；`ffmpeg.exe` 105 MB 超過 GitHub 單檔 100 MB 上限，所以壓縮成 39 MB 放進來）解出 `tools\ffmpeg.exe`，核對記錄的 SHA-256；第一次轉 Dimaxis 影像時也會自動解。**沒有 zip 時（從 GitHub 下載的公開版沒有附這個檔）**才下載 essentials 版（約 115 MB）：先試作者放在 GitHub 的同一個檔（`GyanD/codexffmpeg`），不行才用 www.gyan.dev；不管從哪裡下載，都要跟 www.gyan.dev 公布的 SHA-256 一樣才使用。下載時每幾秒顯示一次進度（已下載多少、速度、大約還要多久）。2026-12-10 另一間診所第一次安裝時量到：www.gyan.dev 自己的主機只有每秒 139～275 KB（115 MB 要 7 分鐘以上，而且畫面上沒有進度，看起來像當掉），同一條網路從 GitHub 是每秒 3.4 MB（約半分鐘），所以改成 GitHub 優先 |
 | 32 位元 psqlODBC（EzDent-i） | 安裝資料夾裡附的 `tools\psqlodbc_x86.msi`（SHA-256 寫死核對） |
-| Visual FoxPro OLE DB（寫入 Cooper） | 用專案附的 `tools\vfpoledb.exe`（2026-11-30 起包在程式裡；沒有這個檔時才從 download.microsoft.com 下載；8.0 版，2.3 MB，跟本診所驗證過的同一版）。安裝程式會先把工作交給 Windows Installer 就結束，所以程式改成等到 `VFPOLEDB.1` 真的登記好（最多 5 分鐘）才算完成。**檔案指紋（SHA-256）要跟記錄的一樣才執行**（這個 2003 年的舊安裝檔沒有數位簽章，2026-11-28 實際下載確認；記錄的是當天從 download.microsoft.com 下載的那一份） |
+| Visual FoxPro OLE DB（寫入 Cooper） | 用專案附的 `tools\vfpoledb.exe`（2026-11-30 起包在程式裡；沒有這個檔時——公開版沒有附——才從 download.microsoft.com 下載；8.0 版，2.3 MB，跟本診所驗證過的同一版）。安裝程式會先把工作交給 Windows Installer 就結束，所以程式改成等到 `VFPOLEDB.1` 真的登記好（最多 5 分鐘）才算完成。**檔案指紋（SHA-256）要跟記錄的一樣才執行**（這個 2003 年的舊安裝檔沒有數位簽章，2026-11-28 實際下載確認；記錄的是當天從 download.microsoft.com 下載的那一份） |
 | Dimaxis 的 ODBC 資料來源 | 照本診所可用的設定建立 32 位元系統 DSN（名稱就是 `site.dimaxisDsn`，例如 `tcpip 192.168.1.100 1313`）；**這台電腦要先有 Dimaxis 的 SOLID ODBC 驅動**（裝 Dimaxis 時附的），沒有就只能手動 |
 | Dimaxis／EzDent-i 資料庫密碼、AI 的 API key | 跳出平常的輸入視窗，存進 Windows 認證管理員 |
 

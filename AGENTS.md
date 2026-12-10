@@ -161,10 +161,19 @@ Get-ChildItem '\\NAS名稱\camera\1F camera' -Filter *.jpg | Select-Object -Last
 
 ## 8. 安裝需要的元件（每一項都先問）
 
-- `tools\ffmpeg.exe`：專案附了 `tools\ffmpeg.zip`，「自動安裝缺少的元件」會解出來
-  （沒有 zip 的版本才到 <https://www.gyan.dev/ffmpeg/builds/> 下載 essentials 版）。
-  VFP OLE DB（`tools\vfpoledb.exe`）、psqlODBC（`tools\psqlodbc_x86.msi`）也都附在
-  專案裡；安裝前一樣先跟使用者說明。
+- `tools\ffmpeg.exe`：有 `tools\ffmpeg.zip` 的版本，「自動安裝缺少的元件」會解出來。
+  **從 GitHub 下載的公開版沒有附 `tools\ffmpeg.zip` 和 `tools\vfpoledb.exe`**（只附
+  `tools\psqlodbc_x86.msi`），要下載：ffmpeg essentials 版約 115 MB，
+  `install_prereqs.ps1` 會先試作者的 GitHub 鏡像（快），不行才用
+  <https://www.gyan.dev/ffmpeg/builds/>（它自己的主機很慢，115 MB 可能要 7 分鐘以上），
+  並核對 www.gyan.dev 公布的 SHA-256；VFP OLE DB 從 download.microsoft.com 下載
+  2.3 MB。**先跟使用者講檔案多大、大概要多久；自己動手下載時要顯示進度**，不要讓
+  使用者對著沒有動靜的畫面等。
+- 只有 Dimaxis（根尖片）用得到 ffmpeg、只有 EzDent-i（環口片）用得到 psqlODBC：
+  **先照第 3 步確認診所用的是哪套影像軟體，再決定要不要裝**，不要一開始就全部裝。
+- 需要系統管理員權限的安裝，Windows 不一定會跳出確認視窗（有的電腦設定成管理員
+  不用再確認），不要跟使用者保證「會跳出視窗」；用 `check_setup.ps1` 的結果判斷裝好
+  了沒有。
 - Microsoft OLE DB Provider for Visual FoxPro（32-bit，寫入 Cooper 需要）。
 - 32-bit psqlODBC（用 EzDent-i 時需要）。
 - 照片辨識的 API key（**選用**）：使用者自己到服務商申請，在審核頁面的「設定」輸入。

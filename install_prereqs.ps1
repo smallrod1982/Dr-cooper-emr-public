@@ -3,8 +3,10 @@
 # asking once in a dialog that lists every download and installation:
 #
 #   ffmpeg      unpack tools\ffmpeg.zip carried in the project (pinned SHA-256);
-#               without it, download the "essentials" build from gyan.dev
-#               (~115 MB), check the SHA-256 the site publishes, keep bin\ffmpeg.exe
+#               without it (the public copy on GitHub has none), download the
+#               "essentials" build (~115 MB) -- from its author's GitHub mirror
+#               first, www.gyan.dev itself being slow -- showing progress, check
+#               the SHA-256 that www.gyan.dev publishes, keep bin\ffmpeg.exe
 #   psqlodbc    install the 32-bit psqlODBC bundled in tools\ (SHA-256 pinned)
 #   vfpoledb    install Microsoft's OLE DB Provider for Visual FoxPro 8.0 from
 #               tools\vfpoledb.exe (downloaded from download.microsoft.com only
@@ -45,9 +47,9 @@ $plan = [ordered]@{
     cooperroot  = '跳出選資料夾的視窗，請你選 Cooper 資料大概在哪裡（例如連到 Server 的磁碟），裡面的 COOPER 資料夾程式會自己找（程式自己找不到時）'
     ezdenthost  = '跳出視窗，請你輸入 EzDent-i 資料庫主機的位址（這台電腦沒有安裝 EzDent-i 時）'
     ezdentfiles = '跳出選資料夾的視窗，請你選資料庫主機上 EzDent-i 的 VATECH 資料夾，裡面的影像資料夾程式會自己找（程式自己找不到時；如果只是還沒登入主機的分享，先登入再檢查一次就好）'
-    ffmpeg     = '從專案附的 tools\ffmpeg.zip 解出 ffmpeg.exe（會核對檔案指紋；沒有附檔時才從 www.gyan.dev 下載約 115 MB）'
+    ffmpeg     = '從專案附的 tools\ffmpeg.zip 解出 ffmpeg.exe（會核對檔案指紋）；沒有附檔時（從 GitHub 下載的公開版沒有附）下載約 115 MB，通常 1 到數分鐘，會顯示進度，並核對 www.gyan.dev 公布的檔案指紋'
     psqlodbc    = '安裝資料夾裡附的 32 位元 psqlODBC 驅動（讀 EzDent-i 環口片用，需要系統管理員權限）'
-    vfpoledb    = '安裝程式附的 Microsoft OLE DB Provider for Visual FoxPro 8.0（tools\vfpoledb.exe，會核對檔案指紋；沒有附檔時才從 download.microsoft.com 下載；需要系統管理員權限）'
+    vfpoledb    = '安裝 Microsoft OLE DB Provider for Visual FoxPro 8.0（專案附的 tools\vfpoledb.exe；沒有附檔時——公開版沒有附——從 download.microsoft.com 下載 2.3 MB；會核對檔案指紋；需要系統管理員權限）'
     dimaxisdsn  = "建立 32 位元 ODBC 資料來源「$($script:Site.DimaxisDsn)」（讀 Dimaxis 根尖片用，需要系統管理員權限）"
     dimaxiscred = '跳出視窗，請你輸入 Dimaxis 資料庫的帳號密碼'
     ezdentpw    = '跳出視窗，請你輸入 EzDent-i 資料庫的密碼（帳號 postgres）'
@@ -74,11 +76,80 @@ function Select-Folder([string]$Description) {
 # Re-read the settings after one was saved, so the re-check below sees it.
 function Update-SiteAfterSave { $global:SiteCooperFound = $null; $global:SiteEzDentDb = $null; $global:SiteEzDentFiles = $null; $script:Site = Get-SiteConfig }
 
+# Downloads to "$Out.part", then renames. Reads the stream itself instead of
+# Invoke-WebRequest -OutFile, for two reasons (another clinic's first install,
+# 2026-12-10: 「怎麼下載這麼久  進度呢」):
+#   - nothing was shown while a 114 MB file came down, so it looked stuck;
+#     now a line every few seconds says how far it is and how long is left
+#   - Windows PowerShell 5.1 redraws its progress bar for every chunk, which by
+#     itself slows a large Invoke-WebRequest download several times over
+# A connection that ends before the announced length is an error, not a file.
 function Save-Download([string]$Url, [string]$Out) {
     if (-not (Test-Path -LiteralPath (Split-Path $Out -Parent))) { New-Item -ItemType Directory -Path (Split-Path $Out -Parent) -Force | Out-Null }
     $tmp = "$Out.part"
-    Invoke-WebRequest -Uri $Url -OutFile $tmp -UseBasicParsing -TimeoutSec 600
+    $req = [Net.HttpWebRequest]::Create($Url)
+    $req.UserAgent = 'WindowsPowerShell'
+    $req.Timeout = 30000             # to get an answer at all
+    $req.ReadWriteTimeout = 60000    # a stall in the middle
+    $resp = $req.GetResponse()
+    try {
+        $total = $resp.ContentLength
+        $in = $resp.GetResponseStream()
+        $fs = [IO.File]::Create($tmp)
+        try {
+            $buf = New-Object byte[] 262144
+            $done = 0L; $sw = [Diagnostics.Stopwatch]::StartNew(); $nextAt = 5.0
+            while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
+                $fs.Write($buf, 0, $n); $done += $n
+                $sec = $sw.Elapsed.TotalSeconds
+                if ($sec -ge $nextAt) {
+                    $nextAt = $sec + 5
+                    $rate = $done / $sec
+                    $speed = if ($rate -ge 1MB) { '每秒 {0:N1} MB' -f ($rate / 1MB) } else { '每秒 {0:N0} KB' -f ($rate / 1KB) }
+                    if ($total -gt 0) {
+                        $left = [int](($total - $done) / [Math]::Max($rate, 1))
+                        $eta = if ($left -ge 90) { "大約還要 $([int][Math]::Ceiling($left / 60)) 分鐘" } else { "大約還要 $left 秒" }
+                        Write-Host ('  已下載 {0:N0} / {1:N0} MB（{2:N0}%），{3}，{4}' -f ($done / 1MB), ($total / 1MB), (100 * $done / $total), $speed, $eta)
+                    } else { Write-Host ('  已下載 {0:N0} MB，{1}' -f ($done / 1MB), $speed) }
+                }
+            }
+        } finally { $fs.Dispose(); $in.Dispose() }
+        if ($total -gt 0 -and $done -ne $total) { Remove-Item -LiteralPath $tmp -Force; throw "下載到一半斷線（$([int]($done / 1MB)) / $([int]($total / 1MB)) MB）。" }
+    } finally { $resp.Close() }
     Move-Item -LiteralPath $tmp -Destination $Out -Force
+}
+# A small text file from the web. Tried three times: www.gyan.dev answers
+# "503" now and then (seen 2026-12-10). Windows PowerShell hands some of these
+# back as bytes instead of text, depending on the content type.
+function Get-WebText([string]$Url) {
+    for ($try = 1; ; $try++) {
+        try {
+            $c = (Invoke-WebRequest -Uri $Url -UseBasicParsing -TimeoutSec 60).Content
+            if ($c -is [byte[]]) { $c = [Text.Encoding]::ASCII.GetString($c) }
+            return "$c".Trim()
+        } catch { if ($try -ge 3) { throw }; Start-Sleep -Seconds (3 * $try) }
+    }
+}
+# Where to get the ffmpeg "essentials" zip, fastest first. www.gyan.dev serves
+# it from its own server, slowly (139-275 KB/s measured 2026-12-10: 7 minutes
+# and more for 114 MB); its author publishes the very same file (same SHA-256)
+# on GitHub, which gave 3.4 MB/s over the same line. Which release is current
+# is read from where gyan.dev's "release" link redirects to
+# (.../packages/ffmpeg-9.1-essentials_build.zip). Whatever the source, the file
+# is only used if it matches the SHA-256 that www.gyan.dev publishes.
+function Get-FfmpegSources {
+    $list = New-Object System.Collections.ArrayList
+    try {
+        $req = [Net.HttpWebRequest]::Create($ffmpegUrl)
+        $req.Method = 'HEAD'; $req.AllowAutoRedirect = $false; $req.UserAgent = 'WindowsPowerShell'; $req.Timeout = 20000
+        $resp = $req.GetResponse()
+        try { $to = $resp.Headers['Location'] } finally { $resp.Close() }
+        if ("$to" -match '/(ffmpeg-(\d[\w.\-]*?)-essentials_build\.zip)$') {
+            [void]$list.Add([pscustomobject]@{ Name = 'GitHub（官方鏡像）'; Url = "https://github.com/GyanD/codexffmpeg/releases/download/$($Matches[2])/$($Matches[1])" })
+        }
+    } catch {}
+    [void]$list.Add([pscustomobject]@{ Name = 'www.gyan.dev'; Url = $ffmpegUrl })
+    return $list.ToArray()
 }
 
 $todo = @(Get-SetupReport | Where-Object { $_.Auto } | ForEach-Object { $_.Auto } | Select-Object -Unique)
@@ -131,10 +202,19 @@ foreach ($item in $todo) {
                 # Carried in the project as tools\ffmpeg.zip since 2026-11-30; the download below is for a copy without it.
                 if (Install-BundledFfmpeg) { Write-Host '完成：從專案附的 tools\ffmpeg.zip 解出 tools\ffmpeg.exe'; break }
                 $zip = Join-Path $env:TEMP 'ffmpeg-release-essentials.zip'
-                Write-Host '下載中（約 115 MB，視網路速度要幾分鐘）…'
-                Save-Download $ffmpegUrl $zip
-                $expected = ((Invoke-WebRequest -Uri "$ffmpegUrl.sha256" -UseBasicParsing -TimeoutSec 60).Content -split '\s+')[0].Trim()
-                if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected.ToUpper()) { Remove-Item -LiteralPath $zip -Force; throw '下載的檔案和官方公布的 SHA-256 不符，沒有使用。' }
+                # The published SHA-256 first: without it nothing downloaded could be trusted anyway.
+                $expected = ((Get-WebText "$ffmpegUrl.sha256") -split '\s+')[0].ToUpper()
+                if ($expected -notmatch '^[0-9A-F]{64}$') { throw '讀不到 www.gyan.dev 公布的檔案指紋（SHA-256），沒有下載。請稍後再試一次。' }
+                $got = $false
+                foreach ($src in (Get-FfmpegSources)) {
+                    Write-Host "從 $($src.Name) 下載中（約 115 MB；下面每幾秒會顯示進度）…"
+                    try {
+                        Save-Download $src.Url $zip
+                        if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected) { Remove-Item -LiteralPath $zip -Force; throw '下載的檔案和官方公布的 SHA-256 不符，沒有使用。' }
+                        $got = $true; break
+                    } catch { Write-Host "  $($src.Name) 沒有成功：$($_.Exception.Message)" }
+                }
+                if (-not $got) { throw '每個下載來源都沒有成功。請確認這台電腦連得上網路，稍後再按一次「自動安裝缺少的元件」。' }
                 Add-Type -AssemblyName System.IO.Compression.FileSystem
                 $z = [IO.Compression.ZipFile]::OpenRead($zip)
                 try {
