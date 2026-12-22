@@ -98,6 +98,9 @@ namespace AttachmentTool
         string updateAvailable = "";
         bool updatePrompted, updatePromptPending;    // 「已經是最新版」 or 「已取消」 from update_program.ps1
         Process siteProc;
+        // 「逐日寫入上傳清單」 (make_list.ps1): Cooper's upload list for the days that have none, one per day.
+        readonly Button listButton = new Button();
+        Process listProc;
         readonly Button perioButton = new Button();
         readonly Button installButton = new Button();
         bool autoFixable;
@@ -193,6 +196,10 @@ namespace AttachmentTool
             toPicker.Format = DateTimePickerFormat.Custom; toPicker.CustomFormat = "yyyy/MM/dd"; toPicker.Width = 130; toPicker.Location = new Point(278, 50);
             toPicker.MaxDate = yesterday; toPicker.Value = yesterday;
             Label l3 = new Label(); l3.Text = "今天的就診要等明天再處理"; l3.AutoSize = true; l3.ForeColor = Muted; l3.Location = new Point(420, 54);
+            listButton.Text = "逐日寫入上傳清單"; listButton.Size = new Size(164, 34); listButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            listButton.Location = new Point(780 - 164 - 18, 12);
+            StyleButton(listButton, Color.White, Blue, Blue);
+            listButton.Click += delegate { OpenMakeList(); };
             practiceBox.Text = "練習模式：整個流程照走，但不會真的寫入 Cooper"; practiceBox.AutoSize = true; practiceBox.ForeColor = Ink; practiceBox.Location = new Point(20, 84);
             startButton.Text = "開始找片，開啟審核頁面"; startButton.Size = new Size(236, 42); startButton.Location = new Point(18, 114);
             StyleButton(startButton, Blue, Color.White, Color.Empty);
@@ -207,7 +214,7 @@ namespace AttachmentTool
             modeLabel.Size = new Size(214, 42); modeLabel.Location = new Point(780 - 214 - 18, 114); modeLabel.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             modeLabel.TextAlign = ContentAlignment.MiddleCenter; modeLabel.Font = new Font("Microsoft JhengHei UI", 9.5f, FontStyle.Bold);
             practiceBox.CheckedChanged += delegate { RefreshMode(); };
-            runCard.Controls.AddRange(new Control[] { h1, l1, fromPicker, l2, toPicker, l3, practiceBox, startButton, pageButton, stopButton, modeLabel });
+            runCard.Controls.AddRange(new Control[] { h1, l1, fromPicker, l2, toPicker, l3, practiceBox, startButton, pageButton, stopButton, modeLabel, listButton });
             RefreshMode();
 
             // ---- card 2: the perio form page ----
@@ -736,6 +743,25 @@ namespace AttachmentTool
                 siteProc.Start(); siteButton.Enabled = false;
             }
             catch (Exception ex) { siteProc = null; MessageBox.Show("打不開位置設定：" + ex.Message, "健保附件工具"); }
+        }
+
+        // Its own window; in 練習模式 it works on a copy.
+        void OpenMakeList()
+        {
+            if (listProc != null && !listProc.HasExited) return;
+            string script = Path.Combine(baseDir, "make_list.ps1");
+            if (!File.Exists(script) || !File.Exists(PowerShell32)) { ScriptsPresent(); return; }
+            ProcessStartInfo psi = new ProcessStartInfo();
+            psi.FileName = PowerShell32;
+            psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -STA -File \"" + script + "\"" + (practiceBox.Checked ? " -Practice" : "");
+            psi.WorkingDirectory = baseDir; psi.UseShellExecute = false; psi.CreateNoWindow = true;
+            try
+            {
+                listProc = new Process(); listProc.StartInfo = psi; listProc.EnableRaisingEvents = true;
+                listProc.Exited += delegate { Post(delegate { listButton.Enabled = true; }); };
+                listProc.Start(); listButton.Enabled = false;
+            }
+            catch (Exception ex) { listProc = null; listButton.Enabled = true; MessageBox.Show("打不開逐日寫入上傳清單：" + ex.Message, "健保附件工具"); }
         }
 
         void StartResume()

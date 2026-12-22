@@ -112,7 +112,7 @@ function Get-CooperListNotices {
     $notices = New-Object System.Collections.ArrayList
     foreach ($d in (Get-CooperListStatus -StartDate $StartDate -EndDate $EndDate)) {
         if (-not $d.Generated) {
-            [void]$notices.Add([ordered]@{ level = 'bad'; text = "$($d.Display)：Cooper 還沒有這天的上傳清單（看診 $($d.Visits) 筆）。找得到片也寫不進去，請先在 Cooper 執行「1.資料轉入選取」，日期起、日期止都填這一天，再回來按上傳。" })
+            [void]$notices.Add([ordered]@{ level = 'bad'; text = "$($d.Display)：Cooper 還沒有這天的上傳清單（看診 $($d.Visits) 筆）。找得到片也寫不進去，請先在健保附件工具按「逐日寫入上傳清單」（或在 Cooper 執行「1.資料轉入選取」，日期起、日期止都填這一天），再回來按上傳。" })
         } elseif ($d.MissingNames.Count -gt 0) {
             $shown = ($d.MissingNames | Select-Object -First 8) -join '、'
             if ($d.MissingNames.Count -gt 8) { $shown += '…' }
