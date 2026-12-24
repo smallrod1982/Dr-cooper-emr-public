@@ -37,7 +37,7 @@ if ($useWillMaster) {
     Write-Host "已連上 i-Dixel 的影像資料夾（根尖片與環口片）"
     $filmSource = 'i-Dixel'; $panoSource = $(if ($ixConn.UseRay) { 'i-Dixel／RAY' } else { 'i-Dixel' })
     if ($ixConn.RayError) { Write-Host "[提醒] RAY 環口片還沒查：$($ixConn.RayError)。這次只會找到 i-Dixel 的環口片，需要環口片的就診請另外到 RAY 看。" }
-    elseif ($ixConn.UseRay) { Write-Host "已連線至 RAY 資料庫（環口片）" }
+    elseif ($ixConn.UseRay) { Write-Host "已連上 RAY（環口片）" }
 } else {
     # Periapical/panoramic export now goes straight through Dimaxis's SOLID
     # database via SQL (dimaxis_sql_export.ps1) -- Dimaxis itself no longer

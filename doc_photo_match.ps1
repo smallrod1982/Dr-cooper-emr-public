@@ -136,7 +136,7 @@ Write-Host ("相機資料夾 {0} ~ {1}：{2} 張照片，逐張看是不是記�
 # Say up front how many have never been read: those are the ones that cost a
 # call and a few seconds each (first run over a long span only).
 if ($null -eq $script:PhotoCache) { $null = Get-PhotoCacheCount }
-$unread = @($photos | Where-Object { -not $script:PhotoCache.ContainsKey(('{0}|{1}|{2}' -f $_.FullName.ToLower(), $_.Length, $_.LastWriteTimeUtc.Ticks)) }).Count
+$unread = @($photos | Where-Object { -not $script:PhotoCache.ContainsKey((Get-PhotoCacheKey $_)) }).Count
 $docNoAi = -not (Test-VisionReady)
 if ($unread -gt 0 -and $docNoAi) { Write-Host ("其中 {0} 張還沒辨識過；沒有 AI 的 API key，這些照片認不出是不是記錄表，缺的表請在審核頁面用「自己選檔案」補。" -f $unread) -ForegroundColor Yellow }
 elseif ($unread -gt 0) { Write-Host ("其中 {0} 張還沒辨識過，這次會送去 AI（每張約 5 秒，大約 {1} 分鐘；之後不會再送）。" -f $unread, [Math]::Max(1, [int][Math]::Ceiling($unread * 5.5 / 60))) -ForegroundColor Yellow }

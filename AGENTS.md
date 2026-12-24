@@ -47,7 +47,7 @@ Claude Code 都會讀專案根目錄的 `AGENTS.md`；Claude Code 另外透過 `
 | 根尖片 | Planmeca **Dimaxis**（SOLID 資料庫，ScanX 等掃描器掃進 Dimaxis 的也算） | 要改寫 `dimaxis_sql_export.ps1` 的對應程式 |
 | 環口片 | VATECH **EzDent-i**（PostgreSQL 資料庫 + DICOM 檔） | 要改寫 `ezdent_pano_sql.ps1` 的對應程式 |
 | 根尖片＋環口片（另一種） | HDX WILL **Will-Master**（SQL Server 資料庫 + DICOM 檔，`willmaster_export.ps1`）；用它的診所不需要 Dimaxis、EzDent-i | 只在資料庫主機上驗證過，其他電腦要測試 |
-| 根尖片＋環口片（第三種） | Morita **i-Dixel**（影像分享資料夾，`idixel_export.ps1`）＋ **RAY SMARTDent** 的環口片（本機 PostgreSQL，`ray_pano_export.ps1`）；不需要 Dimaxis、EzDent-i，也不用輸入資料庫密碼 | RAY 只有存放它資料庫的那台電腦查得到，見 README「i-Dixel ＋ RAY」 |
+| 根尖片＋環口片（第三種） | Morita **i-Dixel**（影像分享資料夾，`idixel_export.ps1`）＋ **RAY SMARTDent** 的環口片（本機 PostgreSQL，`ray_pano_export.ps1`）；不需要 Dimaxis、EzDent-i，也不用輸入資料庫密碼 | RAY 的資料庫只有本機連得上；其他電腦要另外設定分享，見 README「i-Dixel ＋ RAY」 |
 | 口內照片 | 相機照片自動存到某個網路資料夾，檔名是 `yyyyMMdd_HHmmss.jpg` | 檔名格式不同要改 `nas_photo_scan.ps1` 的 `ConvertFrom-CameraFileName` |
 | 照片辨識 | Claude／OpenAI／Gemini／DeepSeek 其中一家的看圖 API | 在審核頁面的「設定」選 |
 | 健保證明規則 | `nhi_rules.ps1`（這間原始診所的慣例） | **每間診所都要跟醫師逐條確認** |
@@ -158,7 +158,8 @@ net view \\192.168.1.200                      # 看有哪些分享資料夾
   其他電腦之前問好、設好。** 沒設的話每台電腦各存各的：牙周填表在這台填的那台看
   不到，同一張照片每台各辨識（付費）一次。不要因為中途在處理別的問題就跳過
   （2026-12-10 第二間診所安裝時就是這樣漏掉，被使用者問「為何沒有詢問」）。
-- **其他電腦不用再請 AI 從頭設定一次。** 第一台設定並試跑通過後，把整個程式資料夾
+- **其他電腦不用再請 AI 從頭設定一次。** 第一台設定並試跑通過後，用
+  make_clinic_package.ps1 做安裝包（位置和 AI 設定、驅動都在裡面），或把整個程式資料夾
   複製過去（README「換電腦使用」）：
   - 不要帶 `.git`（有它「更新程式」會拒絕更新）、`xray_staging`、`cooper_backup`、
     `update_backup`（病患資料和備份）。`attachment_settings.json` 可以一起帶（相機

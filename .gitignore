@@ -56,3 +56,7 @@ cooper_compat_pending.json
 
 # X 光 finding 還沒填的清單 (xray_finding_check.ps1) -- patient names.
 finding_reports/
+
+# Packages for this clinic's other PCs (make_clinic_package.ps1): they name its servers.
+安裝包/
+clinic_settings.json

@@ -148,11 +148,21 @@ function Get-PhotoCacheCount {
     }
     return $script:PhotoCache.Count
 }
+# The record a photo is remembered under. The same photo reached another way
+# (Z:\... on one PC, \\server\share\... on another, 2026-12-25) has the same
+# folder, name, size and time: its record is used, so it is not paid for twice.
+function Get-PhotoCacheKey($File) {
+    $key = '{0}|{1}|{2}' -f $File.FullName.ToLower(), $File.Length, $File.LastWriteTimeUtc.Ticks
+    if ($script:PhotoCache.ContainsKey($key)) { return $key }
+    $tail = ('\{0}\{1}|{2}|{3}' -f $File.Directory.Name, $File.Name, $File.Length, $File.LastWriteTimeUtc.Ticks).ToLower()
+    foreach ($k in $script:PhotoCache.Keys) { if ($k.EndsWith($tail, [StringComparison]::Ordinal)) { return $k } }
+    return $key
+}
 function Get-PhotoPatientIdentityCached {
     param([Parameter(Mandatory)][string]$ImagePath, [switch]$Fresh)
     $null = Get-PhotoCacheCount
     $f = Get-Item -LiteralPath $ImagePath
-    $key = '{0}|{1}|{2}' -f $f.FullName.ToLower(), $f.Length, $f.LastWriteTimeUtc.Ticks
+    $key = Get-PhotoCacheKey $f
     if (-not $Fresh -and $script:PhotoCache.ContainsKey($key)) {
         $script:PhotoCacheHits++
         $c = $script:PhotoCache[$key]

@@ -173,7 +173,7 @@ $xraySystems = @{
             $lines = @($(if ($ok) { "i-Dixel 影像資料夾：$root（讀得到）。" } else { "i-Dixel 影像資料夾連不到，或不是 i-Dixel 的影像：$root" }))
             if ($ok -and $state.idixelPhotoPath -eq 'auto') { $filesVal.Text = "自動：$root" }
             if ($script:Site.RayPano -ne 'none') {
-                try { $rs = Get-RayStatus; $lines += "RAY 資料庫連得上（環口片 $($rs.Count) 張$(if (-not $rs.FileFound) { '，但找不到最新一張的影像檔' })）。"; $ok = $ok -and $rs.FileFound }
+                try { $rs = Get-RayStatus; $lines += "RAY 連得上（環口片 $($rs.Count) 張$(if (-not $rs.FileFound) { '，但找不到最新一張的影像檔' })）。"; $ok = $ok -and $rs.FileFound }
                 catch { $lines += "RAY：$($_.Exception.Message)"; $ok = $false }
             }
             @{ Lines = $lines; Ok = $ok }

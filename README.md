@@ -224,7 +224,16 @@ Invoke-WebRequest https://raw.githubusercontent.com/smallrod1982/Dr-cooper-emr-p
 的「其他電腦用的唯讀帳號」）。其他電腦照下面複製資料夾就好，不用每台重新設定；
 但驅動要每台各裝一次，資料庫密碼和 API key 要每台各輸入一次（不會跟著資料夾走）。
 
-**最簡單的做法（2026-11-28 起）**：把資料夾複製過去（`tools` 資料夾要一起帶，
+**同一間診所的其他電腦：做安裝包（2026-12-25）**：在設定好的這台執行
+`powershell -ExecutionPolicy Bypass -File .\make_clinic_package.ps1`，
+會在 `安裝包\` 產生 `健保附件工具-本院-<日期>.zip`。到另一台解壓縮到硬碟，點兩下
+`安裝健保附件工具.cmd`（可以重複執行，已經有的設定不會動）。
+- 裡面有程式、位置設定、AI 設定、寫入酷博士要的 VFP 驅動。磁碟代號（`Z:\`）會換成網路
+  位置（`\\主機\分享\`）；酷博士的資料夾仍然由每台自己找。
+- 沒有密碼、API key、病患資料；「自動上傳」和「finding 寫入酷博士」每台要自己開。
+- 裡面有診所的主機名稱，不要給別間診所，也不要放上網。
+
+**複製資料夾的做法（2026-11-28 起）**：把資料夾複製過去（`tools` 資料夾要一起帶，
 病患資料夾 `xray_staging`、`cooper_backup` 不用帶；有 `.git` 資料夾的話也不要帶，
 有它「更新程式」會當成開發用的資料夾而拒絕更新），點兩下 `健保附件工具.exe`。
 它**每次打開都會自動檢查這台電腦**；缺東西時狀態欄會出現橘色的「**自動安裝缺少
@@ -2186,15 +2195,17 @@ Cooper 原本那筆 **390 bytes 裡 0 個 byte 不同**；縮圖尺寸相同
 C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe -ExecutionPolicy Bypass -Command ". .\cooper_db_attach.ps1; Add-CooperAttachment -PatientId '<9碼病歷編號>' -VisitNo <次數> -SourceFile '<圖檔路徑>' -ForCode '<代碼>' -WhatIf"
 ```
 
-## i-Dixel ＋ RAY（2026-12-24，只在存放 RAY 資料庫的那台電腦上驗證過）
+## i-Dixel ＋ RAY（2026-12-24；其他電腦的做法只模擬過）
 
 給根尖片在 Morita i-Dixel、環口片分在 i-Dixel 和 RAY 兩台機器的診所。資料怎麼存、
 怎麼對應病患，寫在 `idixel_export.ps1` 和 `ray_pano_export.ps1` 開頭。要知道的事：
 
 - **不用輸入密碼。** i-Dixel 直接讀影像分享資料夾；RAY 由 PostgreSQL 自己的
   `psql.exe` 讀這個 Windows 帳號的 `pgpass.conf`，程式不碰密碼，連線是唯讀的。
-- **其他電腦查不到 RAY**（資料庫只接受本機連線）。這時 i-Dixel 的片子照樣找，需要
-  環口片的就診會註明「RAY 環口片還沒查」。
+- **其他電腦查 RAY（2026-12-25）：** RAY 的資料庫只接受本機連線，所以其他電腦改讀 RAY 那台
+  每 5 分鐘寫一次的清單（`site.rayIndexPath`）和唯讀分享的影像（`site.rayImagePath`），由
+  RapidCT viewer 的 `setup_ray_share.ps1` 建立。兩邊算出的片名一樣，不會重複附圖。清單讀不到、
+  不完整或超過 30 分鐘沒更新時會寫在備註，不會當成沒拍過；i-Dixel 的片子照樣找。
 - **左右方向：** 約 2% 的根尖片拍完後在 i-Dixel 裡翻轉過，但原始檔沒有跟著改，直接
   匯出會左右相反。程式會跟 i-Dixel 的縮圖比對後轉正，並標示「請對照 TROPHY 確認左右」。
 - **沒有牙位、沒有片套。** 同一天 14 張以上的根尖片當作全口片套，一定要人工確認。

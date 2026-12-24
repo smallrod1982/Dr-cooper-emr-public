@@ -41,6 +41,9 @@
 #   rayPano         "auto" (default) = look for panoramics in RAY too, and say so
 #                   on the visit when RAY cannot be reached; "none" = a clinic
 #                   without a RAY machine.
+#   rayIndexPath    for a PC other than the one with RAY's database: the shared folder with
+#   rayImagePath    RAY's list (ray_index.txt), and RAY's shared image folder (DICOMImage).
+#                   Empty (default) = ask the database on this PC. See ray_pano_export.ps1.
 #   olderFilms      "none" (default) = the rules as nhi_rules.ps1 has them;
 #                   "auto" = also look for films from before the visit: a panoramic
 #                   for 91018C, an earlier panoramic for 91021C-91023C, earlier
@@ -75,6 +78,8 @@ $script:SiteDefaults = [ordered]@{
     idixelHost     = 'auto'
     idixelPhotoPath = 'auto'
     rayPano        = 'auto'
+    rayIndexPath   = ''
+    rayImagePath   = ''
     olderFilms     = 'none'
     # In the program folder unless a shared folder is chosen in 位置設定 (the clinic, 2026-11-30).
     photoCachePath = 'local'
@@ -601,6 +606,8 @@ function Get-SiteConfig {
         IDixelHostHow  = $ixHow
         IDixelPhotoRoot = $ixRoot   # '' when neither set nor found
         RayPano        = $(if (([string]$cfg.rayPano).Trim() -eq 'none') { 'none' } else { 'auto' })
+        RayIndexPath   = ([string]$cfg.rayIndexPath).Trim().TrimEnd('\')    # '' = RAY's database is on this PC
+        RayImagePath   = ([string]$cfg.rayImagePath).Trim().TrimEnd('\')
         OlderFilms     = (([string]$cfg.olderFilms).Trim() -eq 'auto')
         WillMasterServer = $wmServer    # '' when neither set nor found
         WillMasterServerHow = $wmHow

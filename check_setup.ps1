@@ -69,8 +69,8 @@ function Get-SetupReport {
         & $add 'i-Dixel 影像資料夾（根尖片、環口片）' $ixOk $(if ($ixOk) { "$ixRoot（$($site.IDixelHostHow)）" } elseif ($ixRoot) { "$ixRoot 連不到，或裡面不是 i-Dixel 的影像" } else { '這台電腦找不到 i-Dixel 的資料來源設定' }) '確認存片的那台電腦有開機、網路通；第一次使用時，先在檔案總管開一次這個網路資料夾並記住帳密。位置不對時到「位置設定」按「選影像資料夾…」。'
         if ($site.RayPano -ne 'none') {
             $rayOk = $false
-            try { $rs = Get-RayStatus; $rayOk = $rs.FileFound; $rayMsg = "連得上（環口片 $($rs.Count) 張）$(if (-not $rayOk) { '，但找不到最新一張的影像檔' })" } catch { $rayMsg = [string]$_.Exception.Message }
-            & $add 'RAY 資料庫連線（環口片）' $rayOk $rayMsg 'RAY 的環口片只能在存放 RAY 資料庫的那台電腦上查。在那台電腦上連不到時，確認 RAY 的程式有開、PostgreSQL 服務有啟動。連不上時找片照常跑，但只會有 i-Dixel 的環口片，需要環口片的就診會註明「RAY 環口片還沒查」。'
+            try { $rs = Get-RayStatus; $rayOk = $rs.FileFound; $rayMsg = "連得上（環口片 $($rs.Count) 張）$(if (-not $rayOk) { '，但找不到最新一張的影像檔' })$($w = Get-RayListWarning; if ($w) { "；$w" })" } catch { $rayMsg = [string]$_.Exception.Message }
+            & $add 'RAY 連線（環口片）' $rayOk $rayMsg '不是存放 RAY 的那台電腦：確認 RAY 那台電腦有開機並登入、已經執行過 setup_ray_share.ps1，再在檔案總管開一次它的分享資料夾並記住帳密。是存放 RAY 的那台電腦，確認 RAY 的程式有開、PostgreSQL 服務有啟動。連不上時找片照常跑，但只會有 i-Dixel 的環口片，需要環口片的就診會註明「RAY 環口片還沒查」。'
         }
     }
     if (-not $wm -and -not $ix) {

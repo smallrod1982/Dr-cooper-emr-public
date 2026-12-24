@@ -99,7 +99,7 @@ function Connect-IDixelFilms {
     if (-not $root) { throw '這台電腦找不到 i-Dixel 的影像資料夾（沒有 i-Dixel 的資料來源設定）。請在「位置設定」填影像主機，或按「選影像資料夾…」選。' }
     if (-not [IO.Directory]::Exists($root)) { throw "連不到 i-Dixel 的影像資料夾（$root）。請確認存片的那台電腦有開機、網路通；第一次使用時，先在檔案總管開一次這個位置並記住帳密。" }
     $conn = [pscustomobject]@{ Root = $root; UseRay = ($script:Site.RayPano -ne 'none'); RayError = ''; RayFailedAt = [datetime]::MinValue; Notes = (New-Object System.Collections.Generic.List[string]) }
-    if ($conn.UseRay) { try { [void]@(Invoke-RayQuery -Sql 'SELECT 1 AS ok') } catch { $conn.RayError = [string]$_.Exception.Message; $conn.RayFailedAt = Get-Date } }
+    if ($conn.UseRay) { try { Test-RaySource } catch { $conn.RayError = [string]$_.Exception.Message; $conn.RayFailedAt = Get-Date } }
     return $conn
 }
 
@@ -156,7 +156,10 @@ function Get-IDixelFilms {
         # panoramics are in RAY. A failed connection is tried again after a minute.
         if ($Conn.RayError -and ((Get-Date) - $Conn.RayFailedAt).TotalSeconds -ge 60) { $Conn.RayError = '' }
         if (-not $Conn.RayError) {
-            try { foreach ($r in @(Get-RayPanoFilms -PatientID $id -DateYmd $DateYmd)) { $films.Add($r) } }
+            try {
+                foreach ($r in @(Get-RayPanoFilms -PatientID $id -DateYmd $DateYmd)) { $films.Add($r) }
+                $old = Get-RayListWarning; if ($old) { Add-IDixelNote $Conn "⚠ $old" }
+            }
             catch {
                 $msg = [string]$_.Exception.Message
                 if ($msg -like '*不只一位病患*') { Add-IDixelNote $Conn "⚠ RAY 環口片沒有列出：$msg" } else { $Conn.RayError = $msg; $Conn.RayFailedAt = Get-Date }
