@@ -21,6 +21,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\vision_providers.ps1"
 . "$PSScriptRoot\ezdent_pano_sql.ps1"    # Connect-EzDentPanoDb, for the real connection test
 . "$PSScriptRoot\willmaster_export.ps1"  # Connect-WillMasterDb, the same for a clinic on Will-Master
+. "$PSScriptRoot\idixel_export.ps1"      # Connect-IDixelFilms, Get-RayStatus, for a clinic on i-Dixel (and RAY)
 
 function Get-SetupReport {
     $rows = New-Object System.Collections.ArrayList
@@ -40,9 +41,10 @@ function Get-SetupReport {
     else { & $add '相機照片資料夾' (@($cams | Where-Object { -not $_.Ok }).Count -eq 0) (($cams | ForEach-Object { "$($_.Path)$(if ($_.Ok) { '' } else { '（連不到）' })" }) -join '；') '在檔案總管開一次這個網路資料夾並記住帳密；位置不對時到「位置設定」修改。' }
 
     # Which imaging software the films come from (site_config.ps1 xraySystem): the
-    # items below are Will-Master's, or Dimaxis's and EzDent-i's -- not both.
+    # items below are Will-Master's, or i-Dixel's and RAY's, or Dimaxis's and EzDent-i's.
     $wm = $site.XraySystem -eq 'willmaster'
-    & $add 'X 光片軟體' $true $(if ($wm) { 'Will-Master（HDX WILL）：根尖片和環口片都從它的資料庫找' } else { 'Dimaxis（根尖片）＋ EzDent-i（環口片）' }) ''
+    $ix = $site.XraySystem -eq 'idixel'
+    & $add 'X 光片軟體' $true $(if ($ix) { "i-Dixel（TROPHY）：根尖片和環口片$(if ($site.RayPano -ne 'none') { '；加上 RAY（RayBridge）的環口片' })" } elseif ($wm) { 'Will-Master（HDX WILL）：根尖片和環口片都從它的資料庫找' } else { 'Dimaxis（根尖片）＋ EzDent-i（環口片）' }) ''
     if ($wm) {
         $wmConn = $null; $wmMsg = ''
         if (-not $site.WillMasterServer) { $wmMsg = '這台電腦找不到 Will-Master 的資料庫（沒有 HDXWILL 這個 SQL Server，也找不到 Will-Master 的設定檔）' }
@@ -61,7 +63,17 @@ function Get-SetupReport {
             $wmConn.Close()
         }
     }
-    if (-not $wm) {
+    if ($ix) {
+        $ixOk = $false
+        try { $ixRoot = [string]$site.IDixelPhotoRoot; $ixOk = [bool]$ixRoot -and (Test-IDixelPhotoFolder $ixRoot) } catch {}
+        & $add 'i-Dixel 影像資料夾（根尖片、環口片）' $ixOk $(if ($ixOk) { "$ixRoot（$($site.IDixelHostHow)）" } elseif ($ixRoot) { "$ixRoot 連不到，或裡面不是 i-Dixel 的影像" } else { '這台電腦找不到 i-Dixel 的資料來源設定' }) '確認存片的那台電腦有開機、網路通；第一次使用時，先在檔案總管開一次這個網路資料夾並記住帳密。位置不對時到「位置設定」按「選影像資料夾…」。'
+        if ($site.RayPano -ne 'none') {
+            $rayOk = $false
+            try { $rs = Get-RayStatus; $rayOk = $rs.FileFound; $rayMsg = "連得上（環口片 $($rs.Count) 張）$(if (-not $rayOk) { '，但找不到最新一張的影像檔' })" } catch { $rayMsg = [string]$_.Exception.Message }
+            & $add 'RAY 資料庫連線（環口片）' $rayOk $rayMsg 'RAY 的環口片只能在存放 RAY 資料庫的那台電腦上查。在那台電腦上連不到時，確認 RAY 的程式有開、PostgreSQL 服務有啟動。連不上時找片照常跑，但只會有 i-Dixel 的環口片，需要環口片的就診會註明「RAY 環口片還沒查」。'
+        }
+    }
+    if (-not $wm -and -not $ix) {
     $dsn = $null
     if ($site.DimaxisDsn) {
         try { $dsn = Get-OdbcDsn -Name $site.DimaxisDsn -Platform '32-bit' -ErrorAction Stop } catch {}
@@ -114,7 +126,7 @@ function Get-SetupReport {
         $ezAuth = $ezMsg -match 'password|authentication|密碼'
         & $add 'EzDent-i 資料庫連線（環口片）' $ezOk $ezMsg "$(if ($ezAuth) { '帳號或密碼不對：按「自動安裝缺少的元件」重新輸入（帳號通常是 postgres）。' } else { "確認資料庫主機 $($site.EzDentHost) 有開機、網路通；主機的 PostgreSQL 也要允許這台電腦連線。" })連不上時找片照常跑，但不會找環口片。" $(if ($ezAuth) { 'ezdentpwfix' })
     }
-    }    # not Will-Master
+    }    # not Will-Master, not i-Dixel
 
     # Installed = registered (32-bit view, since this runs 32-bit). Opening Cooper's
     # tables is the real test, but needs the Cooper folder: without it, an

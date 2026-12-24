@@ -29,8 +29,23 @@
 #   xraySystem      which imaging software holds the clinic's films:
 #                   "dimaxis"    = Dimaxis (periapicals) + EzDent-i (panoramics)
 #                   "willmaster" = HDX WILL Will-Master (both; willmaster_export.ps1)
+#                   "idixel"     = Morita i-Dixel (periapicals and panoramics) + RAY
+#                                  (panoramics; idixel_export.ps1, ray_pano_export.ps1)
 #                   "auto" (default) = "willmaster" when this PC has no Dimaxis
-#                   data source but does have Will-Master, else "dimaxis".
+#                   data source but does have Will-Master, "idixel" when it has
+#                   neither but does have i-Dixel, else "dimaxis".
+#   idixelHost      the PC with i-Dixel's images. "auto" = the server of i-Dixel's
+#                   own data source on this PC.
+#   idixelPhotoPath i-Dixel's image folder (the one with a folder per 病歷編號).
+#                   "auto" = \\<idixelHost>\user_net.3dxdb\Photo.
+#   rayPano         "auto" (default) = look for panoramics in RAY too, and say so
+#                   on the visit when RAY cannot be reached; "none" = a clinic
+#                   without a RAY machine.
+#   olderFilms      "none" (default) = the rules as nhi_rules.ps1 has them;
+#                   "auto" = also look for films from before the visit: a panoramic
+#                   for 91018C, an earlier panoramic for 91021C-91023C, earlier
+#                   periapicals (pre-op) for root canals. A clinic's own habit, so
+#                   it has to be turned on. The last two need xraySystem "idixel".
 #   willMasterServer  Will-Master's SQL Server, e.g. "SERVERPC\HDXWILL". "auto" =
 #                   this PC's own HDXWILL instance, else the server named in
 #                   Will-Master's WillMaster.ini on this PC.
@@ -57,6 +72,10 @@ $script:SiteDefaults = [ordered]@{
     xraySystem     = 'auto'
     willMasterServer = 'auto'
     willMasterFilesPath = 'auto'
+    idixelHost     = 'auto'
+    idixelPhotoPath = 'auto'
+    rayPano        = 'auto'
+    olderFilms     = 'none'
     # In the program folder unless a shared folder is chosen in 位置設定 (the clinic, 2026-11-30).
     photoCachePath = 'local'
     perioFormsPath = 'local'
@@ -98,6 +117,21 @@ function Find-WillMasterServer {
             }
         }
     }
+}
+
+# The PC that holds i-Dixel's database and images: the server in i-Dixel's own
+# data source on this PC (the one whose database is user_net). '' when there is none.
+function Find-IDixelHost {
+    foreach ($k in 'HKLM:\SOFTWARE\WOW6432Node\ODBC\ODBC.INI', 'HKLM:\SOFTWARE\ODBC\ODBC.INI', 'HKCU:\Software\ODBC\ODBC.INI') {
+        if (-not (Test-Path $k)) { continue }
+        foreach ($s in (Get-ChildItem $k -ErrorAction SilentlyContinue)) {
+            if ([string]$s.GetValue('Database') -ne 'user_net') { continue }
+            $h = (([string]$s.GetValue('Server')) -split '[\\,]')[0].Trim()
+            if ($h -in '.', '(local)', 'localhost', '127.0.0.1') { $h = $env:COMPUTERNAME }
+            if ($h -match '^[\w.\-]+$') { return $h }
+        }
+    }
+    return ''
 }
 
 # ---- finding Cooper and EzDent-i on this PC (2026-11-30) ----
@@ -323,6 +357,21 @@ function Test-WillMasterFilesFolder([string]$Path) {
     return $false
 }
 
+# Is this i-Dixel's image folder: a folder per patient (10 digits), and in it a
+# folder per visit (yyyyMMdd_nn). Only the first few folders are looked at.
+function Test-IDixelPhotoFolder([string]$Path) {
+    if (-not $Path) { return $false }
+    $seen = 0
+    try {
+        foreach ($k in [IO.Directory]::EnumerateDirectories($Path)) {
+            if (++$seen -gt 40) { break }
+            if ([IO.Path]::GetFileName($k) -notmatch '^\d{10}$') { continue }
+            foreach ($d in [IO.Directory]::EnumerateDirectories($k)) { if ([IO.Path]::GetFileName($d) -match '^(19|20)\d{6}_\d+$') { return $true }; break }
+        }
+    } catch {}
+    return $false
+}
+
 # From a folder a person picked in 位置設定 with the one "choose the image
 # folder" button (2026-12-10, the clinic asked for a button that is not tied to
 # one imaging software): which software's image folder it is, and the folder
@@ -335,6 +384,8 @@ function Test-WillMasterFilesFolder([string]$Path) {
 # way, so there is no reading them without that script. Quick checks first:
 # the first kind that recognises the folder wins.
 $script:XrayImageFolderKinds = @(
+    @{ System = 'idixel'; Name = 'i-Dixel'
+       Find = { param($p) foreach ($c in "$p\Photo", $p, "$p\user_net.3dxdb\Photo") { if ((Split-Path $c -Leaf) -eq 'Photo' -and (Test-IDixelPhotoFolder $c)) { return $c } } } }
     @{ System = 'willmaster'; Name = 'Will-Master'
        Find = { param($p) foreach ($c in $p, "$p\DICOM") { if (Test-WillMasterFilesFolder $c) { return $c } } } }
     @{ System = 'dimaxis'; Name = 'EzDent-i'
@@ -492,7 +543,12 @@ function Get-SiteConfig {
     }
     $dimaxisDsn = $(if ([string]$cfg.dimaxisDsn -in '', 'auto') { Find-DimaxisDsn } else { [string]$cfg.dimaxisDsn })    # '' = none found
     $xraySystem = ([string]$cfg.xraySystem).Trim().ToLower()
-    if ($xraySystem -notin 'dimaxis', 'willmaster') { $xraySystem = $(if (-not $dimaxisDsn -and $wmServer) { 'willmaster' } else { 'dimaxis' }) }
+    # i-Dixel's image PC and folder: the settings, else from i-Dixel's data source on this PC.
+    $ixHost = ([string]$cfg.idixelHost).Trim(); $ixHow = '在 attachment_settings.json 指定'
+    if (-not $ixHost -or $ixHost -eq 'auto') { $ixHost = Find-IDixelHost; $ixHow = $(if ($ixHost) { '從這台電腦 i-Dixel 的資料來源找到' } else { '' }) }
+    $ixRoot = ([string]$cfg.idixelPhotoPath).Trim().TrimEnd('\')
+    if (-not $ixRoot -or $ixRoot -eq 'auto') { $ixRoot = $(if ($ixHost) { "\\$ixHost\user_net.3dxdb\Photo" } else { '' }) }
+    if ($xraySystem -notin 'dimaxis', 'willmaster', 'idixel') { $xraySystem = $(if ($dimaxisDsn) { 'dimaxis' } elseif ($wmServer) { 'willmaster' } elseif ($ixRoot) { 'idixel' } else { 'dimaxis' }) }
     $localCache = "$PSScriptRoot\photo_cache.json"
     $cachePath = [string]$cfg.photoCachePath
     if (-not $cachePath -or $cachePath -eq 'local') { $cachePath = $localCache }
@@ -540,7 +596,12 @@ function Get-SiteConfig {
         CooperProblem  = [string]$cooper.Problem
         CameraFolders  = [string[]]@($cfg.cameraFolders)
         DimaxisDsn     = $dimaxisDsn    # '' = none found
-        XraySystem     = $xraySystem    # 'dimaxis' (Dimaxis + EzDent-i) or 'willmaster'
+        XraySystem     = $xraySystem    # 'dimaxis' (Dimaxis + EzDent-i), 'willmaster' or 'idixel' (i-Dixel + RAY)
+        IDixelHost     = $ixHost    # '' when neither set nor found
+        IDixelHostHow  = $ixHow
+        IDixelPhotoRoot = $ixRoot   # '' when neither set nor found
+        RayPano        = $(if (([string]$cfg.rayPano).Trim() -eq 'none') { 'none' } else { 'auto' })
+        OlderFilms     = (([string]$cfg.olderFilms).Trim() -eq 'auto')
         WillMasterServer = $wmServer    # '' when neither set nor found
         WillMasterServerHow = $wmHow
         WillMasterFilesSetting = ([string]$cfg.willMasterFilesPath).Trim().TrimEnd('\')    # 'auto' or a folder; see Get-WillMasterStorageRoot

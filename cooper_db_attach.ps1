@@ -11,7 +11,8 @@
 #      FILE_DATE (file's modified time, ROC date, 2-second DOS rounding),
 #      O_IKEY = the visit's own E_rc11.O_IKEY (a foreign key, NOT a running
 #      number), FDI = 牙位 of the highlighted treatment line, everything else
-#      blank.
+#      blank -- except that some Cooper versions fill in PIC_TYPE, 建檔日期 and
+#      操作電腦 at once (cooper_compat.ps1 Get-CooperRowStyle).
 # E_rc11 is never written here: Cooper itself leaves its counters untouched
 # for these rows, and the E_rc13 row is what the attachment list shows.
 #
@@ -285,6 +286,8 @@ function Add-CooperAttachment {
         [string]$ForTooth = '',
         [string]$ReadRoot = $script:CooperDataRoot,
         [string]$WriteRoot = $script:CooperDataRoot,
+        # Only for the replay test: the style (and time, computer) of the row it writes again.
+        $RowStyle,
         [switch]$WhatIf
     )
     Assert-CooperDbAttach32Bit
@@ -332,6 +335,13 @@ function Add-CooperAttachment {
         FILE_PATH = $filePathField; FILE_SIZE = [int]$src.Length; FILE_DATE = (Format-CooperFileDate $src.LastWriteTime)
         O_IKEY = $visit.OIKey; 建檔日期 = ''; 異動日期 = ''; 操作電腦 = ''
     }
+    if (-not $RowStyle) { $RowStyle = Get-CooperRowStyle }
+    if ($RowStyle.Style -eq 'stamped') {
+        $record.PIC_TYPE = $RowStyle.PicType
+        $record.建檔日期 = $(if ($RowStyle.Created) { $RowStyle.Created } else { Get-Date -Format 'yyyyMMddHHmmss' })
+        $record.操作電腦 = $(if ($RowStyle.Computer) { $RowStyle.Computer } else { "$env:COMPUTERNAME # $env:USERNAME" })
+        if ($big5.GetByteCount($record.操作電腦) -gt 30) { throw "電腦名稱加使用者名稱太長（超過 E_rc13 操作電腦欄位 30 bytes），沒有寫入。" }
+    }
     if ($WhatIf) {
         return [pscustomobject]@{ Written = $false; Name = $visit.Name; DestFile = $destFile; Preview = $destPreview; Record = $record; Backup = $null }
     }
@@ -375,6 +385,16 @@ function Add-CooperAttachment {
     # Record which rows are this tool's, so the replay test never uses one as its "Cooper-written" reference.
     if ($WriteRoot -eq $script:CooperDataRoot) { Add-CooperAttachLog -PatientId $visit.PatientId -VisitNo $visit.VisitNo -FileName $nameUpper }
     return [pscustomobject]@{ Written = $true; Name = $visit.Name; DestFile = $destFile; Preview = $destPreview; Record = $record; Backup = $backup }
+}
+
+# Which of these visits ("病歷編號|就診次數") have been sent to the NHI: their images
+# must not be taken back. Where Cooper leaves PIC_TYPE blank until then, a filled
+# PIC_TYPE says so by itself; where it is filled in at once, E_rc11.已上傳 does.
+function Get-CooperSentVisits([string[]]$VisitKeys) {
+    $sent = [System.Collections.Generic.HashSet[string]]::new()
+    $keys = [System.Collections.Generic.HashSet[string]]::new([string[]]@($VisitKeys | Where-Object { $_ }))
+    if ($keys.Count) { foreach ($r in [FastDbf]::Scan((Join-Path $script:CooperDataRoot 'E_rc11.DBF'), [string[]]@('病歷編號', '就診次數', '已上傳'), $null, $null, $null, [string[]]@('病歷編號', '就診次數'), $keys)) { if ($r[2].Trim() -eq 'Y') { [void]$sent.Add("$($r[0].Trim())|$([int]$r[1])") } } }
+    return ,$sent
 }
 
 # Takes back one attachment: marks its E_rc13 row deleted (the same soft delete

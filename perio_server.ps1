@@ -31,6 +31,7 @@ try {
     . "$PSScriptRoot\perio_data.ps1"
     . "$PSScriptRoot\ezdent_pano_sql.ps1"
     . "$PSScriptRoot\willmaster_export.ps1"
+    . "$PSScriptRoot\idixel_export.ps1"
     . "$PSScriptRoot\perio_ai.ps1"
 } catch { Write-Host "執行中斷：$($_.Exception.Message)"; exit 1 }
 if ($StorePath) { $script:Site.PerioFormsPath = $StorePath; $script:Site.PerioFormsFallback = $false }
@@ -142,22 +143,32 @@ function Get-SavedAt([string]$Key) { $s = Get-RecordStatus $Key; if ($s) { [stri
 # look is found next time the server starts); the converted file is reused
 # (Export-VisitPanoSql skips films it already converted). A failed connection
 # is retried after a minute rather than given up on for the day.
-$script:PanoByKey = @{}; $script:EzFailedAt = [datetime]::MinValue
+$script:PanoProblem = ""; $script:PanoByKey = @{}; $script:EzFailedAt = [datetime]::MinValue
 # The pano comes from EzDent-i, or from Will-Master at a clinic whose films are
 # all in it (site_config.ps1 xraySystem, 2026-12-10); $script:EzConn is whichever.
 $panoFromWillMaster = $script:Site.XraySystem -eq 'willmaster'
-$panoSource = $(if ($panoFromWillMaster) { 'Will-Master' } else { 'EzDent-i' })
+# ... or from i-Dixel and RAY together (2026-12-24).
+$panoFromIDixel = $script:Site.XraySystem -eq 'idixel'
+$panoSource = $(if ($panoFromWillMaster) { 'Will-Master' } elseif ($panoFromIDixel) { 'i-Dixel' } else { 'EzDent-i' })
 function Get-CoursePano($c) {
     if ($script:PanoByKey.ContainsKey($c.Key) -and [IO.File]::Exists($script:PanoByKey[$c.Key])) { return $script:PanoByKey[$c.Key] }
     $d = ConvertFrom-PerioRocDate $c.StartRoc
     for ($try = 1; $try -le 2; $try++) {
         if (-not $script:EzConn) {
             if (((Get-Date) - $script:EzFailedAt).TotalSeconds -lt 60) { throw $script:EzError }
-            try { $script:EzConn = $(if ($panoFromWillMaster) { Connect-WillMasterDb } else { Connect-EzDentPanoDb }) } catch { $script:EzFailedAt = Get-Date; $script:EzError = "連不到 $panoSource 的資料庫（一分鐘後可再試）：$($_.Exception.Message)"; throw $script:EzError }
+            try { $script:EzConn = $(if ($panoFromWillMaster) { Connect-WillMasterDb } elseif ($panoFromIDixel) { Connect-IDixelFilms } else { Connect-EzDentPanoDb }) } catch { $script:EzFailedAt = Get-Date; $script:EzError = "連不到 $panoSource 的資料庫（一分鐘後可再試）：$($_.Exception.Message)"; throw $script:EzError }
         }
         try {
             if ($panoFromWillMaster) { $files = @(Export-WillMasterVisitPano -Conn $script:EzConn -PatientID $c.Pid -VisitDateYmd $d.ToString('yyyyMMdd') -OutDir $panoDir -NamePrefix $c.Key -AllowOlder) }
+            elseif ($panoFromIDixel) {
+                $files = @(Export-IDixelVisitPano -Conn $script:EzConn -PatientID $c.Pid -VisitDateYmd $d.ToString('yyyyMMdd') -OutDir $panoDir -NamePrefix $c.Key -AllowOlder)
+                # "No pano" is only true when RAY was searched too: otherwise the page says what was not.
+                $ixNotes = @(Receive-IDixelNotes $script:EzConn)
+                foreach ($t in $ixNotes) { Write-Host $t }
+                if ($files.Count -eq 0 -and $ixNotes.Count) { $script:PanoProblem = $ixNotes -join '；' } else { $script:PanoProblem = '' }
+            }
             else { $files = @(Export-VisitPanoSql -Conn $script:EzConn -PatientID $c.Pid -VisitDateYmd $d.ToString('yyyyMMdd') -OutDir $panoDir -NamePrefix $c.Key -AllowOlder) }
+            if ($files.Count -eq 0 -and $script:PanoProblem) { break }
             if ($files.Count -eq 0) { return $null }
             $script:PanoByKey[$c.Key] = $files[0]
             return $files[0]
@@ -168,6 +179,7 @@ function Get-CoursePano($c) {
             if ($try -eq 2) { throw }
         }
     }
+    if ($script:PanoProblem) { throw $script:PanoProblem }
 }
 
 # The AI draft reads the pano only (clinic, 2026-11-29: 「牙周病填表都改成用

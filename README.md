@@ -3,6 +3,10 @@
 > ## ⚠ 只適用於北昕「酷博士」（Cooper）電子病歷系統
 > 這套工具直接讀寫酷博士的資料表，**其他電子病歷系統都不能使用**，也不打算支援。
 
+> ## ⚠ 這是「i-Dixel ＋ RAY」版（分支 `idixel-ray`）
+> 只給根尖片在 Morita i-Dixel、環口片在 i-Dixel 和 RAY SMARTDent 的診所。用 Dimaxis、EzDent-i 或 Will-Master 的診所請用
+> [`main` 版](https://github.com/smallrod1982/Dr-cooper-emr-public)。**兩個版本不要互相複製檔案**；「更新程式」只會更新同一個版本。
+
 牙醫診所申報健保時，很多處置要附 X 光片、口內照片或牙周病記錄表。這套工具每天自動
 找出「需要附件但還沒附」的就診，從 X 光資料庫（根尖片、環口片）和相機資料夾把對應的
 圖找出來，列在審核頁面讓助理逐張確認，確認後才寫進酷博士；另外有給醫師用的牙周病統
@@ -45,7 +49,7 @@ X 光系統不是 Dimaxis／EzDent-i 的診所，AI 會先找出那套系統的�
 2. 問使用者程式要放在哪個資料夾（這台電腦自己的硬碟，路徑建議用英文），說明要下載
    的檔案和來源，使用者同意後才下載。
 3. **下載 ZIP 解壓縮，不要用 `git clone`**：
-   <https://github.com/smallrod1982/Dr-cooper-emr-public/archive/refs/heads/main.zip>
+   <https://github.com/smallrod1982/Dr-cooper-emr-public/archive/refs/heads/idixel-ray.zip>
    資料夾裡有 `.git` 而這台電腦又裝了 Git 時，「更新程式」會把它當成開發用的資料夾
    而不更新（見「更新程式」）。已經用 `git clone` 抓下來的話，跟使用者說明後把那個
    `.git` 資料夾拿掉。
@@ -133,6 +137,8 @@ X 光系統不是 Dimaxis／EzDent-i 的診所，AI 會先找出那套系統的�
 | `cooper_db_attach.ps1` | 不操作 Cooper 畫面，直接把圖檔複製進就診的圖片資料夾並在 `E_rc13` 新增記錄（`Add-CooperAttachment`），寫入前自動備份、可單筆復原。正式資料已寫入 1 筆並在 Cooper 畫面確認，見下方「直接寫入圖檔資料表」 |
 | `periapical_read.ps1` | 用 Claude Vision API 判讀一張根尖片是術前/術中(插針)/術後、牙位猜測（`Get-PeriapicalFilmReading`），`Test-PeriapicalStageCoverage` 把這個套用到一組候選檔案上並跟病歷記載的牙位比對。`xray_export.ps1` 在 90015C/90001C 家族、難症特別處理需要 2 張以上根尖片時會呼叫這個——2026-11-27 剛實作，準確度還沒驗證過，見下方「給『AI 視覺判讀』功能的備註」 |
 | `dicomlib.ps1` | 把 EzDent-i 的 DICOM／BMP 影像轉成 JPEG（內嵌 C#，只用 .NET） |
+| `idixel_export.ps1` | 從 Morita「i-Dixel」（Cooper 的 TROPHY 按鈕）的影像分享資料夾匯出根尖片和環口片，並把 RAY 的環口片合併進來；`site.xraySystem` 是 `idixel` 時使用。見下方「i-Dixel ＋ RAY」一節 |
+| `ray_pano_export.ps1` | 從 RAY SMARTDent（Cooper 的 RayBridge 按鈕）的本機 PostgreSQL 資料庫找環口片，唯讀；只有存放 RAY 資料庫的那台電腦能用 |
 | `setup_willmaster_reader.ps1` | 在 Will-Master 的**資料庫主機**上建立一個唯讀的 SQL Server 帳號（`drcooper_reader`，只能讀 `image`、`storagemgr`），給其他電腦的這套工具連資料庫用；密碼在跳出的視窗自己設定。從「位置設定」→「建立唯讀帳號…」開啟，見「Will-Master 資料庫直連」一節 |
 | `setup_ezdent_login.ps1` | 在其他電腦上檢查 EzDent-i 的驅動／影像分享／資料庫連線；沒有 `ezdent_password.txt` 時會請你輸入密碼並寫進 `pgpass.conf` |
 | `健保附件工具.exe` / `launcher\AttachmentTool.cs` / `build_exe.ps1` | 助理點兩下就能用的視窗（選日期、開始、練習模式、檢查設定）。exe 是啟動器，原始碼在 `launcher\`，用 `build_exe.ps1` 編譯。圖示是 `launcher\app.ico`（白色臼齒＋橘色打勾），由 `launcher\make_icon.ps1` 畫出，要改樣子就改它再重跑，然後重新編譯 |
@@ -177,8 +183,8 @@ X 光系統不是 Dimaxis／EzDent-i 的診所，AI 會先找出那套系統的�
 
 ## 更新程式（2026-11-30）
 
-啟動視窗右上角的「**更新程式**」（`update_program.ps1`）：從公開 repo
-<https://github.com/smallrod1982/Dr-cooper-emr-public> 下載最新版，只換程式檔。
+啟動視窗右上角的「**更新程式**」（`update_program.ps1`）：從公開 repo 的 `idixel-ray` 分支
+<https://github.com/smallrod1982/Dr-cooper-emr-public/tree/idixel-ray> 下載最新版（拿到別的版本會拒絕更新），只換程式檔。
 不需要 Git，也不需要密碼或金鑰。
 
 - 有新版時先跳視窗問；已經是最新版就直接說。版本記在 `installed_version.json`。
@@ -205,7 +211,7 @@ X 光系統不是 Dimaxis／EzDent-i 的診所，AI 會先找出那套系統的�
 **還沒有「更新程式」按鈕的電腦（第一次）**：在程式資料夾打開 PowerShell，執行：
 
 ```powershell
-Invoke-WebRequest https://raw.githubusercontent.com/smallrod1982/Dr-cooper-emr-public/main/update_program.ps1 -OutFile update_program.ps1 -UseBasicParsing; powershell -ExecutionPolicy Bypass -File .\update_program.ps1
+Invoke-WebRequest https://raw.githubusercontent.com/smallrod1982/Dr-cooper-emr-public/idixel-ray/update_program.ps1 -OutFile update_program.ps1 -UseBasicParsing; powershell -ExecutionPolicy Bypass -File .\update_program.ps1
 ```
 
 ## 換電腦使用（2026-11-28）
@@ -264,7 +270,11 @@ NAS）連不到這類問題沒辦法自動處理，照檢查結果的說明做�
 | `dimaxisDsn` | `tcpip 192.168.1.100 1313` | Dimaxis SOLID 資料庫的 32-bit ODBC DSN 名稱 |
 | `ezdentHost` | `auto` | 跑 EzDent-i 資料庫的那台電腦。`auto`＝讀這台電腦 EzDent-i 自己的設定檔 `Setting\VTDBConfig.ini` 的 `[e2_db] hostname` |
 | `ezdentFilesPath` | `auto` | EzDent-i 的影像資料夾（`...\FMData\Files`，資料庫裡沒有記這個位置）。`auto`＝先找這台電腦的磁碟、連到主機的磁碟代號，再找主機的分享資料夾（`\\主機\D\VATECH\Common\FM\FMData\Files`，以及 `net view` 看得到的各個分享；主機的 IP 和電腦名稱都會試，因為 Windows 的分享登入是照名稱分開記的）。自己找不到時，在「自動安裝缺少的元件」選主機上的 **VATECH 資料夾**就好，底下的影像資料夾程式會自己找（`Resolve-EzDentFilesFolder`） |
-| `xraySystem` | `auto` | 片子存在哪套影像軟體：`dimaxis`＝Dimaxis（根尖片）＋EzDent-i（環口片）；`willmaster`＝HDX WILL Will-Master（兩種都是）。`auto`＝這台電腦沒有 Dimaxis 的資料來源、但找得到 Will-Master 時用 `willmaster`，其他情況用 `dimaxis` |
+| `xraySystem` | `auto` | 片子存在哪套影像軟體：`dimaxis`＝Dimaxis（根尖片）＋EzDent-i（環口片）；`willmaster`＝HDX WILL Will-Master（兩種都是）。`auto`＝這台電腦沒有 Dimaxis 的資料來源、但找得到 Will-Master 時用 `willmaster`；兩者都沒有、但有 i-Dixel 時用 `idixel`（i-Dixel ＋ RAY）；其他情況用 `dimaxis` |
+| `idixelHost` | `auto` | 存放 i-Dixel 影像的電腦名稱。`auto`＝讀這台電腦 i-Dixel 的 ODBC 資料來源 |
+| `idixelPhotoPath` | `auto` | i-Dixel 的影像資料夾。`auto`＝`\\<idixelHost>\user_net.3dxdb\Photo` |
+| `rayPano` | `auto` | `auto`＝環口片也到 RAY 找，連不上時在就診上註明；`none`＝診所沒有 RAY |
+| `olderFilms` | `none` | `auto`＝也找就診日之前拍的片：91018C 附最近一次的環口片；91021C～91023C 多列出前一次的環口片；根管治療多列出一年內、最近三個日期的根尖片當術前片候選。後兩項目前只有 `idixel` 有，而且一定由人挑選，不會自動上傳。這是第三間診所的習慣（2026-12-25），其他診所先問過醫師再開 |
 | `willMasterServer` | `auto` | Will-Master 的 SQL Server，例如 `主機名稱\HDXWILL`。`auto`＝這台電腦自己有 `HDXWILL` 這個 SQL Server 就用它，否則讀這台電腦 `Will-Master\WillMaster.ini` 的 `[SERVER] IP` |
 | `willMasterFilesPath` | `auto` | Will-Master 的影像資料夾（裡面一個病歷編號一個資料夾）。`auto`＝照資料庫 `storagemgr` 資料表寫的位置（主機上是本機路徑，其他電腦是主機的分享） |
 
@@ -353,6 +363,8 @@ token。連不到時那次執行會改用專案資料夾裡自己的一份並顯
 - **訊息橫幅**（進度列下面）：程式正在做什麼、剛做完什麼（處理中、請選檔案、
   已寫入幾項、失敗原因），依結果是黃、綠、紅。
 - **提醒**：依嚴重程度排序（⛔ 不能上傳的原因 → ⚠️ 要注意 → ✅ 正常）。
+- **還沒有上傳清單的就診**（2026-12-25）：代碼和牙位先從治療紀錄算出來顯示（跟「逐日寫入上傳清單」
+  同一套算法），圖仍然要等清單產生後才寫得進去；上傳時會跟清單核對，代碼或牙位不同就不寫入。
 - **每張圖**：AI 判讀結果是藍色一行；⚠ 警告（例如這次就診不在上傳清單）是紅框；
   第二道身分核對通過是綠字、未通過是黃字；信心標籤寫成「信心低・請仔細核對」。
   其餘說明才是灰色小字。確認／有誤兩顆按鈕加大。
@@ -1924,6 +1936,13 @@ condition 前面，有填才會寫進病歷（`finding_form.html` 的 `EXTRA_FIE
 等這批記錄實際走過一次健保上傳，看它們有沒有一樣被蓋上 `13B` 才算確
 認。
 
+**有的 Cooper 附圖當下就填好這三欄**（2026-12-25，第三間診所，Cooper 1.30.34）：
+「選取圖檔」附上的那一刻，`PIC_TYPE` 就是 `13B`，建檔日期是當下時間、操作電腦是
+`<電腦名稱> # <Windows 使用者>`，跟有沒有送過健保無關。程式從通過重測的那筆記錄
+學到這間是哪一種（`cooper_fingerprint.json` 的 `rowStyle`：`blank` 留白、`stamped`
+當下就填），照同樣方式寫入。`stamped` 的診所，「上傳紀錄」能不能撤回改看
+`E_rc11.已上傳` 是不是 `Y`，不看 `PIC_TYPE`。
+
 **保護措施**：
 - 每次執行第一次寫入前，先把 `E_rc13.DBF/.CDX/.FPT` 複製到
   `cooper_backup\<時間>\`（已列入 `.gitignore`，含病患資料）。備份會核對
@@ -2166,6 +2185,28 @@ Cooper 原本那筆 **390 bytes 裡 0 個 byte 不同**；縮圖尺寸相同
 ```powershell
 C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe -ExecutionPolicy Bypass -Command ". .\cooper_db_attach.ps1; Add-CooperAttachment -PatientId '<9碼病歷編號>' -VisitNo <次數> -SourceFile '<圖檔路徑>' -ForCode '<代碼>' -WhatIf"
 ```
+
+## i-Dixel ＋ RAY（2026-12-24，只在存放 RAY 資料庫的那台電腦上驗證過）
+
+給根尖片在 Morita i-Dixel、環口片分在 i-Dixel 和 RAY 兩台機器的診所。資料怎麼存、
+怎麼對應病患，寫在 `idixel_export.ps1` 和 `ray_pano_export.ps1` 開頭。要知道的事：
+
+- **不用輸入密碼。** i-Dixel 直接讀影像分享資料夾；RAY 由 PostgreSQL 自己的
+  `psql.exe` 讀這個 Windows 帳號的 `pgpass.conf`，程式不碰密碼，連線是唯讀的。
+- **其他電腦查不到 RAY**（資料庫只接受本機連線）。這時 i-Dixel 的片子照樣找，需要
+  環口片的就診會註明「RAY 環口片還沒查」。
+- **左右方向：** 約 2% 的根尖片拍完後在 i-Dixel 裡翻轉過，但原始檔沒有跟著改，直接
+  匯出會左右相反。程式會跟 i-Dixel 的縮圖比對後轉正，並標示「請對照 TROPHY 確認左右」。
+- **沒有牙位、沒有片套。** 同一天 14 張以上的根尖片當作全口片套，一定要人工確認。
+- 不是 8-bit 灰階 BMP 的檔案（可能是匯入的照片）和 CT 不會列出；前者會在備註提醒。
+- 片名 `_M` 是 i-Dixel、`_R` 是 RAY。
+
+相機檔名：這間診所在日期前面多加了字（例如 `37-P_20261106_152809.jpg`），程式取
+後面的日期時間當拍攝時間；前面的字不會拿來判斷病患。
+
+驗證（2026-12-25，`olderFilms` 開啟）：拿 2026/11 的五天跟助理附的圖比對，117 張 X 光片裡 110 張工具有列出；
+另外 7 張是規則以外的舊片（92014C、34002C 的較早根尖片，更早的環口片）和 1 張兩套系統都對不到的。
+`olderFilms` 關閉時結果跟原本一樣。
 
 ## Will-Master 資料庫直連（2026-12-10，只在資料庫主機上驗證過）
 

@@ -21,6 +21,7 @@
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\ezdent_pano_sql.ps1"    # site_config, credmgr, credprompt, Connect-EzDentPanoDb
 . "$PSScriptRoot\willmaster_export.ps1"  # Connect-WillMasterDb, Test-WillMasterImageFolder
+. "$PSScriptRoot\idixel_export.ps1"      # Get-RayStatus
 Add-Type -AssemblyName System.Windows.Forms
 [Windows.Forms.Application]::EnableVisualStyles()
 
@@ -46,6 +47,8 @@ $state = @{
     perioFormsPath  = $(if ($raw.perioFormsPath) { [string]$raw.perioFormsPath } else { 'local' })
     willMasterServer    = $(if ($raw.willMasterServer) { [string]$raw.willMasterServer } else { 'auto' })
     willMasterFilesPath = $(if ($raw.willMasterFilesPath) { [string]$raw.willMasterFilesPath } else { 'auto' })
+    idixelHost          = $(if ($raw.idixelHost) { [string]$raw.idixelHost } else { 'auto' })
+    idixelPhotoPath     = $(if ($raw.idixelPhotoPath) { [string]$raw.idixelPhotoPath } else { 'auto' })
     # Which imaging software, as the program sees it now ('dimaxis' = Dimaxis + EzDent-i).
     # Saved only when picking an image folder changed it ($script:systemChanged).
     xraySystem      = [string]$script:Site.XraySystem
@@ -154,6 +157,28 @@ $f.AcceptButton = $saveBtn; $f.CancelButton = $closeBtn
 #   Test        「測試連線」, given the host box's text: @{ Lines; Ok }
 #   Extra       (optional) one more button: @{ Text; Show = when to show it; Script = the window it opens }
 $xraySystems = @{
+    idixel = @{
+        Title = 'X 光片（i-Dixel：根尖片和環口片；RAY：環口片）'; UsesDimaxis = $false
+        HostKey = 'idixelHost'; FilesKey = 'idixelPhotoPath'
+        HostEmpty = '請先填存放 i-Dixel 影像的電腦名稱。'
+        FindHost = {
+            $h = Find-IDixelHost
+            @{ Host = $h; Hint = $(if ($h) { '自動：從這台電腦 i-Dixel 的資料來源找到' } else { '自動：這台電腦找不到 i-Dixel，請自己填存片電腦的名稱' }) }
+        }
+        FilesAuto = '自動（按「測試連線」看找到哪裡）'
+        Test = {
+            param($h)
+            $root = $(if ($state.idixelPhotoPath -ne 'auto') { $state.idixelPhotoPath } else { "\\$h\user_net.3dxdb\Photo" })
+            $ok = Test-IDixelPhotoFolder $root
+            $lines = @($(if ($ok) { "i-Dixel 影像資料夾：$root（讀得到）。" } else { "i-Dixel 影像資料夾連不到，或不是 i-Dixel 的影像：$root" }))
+            if ($ok -and $state.idixelPhotoPath -eq 'auto') { $filesVal.Text = "自動：$root" }
+            if ($script:Site.RayPano -ne 'none') {
+                try { $rs = Get-RayStatus; $lines += "RAY 資料庫連得上（環口片 $($rs.Count) 張$(if (-not $rs.FileFound) { '，但找不到最新一張的影像檔' })）。"; $ok = $ok -and $rs.FileFound }
+                catch { $lines += "RAY：$($_.Exception.Message)"; $ok = $false }
+            }
+            @{ Lines = $lines; Ok = $ok }
+        }
+    }
     dimaxis = @{
         Title = '環口片資料庫（EzDent-i）'; UsesDimaxis = $true
         HostKey = 'ezdentHost'; FilesKey = 'ezdentFilesPath'

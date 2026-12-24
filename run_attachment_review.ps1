@@ -207,6 +207,32 @@ if ($keys.Count -gt 0) {
         $attachedByKey[$k].Add($r[2].Trim().ToUpper())
     }
 }
+# Visits not on Cooper's upload list yet: their codes come from the chart, worked
+# out the way the list itself would be (cooper_list_make.ps1; 823 of 824 visits of
+# 115/11 at the third clinic came out the same as Cooper's own list, 2026-12-25).
+# Before this the page showed 「—」 for them. For showing only: such an image stays
+# blocked, and is checked against the real list when it is uploaded.
+$fromChart = [System.Collections.Generic.HashSet[string]]::new()
+$unlisted = @($candidates | Where-Object { -not $oikeyByKey.ContainsKey("$($_.PatientId)|$($_.VisitNo)") })
+if ($unlisted.Count) {
+    try {
+        . "$PSScriptRoot\cooper_list_make.ps1"
+        $chartDays = @($unlisted | ForEach-Object { [string]$_.RocDate } | Where-Object { $_ -match '^\d{7}$' } | Sort-Object -Unique)
+        if ($chartDays.Count) {
+            $want = [System.Collections.Generic.HashSet[string]]::new([string[]]@($unlisted | ForEach-Object { "$($_.PatientId)|$($_.VisitNo)" }))
+            $chartSource = Read-ListSource -From $chartDays[0] -To $chartDays[-1]
+            foreach ($v in $chartSource.Visits) {
+                $k = "$($v['病歷編號'])|$([int]$v['就診次數'])"
+                if (-not $want.Contains($k)) { continue }
+                $lines = New-Object System.Collections.ArrayList
+                foreach ($l in (New-ListRecord $chartSource $v).Lines) { [void]$lines.Add([pscustomobject]@{ Code = [string]$l.代號; XRay = $(if ($l.X_RAY) { 'T' } else { 'F' }); Tooth = [string]$l.牙位; Qty = [int]$l.總量; Attach = $(if ($l.附件) { 'T' } else { 'F' }) }) }
+                if (-not $lines.Count) { continue }
+                $oikeyByKey[$k] = "chart:$k"; $linesByOIKey["chart:$k"] = $lines; [void]$fromChart.Add($k)
+            }
+            $chartSource = $null
+        }
+    } catch { Write-Host "[提醒] 還沒有上傳清單的就診，沒辦法先帶出申報代碼：$($_.Exception.Message)" -ForegroundColor Yellow }
+}
 
 # ---- 3. build the review items ----
 # Every treatment line Cooper ticks for an X-ray (X_RAY) is a code a film can
@@ -270,7 +296,9 @@ foreach ($k in @($candidates | Where-Object { $_.Kind -eq 'film' } | ForEach-Obj
         foreach ($c in @($candidates | Where-Object { $_.Kind -eq 'film' -and "$($_.PatientId)|$($_.VisitNo)" -eq $k -and $_.Path })) {
             $leaf = Split-Path $c.Path -Leaf
             $stg = [string](@(([string]$c.Row.判讀) -split '\|' | Where-Object { $_ -like "$leaf=*" }) | Select-Object -First 1)
-            $to = $(if ($leaf -match '_PAN_' -or $stg -match 'AI 判讀：術前') { $endoPre } elseif ($stg -match 'AI 判讀：術後') { $endoPost } else { $null })
+            # A panoramic listed for another code of the visit (91018C, perio) stays with that code.
+            if ($leaf -match '_PAN_' -and @($linesByOIKey[$oikeyByKey[$k]] | Where-Object { $_.Code -in ($sameDayPanoCodes + $perioXrayCodes + $panoRequiredCodes) }).Count) { continue }
+            $to = $(if ($leaf -match '_PAN_' -or $stg -match 'AI 判讀：術前|較早拍的根尖片') { $endoPre } elseif ($stg -match 'AI 判讀：術後') { $endoPost } else { $null })
             if ($to) { $filmAssign[$c.Path] = @{ Code = $to.Code; Tooth = $to.Tooth }; $moved++ }
         }
         $filmSplitNote[$k] = "這次就診同時申報 $($endoPre.Code)（附術前片）和 $($endoPost.Code)（附術後片）：$(if ($moved) { '已依 AI 判讀的術前／術後先分好，' })術前那張掛 $($endoPre.Code)、術後那張掛 $($endoPost.Code)，不對就在大圖按 C（或用代碼選單）改。"
@@ -317,6 +345,7 @@ foreach ($c in $candidates) {
     } else {
         $forCode = Select-ForCode $c.Kind $linesByOIKey[$oikeyByKey[$k]] $leaf $(if ($c.Kind -ne 'film') { $c.Row.Code } else { '' })
         if (-not $forCode) { $warn = '⚠ Cooper 這次就診的治療明細裡找不到這張圖對應的代碼，無法寫入。' }
+        if ($fromChart.Contains($k)) { $warn = '⚠ 這次就診還沒進 Cooper 上傳清單（代碼是先從治療紀錄帶出來的）。要先按「逐日寫入上傳清單」，或在 Cooper 對該日期執行「1.資料轉入選取」，才能寫入。' }
         $tooth = Get-ForCodeTooth $forCode $linesByOIKey[$oikeyByKey[$k]]
     }
     # The codes a person may move this film to (the visit's X_RAY-ticked lines), "code|牙位|總量;...".
@@ -333,6 +362,8 @@ foreach ($c in $candidates) {
         $filmSeq[$k] = 1 + [int]$filmSeq[$k]
         $id = '{0}_{1}_{2:D3}_x{3}' -f $c.PatientId, $c.RocDate, $c.VisitNo, $filmSeq[$k]
         $isPano = $leaf -match '_PAN_'
+        # Taken before the visit (a full-mouth set, or a root canal's pre-op film)?
+        $older = $leaf -match '_INTRA_(\d{8})_' -and $c.RocDate -match '^\d{7}$' -and $leaf -notmatch "_INTRA_$([int]$c.RocDate.Substring(0, 3) + 1911)$($c.RocDate.Substring(3))_"
         # xray_export.ps1 says when it could not tell which of the day's films
         # the code asks for (需挑選); all of them are listed and the assistant
         # picks. 判讀 holds the AI's per-film reading ("file=label|...").
@@ -340,7 +371,7 @@ foreach ($c in $candidates) {
         $stage = @(([string]$c.Row.判讀) -split '\|' | Where-Object { $_ -like "$leaf=*" } | ForEach-Object { $_.Substring($leaf.Length + 1) }) | Select-Object -First 1
         $item = [pscustomobject]@{
             Id = $id; Name = ([string]$c.Name).Trim(); VisitDate = (ConvertTo-DisplayDate $c.RocDate); Code = $(if ($forCode) { $forCode } else { '—' })
-            Via = $(if ($isPano) { '環口片：病歷編號相符' } else { "$(if ($script:Site.XraySystem -eq 'willmaster') { 'Will-Master' } else { 'Dimaxis' }) 根尖片：病歷編號與就診當天日期相符" })
+            Via = $(if ($isPano) { '環口片：病歷編號相符' } else { "$(switch ($script:Site.XraySystem) { 'willmaster' { 'Will-Master' } 'idixel' { 'i-Dixel' } default { 'Dimaxis' } }) 根尖片：$(if ($older) { '病歷編號相符，就診日之前拍的' } else { '病歷編號與就診當天日期相符' })" })
             Confidence = $(if ($pick -or $filmSplitNote.ContainsKey($k)) { 'mid' } else { 'high' }); Source = $c.Path
             Status = (@($filmAiNote[$c.Path], $stage, $c.Row.備註, $filmSplitNote[$k], $warn) | Where-Object { $_ }) -join '　'
             PhotoPath = $c.Path
@@ -414,6 +445,8 @@ function Update-ReviewHistory {
                 if (-not $latest.ContainsKey($key) -or $thisRun.Contains($key)) { continue }
                 [pscustomobject]@{ Key = $key; PatientId = $r[0].Trim(); VisitNo = [int]$r[1]; RocDate = $r[2].Trim(); FileName = $r[3].Trim(); Folder = (ConvertTo-CooperLocalPath $r[4].Trim()); PicType = $r[5].Trim(); FDI = $r[6].Trim(); Time = $latest[$key] }
             }
+            $stamped = (Get-CooperRowStyle).Style -eq 'stamped'
+            $sent = $(if ($stamped) { Get-CooperSentVisits @($vkeys) })
             foreach ($a in @($rows | Sort-Object Time -Descending)) {
                 $hid = 'h_{0}_{1:D3}_{2}' -f $a.PatientId, $a.VisitNo, ($a.FileName -replace '[^A-Za-z0-9_.-]', '_')
                 $full = Join-Path $a.Folder $a.FileName
@@ -423,7 +456,7 @@ function Update-ReviewHistory {
                 $name = $(if ($nameByKey["$($a.PatientId)|$($a.VisitNo)"]) { $nameByKey["$($a.PatientId)|$($a.VisitNo)"] } else { $a.PatientId })
                 $script:Manifest[$hid] = [pscustomobject]@{ PatientId = $a.PatientId; VisitNo = $a.VisitNo; SourceFile = $full; ForCode = ''; Name = $name; Kind = 'history'; WantCode = ''; Block = ''; AutoOk = $false }
                 $st.ImagePaths[$hid] = $full
-                [void]$list.Add([ordered]@{ id = $hid; name = $name; pid = $a.PatientId; visitNo = $a.VisitNo; visitDate = (ConvertTo-DisplayDate $a.RocDate); file = $a.FileName; fdi = $a.FDI; time = $a.Time.ToString('yyyy/MM/dd HH:mm'); locked = [bool]$a.PicType; photo = $photo })
+                [void]$list.Add([ordered]@{ id = $hid; name = $name; pid = $a.PatientId; visitNo = $a.VisitNo; visitDate = (ConvertTo-DisplayDate $a.RocDate); file = $a.FileName; fdi = $a.FDI; time = $a.Time.ToString('yyyy/MM/dd HH:mm'); locked = [bool]$(if ($stamped) { $sent.Contains("$($a.PatientId)|$($a.VisitNo)") } else { $a.PicType }); photo = $photo })
             }
         }
     } catch { Write-Host "讀取之前的上傳紀錄失敗：$($_.Exception.Message)" -ForegroundColor Yellow }
@@ -502,7 +535,12 @@ $onUpload = {
             if ($m.Block) {
                 # Blocked when the page was built -- look again, the list may have been generated since.
                 $visit = Get-CooperVisitInfo -PatientId $m.PatientId -VisitNo $m.VisitNo
-                $m.ForCode = Select-ForCode $m.Kind (Get-CooperTreatmentLines -OIKey $visit.OIKey) (Split-Path $m.SourceFile -Leaf) $m.WantCode
+                $now = @(Get-CooperTreatmentLines -OIKey $visit.OIKey)
+                # The page already showed a code (from the chart): it, and the teeth, must be what the list has.
+                if ($m.ForCode) {
+                    $sameCode = @($now | Where-Object { $_.Code -eq $m.ForCode })
+                    if (-not $sameCode.Count -or ($m.ForTooth -and -not @($sameCode | Where-Object { $_.Tooth -eq $m.ForTooth }).Count)) { throw "上傳清單裡的代碼或牙位，跟審核時顯示的 $($m.ForCode) 不一樣（病歷可能改過），沒有寫入。請關掉審核視窗，按「繼續上次的審核」重新核對。" }
+                } else { $m.ForCode = Select-ForCode $m.Kind $now (Split-Path $m.SourceFile -Leaf) $m.WantCode }
                 if (-not $m.ForCode) { throw "Cooper 這次就診的治療明細裡找不到這張圖對應的代碼，無法寫入。" }
                 $m.Block = ''
             }
@@ -535,7 +573,7 @@ $onUndo = {
             try {
                 $row = @(Get-CooperAttachmentRows -PatientId $m.PatientId -VisitNo $m.VisitNo | Where-Object { $_.FileName -ieq $leaf })
                 if ($row.Count -ne 1) { throw "Cooper 裡已經沒有這張圖（可能已被刪除）。" }
-                if ($row[0].PicType) { throw "這張圖已經送過健保上傳，不能從這裡撤回。" }
+                if ($(if ((Get-CooperRowStyle).Style -eq 'stamped') { (Get-CooperSentVisits "$($m.PatientId)|$($m.VisitNo)").Count } else { $row[0].PicType })) { throw "這張圖已經送過健保上傳，不能從這裡撤回。" }
                 if (-not $script:Simulate) { [void](Remove-CooperAttachment -PatientId $m.PatientId -VisitNo $m.VisitNo -FileName $leaf) }
                 $script:Server.State.Message = "$(if ($script:Simulate) { '【模擬，沒有真的撤回】' })已撤回 $($m.Name) 的 $leaf。"
                 Write-Host "OK" -ForegroundColor Green
@@ -600,7 +638,7 @@ function Show-PickFileDialog([string]$Title, [string]$StartDir) {
 function Get-PickKind([string]$File, [string[]]$Possible) {
     if ($Possible.Count -eq 1) { return $Possible[0] }
     $leaf = Split-Path $File -Leaf
-    $isCamera = ($leaf -match '^\d{8}_\d{6}') -or @(@($script:Site.CameraFolders) | Where-Object { $_ -and $File.StartsWith($_.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+    $isCamera = ($leaf -match '^(?:[^_]{1,20}_)?\d{8}_\d{6}') -or @(@($script:Site.CameraFolders) | Where-Object { $_ -and $File.StartsWith($_.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
     if ($isCamera) {
         foreach ($k in 'photo', 'doc') { if ($Possible -contains $k) { return $k } }
     }

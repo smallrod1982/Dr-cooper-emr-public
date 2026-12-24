@@ -19,6 +19,10 @@ $prePostFilmCodes = @('90007C', '90008C', '92030C')
 # 齒齦下刮除術－局部 (clinic, 2026-11-28): a panoramic film (an earlier one
 # will do) plus the pocket-depth record.
 $panoRequiredCodes = @('91008C')
+# 牙周病支持性治療 91018C: only where the clinic turned on site.olderFilms (the third
+# clinic, 2026-12-25; 26 of its 31 visits in Nov 2026 carry an earlier panoramic).
+if (-not $script:Site) { . "$PSScriptRoot\site_config.ps1" }
+if ($script:Site.OlderFilms) { $panoRequiredCodes += '91018C' }
 
 # Root-canal family (README "90015C 跟 90001C 家族的術前/術後規則", confirmed
 # with the clinic 2026-11-27): 90015C billed alone needs the pre-op film; a

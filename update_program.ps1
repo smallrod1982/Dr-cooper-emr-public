@@ -19,13 +19,18 @@
 # folder, auto) are for new PCs only.
 #
 # The files it replaces are kept in update_backup\<time>\ (the newest 3).
+# THIS IS THE idixel-ray VERSION (i-Dixel + RAY clinics, 2026-12-25). It only
+# follows the branch of the same name. The main version replaces every program
+# file and has no i-Dixel/RAY support, so a download without those two files is
+# refused; clinics on main have their own updater, which only follows main.
+#
 # A git working copy (the developer's) is refused: that one is updated with git.
 
 param(
     [switch]$CheckOnly,    # only say whether a newer version exists
     [switch]$Yes,          # no confirmation window
     [string]$Repo = 'smallrod1982/Dr-cooper-emr-public',
-    [string]$Branch = 'main'
+    [string]$Branch = 'idixel-ray'
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -106,6 +111,11 @@ try {
     $src = @(Get-ChildItem -LiteralPath (Join-Path $tmp 'x') -Directory)[0].FullName
     foreach ($must in 'site_config.ps1', 'run_attachment_review.ps1', 'check_setup.ps1', '健保附件工具.exe') {
         if (-not (Test-Path -LiteralPath (Join-Path $src $must))) { throw "下載的檔案不完整（少了 $must），沒有更新。" }
+    }
+
+    # Never mix versions: main (Dimaxis, EzDent-i, Will-Master clinics) must not land here.
+    foreach ($must in 'idixel_export.ps1', 'ray_pano_export.ps1') {
+        if (-not (Test-Path -LiteralPath (Join-Path $src $must))) { throw "這不是 i-Dixel ＋ RAY 診所用的版本（少了 $must），沒有更新。" }
     }
 
     # ---- 4. replace the program files, keeping a copy of the old ones ----

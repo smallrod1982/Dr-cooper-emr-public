@@ -212,7 +212,7 @@
     <div class="card panoCard">
       <div class="panoHead"><b>環口片</b><span class="hint" id="panoNote"></span>
         <span class="panoSize">大小 <button onclick="setPanoSize('s')">小</button><button onclick="setPanoSize('m')">中</button><button onclick="setPanoSize('l')">大</button></span></div>
-      <div class="panoBox" id="panoBox">從病患清單開啟時，這裡會顯示這位病患的環口片<br>（直接從 EzDent-i 取出，點一下放大）</div>
+      <div class="panoBox" id="panoBox">從病患清單開啟時，這裡會顯示這位病患的環口片<br>（直接從 X 光軟體取出，點一下放大）</div>
     </div>
   </div>
   <section>
@@ -1502,7 +1502,7 @@ window.addEventListener('beforeunload', ev => { if (dirty || saving || saveTimer
 let panoUrl = '';
 async function loadPano(){
   const box = document.getElementById('panoBox'), note = document.getElementById('panoNote'), key = course.key;
-  box.classList.remove('has'); box.onclick = null; box.textContent = '正在從 EzDent-i 取環口片…'; note.textContent = '';
+  box.classList.remove('has'); box.onclick = null; box.textContent = '正在取環口片…'; note.textContent = '';
   if (panoUrl) { URL.revokeObjectURL(panoUrl); panoUrl = ''; }
   try {
     const r = await fetch('/api/pano?key=' + encodeURIComponent(key) + '&t=' + API.token);

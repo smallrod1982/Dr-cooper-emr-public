@@ -39,6 +39,28 @@ function Get-CooperAttachLogSince([datetime]$Since) {
         $_ -and [datetime]::TryParseExact(($_ -split ',')[0], 'yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$t) -and $t -ge $Since })
 }
 
+# How this Cooper fills PIC_TYPE / 建檔日期 / 操作電腦 when an image is attached:
+#   blank    left empty; the NHI upload fills them in later (the original clinic)
+#   stamped  filled in at once: '13B', the time (yyyyMMddHHmmss) and
+#            "<computer> # <Windows user>" (third clinic, 2026-12-25, Cooper 1.30.34)
+# Learnt from the row Cooper wrote itself that the replay test passed with, and
+# kept in the fingerprint file; a file without it (made before this) means blank.
+function Get-CooperRowStyle {
+    $s = Read-CooperSavedFingerprint
+    if ($s -and $s.rowStyle -eq 'stamped' -and $s.rowPicType) { return @{ Style = 'stamped'; PicType = [string]$s.rowPicType } }
+    return @{ Style = 'blank'; PicType = '' }
+}
+# The style one row shows, or $null when it cannot tell: a row filled in long
+# after its image was copied in was stamped by the NHI upload, not by attaching.
+function Get-CooperStyleOfRow([string]$PicType, [string]$Created, [string]$Computer, [string]$File) {
+    if (-not $PicType -and -not $Created -and -not $Computer) { return @{ Style = 'blank'; PicType = '' } }
+    if (-not $PicType -or $Computer -notmatch '^\S.* # \S' -or $Created -notmatch '^\d{14}$') { return $null }
+    $t = [datetime]::MinValue
+    if (-not [datetime]::TryParseExact($Created, 'yyyyMMddHHmmss', [Globalization.CultureInfo]::InvariantCulture, 'None', [ref]$t)) { return $null }
+    if ([Math]::Abs(($t - (Get-Item -LiteralPath $File).CreationTime).TotalSeconds) -gt 60) { return $null }
+    return @{ Style = 'stamped'; PicType = $PicType; Created = $Created; Computer = $Computer }
+}
+
 function Get-DbfLayout {
     param([Parameter(Mandatory)][string]$Path)
     $fs = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
@@ -140,12 +162,13 @@ function Test-CooperReplay {
         for ($i = $layout.Records - 1; $i -ge [Math]::Max(0, $layout.Records - 20000) -and -not $ref -and $tries -lt 8; $i--) {
             $o = $layout.HeaderLen + $i * $layout.RecLen
             if ($all[$o] -eq 0x2A) { continue }
-            if ((& $get $o '建檔日期') -or (& $get $o '操作電腦') -or (& $get $o 'PIC_TYPE')) { continue }   # written by another Cooper function
             $name = & $get $o '檔名'; $patient = & $get $o '病歷編號'; $visit = [BitConverter]::ToInt32($all, $o + $fld['就診次數'].Offset)
             if ($name -notmatch '\.(JPG|JPEG)$') { continue }
             if ($mine.Contains(('{0}|{1}|{2}' -f $patient, $visit, $name.ToUpper()))) { continue }                 # this tool's own row
             $file = Join-Path (ConvertTo-CooperLocalPath (& $get $o 'FILE_PATH')) $name.ToLower()
             if (-not (Test-Path -LiteralPath $file)) { continue }
+            $style = Get-CooperStyleOfRow (& $get $o 'PIC_TYPE') (& $get $o '建檔日期') (& $get $o '操作電腦') $file
+            if (-not $style) { continue }   # filled in by another Cooper function
             if ($NotBefore -and (Get-Item -LiteralPath $file).CreationTime -lt $NotBefore) { break }               # older rows only get older
             $tries++
             $fdi = & $get $o 'FDI'
@@ -156,7 +179,7 @@ function Test-CooperReplay {
             if (@($lines | Where-Object { $_.Code -eq $code } | Select-Object -First 1).Tooth -ne $fdi) { continue }
             $bytes = New-Object byte[] $layout.RecLen
             [Array]::Copy($all, $o, $bytes, 0, $layout.RecLen)
-            $ref = [pscustomobject]@{ PatientId = $patient; VisitNo = $visit; Name = $name; File = $file; Code = $code; RocDate = (& $get $o '就醫日期'); Folder = (Split-Path (& $get $o 'FILE_PATH').TrimEnd('\') -Leaf); Bytes = $bytes }
+            $ref = [pscustomobject]@{ PatientId = $patient; VisitNo = $visit; Name = $name; File = $file; Code = $code; RocDate = (& $get $o '就醫日期'); Folder = (Split-Path (& $get $o 'FILE_PATH').TrimEnd('\') -Leaf); Bytes = $bytes; Style = $style }
         }
         if (-not $ref) {
             $when = if ($NotBefore) { "（$($NotBefore.ToString('yyyy/MM/dd HH:mm')) 之後）" } else { '' }
@@ -167,7 +190,7 @@ function Test-CooperReplay {
         $script:CooperBackupDone[$work] = '(重測用複本，不另外備份)'
         try {
             [void](Remove-CooperAttachment -PatientId $ref.PatientId -VisitNo $ref.VisitNo -FileName $ref.Name -WriteRoot $work)
-            [void](Add-CooperAttachment -PatientId $ref.PatientId -VisitNo $ref.VisitNo -SourceFile $ref.File -ForCode $ref.Code -WriteRoot $work)
+            [void](Add-CooperAttachment -PatientId $ref.PatientId -VisitNo $ref.VisitNo -SourceFile $ref.File -ForCode $ref.Code -WriteRoot $work -RowStyle $ref.Style)
         } catch {
             return [pscustomobject]@{ Result = 'Fail'; Detail = "在複本上重寫 $($ref.Name) 失敗：$($_.Exception.Message)" }
         } finally { $script:CooperBackupDone.Remove($work) }
@@ -189,7 +212,7 @@ function Test-CooperReplay {
         $sameDriveForm = [char]$ref.Bytes[$driveByte + 1] -eq ':' -and [char]$all2[$new + $driveByte + 1] -eq ':'
         for ($b = 1; $b -lt $layout.RecLen; $b++) { if ($b -eq $driveByte -and $sameDriveForm) { continue }; if ($ref.Bytes[$b] -ne $all2[$new + $b]) { $diff++ } }
         if ($diff -ne 0) { return [pscustomobject]@{ Result = 'Fail'; Detail = "跟 Cooper 自己寫的記錄（$($ref.Name)）有 $diff 個 byte 不同" } }
-        return [pscustomobject]@{ Result = 'Pass'; Detail = "跟 Cooper 自己寫的記錄（$($ref.RocDate) $($ref.Name)）逐位元組相同" }
+        return [pscustomobject]@{ Result = 'Pass'; Detail = "跟 Cooper 自己寫的記錄（$($ref.RocDate) $($ref.Name)）逐位元組相同"; Style = $ref.Style }
     } finally {
         Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -225,6 +248,7 @@ function Test-CooperCompatibility {
     if ($rp.Result -eq 'Pass') {
         $out = [ordered]@{}
         foreach ($k in $cur.Fingerprint.Keys) { $out[$k] = $cur.Fingerprint[$k] }
+        $out.rowStyle = $rp.Style.Style; $out.rowPicType = $rp.Style.PicType
         $out.verifiedAt = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'); $out.verifiedBy = $rp.Detail
         [IO.File]::WriteAllText($script:CooperFingerprintPath, ($out | ConvertTo-Json), (New-Object Text.UTF8Encoding($true)))
         $meanwhile = ''

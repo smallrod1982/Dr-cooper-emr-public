@@ -16,19 +16,28 @@ Assert-CooperReachable
 . "$PSScriptRoot\dimaxis_sql_export.ps1"
 . "$PSScriptRoot\ezdent_pano_sql.ps1"
 . "$PSScriptRoot\willmaster_export.ps1"
+. "$PSScriptRoot\idixel_export.ps1"
 . "$PSScriptRoot\periapical_read.ps1"
 
 # Which imaging software holds the films (site_config.ps1 xraySystem):
 #   Dimaxis (periapicals, and its own panoramics) with EzDent-i for panoramics, or
-#   Will-Master for both (2026-12-10, willmaster_export.ps1).
+#   Will-Master for both (2026-12-10, willmaster_export.ps1), or
+#   i-Dixel for both, with RAY's panoramics merged in (2026-12-24, idixel_export.ps1).
 # $filmSource / $panoSource are the names used in the notes; $panoConn is the
 # connection panoramic films are looked up on ($null = not reachable).
 $useWillMaster = $script:Site.XraySystem -eq 'willmaster'
-$dimaxisConn = $null; $ezConn = $null; $wmConn = $null
+$useIDixel = $script:Site.XraySystem -eq 'idixel'
+$dimaxisConn = $null; $ezConn = $null; $wmConn = $null; $ixConn = $null
 if ($useWillMaster) {
     $wmConn = Connect-WillMasterDb
     Write-Host "已連線至 Will-Master 資料庫（根尖片與環口片）"
     $filmSource = 'Will-Master'; $panoSource = 'Will-Master'
+} elseif ($useIDixel) {
+    $ixConn = Connect-IDixelFilms
+    Write-Host "已連上 i-Dixel 的影像資料夾（根尖片與環口片）"
+    $filmSource = 'i-Dixel'; $panoSource = $(if ($ixConn.UseRay) { 'i-Dixel／RAY' } else { 'i-Dixel' })
+    if ($ixConn.RayError) { Write-Host "[提醒] RAY 環口片還沒查：$($ixConn.RayError)。這次只會找到 i-Dixel 的環口片，需要環口片的就診請另外到 RAY 看。" }
+    elseif ($ixConn.UseRay) { Write-Host "已連線至 RAY 資料庫（環口片）" }
 } else {
     # Periapical/panoramic export now goes straight through Dimaxis's SOLID
     # database via SQL (dimaxis_sql_export.ps1) -- Dimaxis itself no longer
@@ -48,11 +57,12 @@ if ($useWillMaster) {
     }
     $filmSource = 'Dimaxis'; $panoSource = 'EzDent-i'
 }
-$panoConn = $(if ($useWillMaster) { $wmConn } else { $ezConn })
+$panoConn = $(if ($useWillMaster) { $wmConn } elseif ($useIDixel) { $ixConn } else { $ezConn })
 
 # The panoramic film(s) for a visit, from whichever software the clinic uses.
 function Export-PanoForVisit([string]$PatientID, [string]$VisitDateYmd, [string]$OutDir, [string]$NamePrefix, [bool]$AllowOlder) {
     if ($useWillMaster) { return @(Export-WillMasterVisitPano -Conn $wmConn -PatientID $PatientID -VisitDateYmd $VisitDateYmd -OutDir $OutDir -NamePrefix $NamePrefix -AllowOlder:$AllowOlder) }
+    if ($useIDixel) { return @(Export-IDixelVisitPano -Conn $ixConn -PatientID $PatientID -VisitDateYmd $VisitDateYmd -OutDir $OutDir -NamePrefix $NamePrefix -AllowOlder:$AllowOlder) }
     return @(Export-VisitPanoSql -Conn $ezConn -PatientID $PatientID -VisitDateYmd $VisitDateYmd -OutDir $OutDir -NamePrefix $NamePrefix -AllowOlder:$AllowOlder)
 }
 function Close-XrayConnections {
@@ -169,8 +179,9 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
     if ($env:DRCOOPER_PROGRESS) { Write-Host "##progress 1 $($i2 - 1) $($missingVisits.Count) 第 $i2／$($missingVisits.Count) 筆就診" }
     Write-Host ("  [{0}/{1}] {2} 就診{3}次{4} ..." -f $i2, $missingVisits.Count, $pid_, $visitDate, $visitNo) -NoNewline
     $visitYmd = Roc7-ToYmd $visitDate
-    # The day's films: Dimaxis's, or Will-Master's (panoramic and intra-oral alike).
+    # The day's films: Dimaxis's, or Will-Master's or i-Dixel's (panoramic and intra-oral alike).
     if ($useWillMaster) { $files = @(Export-WillMasterVisitFilms -Conn $wmConn -PatientID $pid_ -VisitDateYmd $visitYmd -OutDir $outDir -NamePrefix $namePrefix) }
+    elseif ($useIDixel) { $files = @(Export-IDixelVisitFilms -Conn $ixConn -PatientID $pid_ -VisitDateYmd $visitYmd -OutDir $outDir -NamePrefix $namePrefix) }
     else { $files = @(Export-VisitXraysSql -Conn $dimaxisConn -PatientID $pid_ -VisitDateYmd $visitYmd -OutDir $outDir -NamePrefix $namePrefix) }
     $codes = @($codesByKey[(Key $v.病歷編號 $v.就診次數)])
     $notes = @()
@@ -184,7 +195,7 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
                 $pano = @(Export-PanoForVisit $pid_ $visitYmd $outDir $namePrefix $true)
                 if ($pano.Count -gt 0) {
                     $files += $pano
-                    $takenOn = @($pano | ForEach-Object { if ($_ -match '_PAN_(\d{8})_[EW]\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
+                    $takenOn = @($pano | ForEach-Object { if ($_ -match '_PAN_(\d{8})_[EWMR]\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
                     $notes += "$panoSource 環口片（拍攝日 $($takenOn -join '、')）"
                     $kindNote = Get-EzDentPanoKindNote $pano; if ($kindNote) { $notes = @($kindNote) + @($notes) }
                 }
@@ -206,7 +217,7 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
     # 牙周病統合治療（診所 2026-11-28）：有 14 張根尖片的片套（Dimaxis 的
     # 「14 Image FMX」）就附整套，沒有才附環口片。片套要在這次就診當天或之前
     # $perioFmxMaxAgeDays 天內拍的（太舊的不算治療前 X 光）。
-    $hasFmx = $false
+    $hasFmx = $false; $fmxToCheck = $false
     if ($wantPerioXray -and $useWillMaster) {
         # Will-Master has no 片套: a day with many periapicals covering all four
         # quadrants is taken as the full-mouth set (willmaster_export.ps1
@@ -222,6 +233,21 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
             }
         } catch {
             $notes += "Will-Master 全口根尖片查詢失敗：$($_.Exception.Message)"
+        }
+    } elseif ($wantPerioXray -and $useIDixel) {
+        # i-Dixel gives no 片套 and no tooth numbers: a day with 14 or more
+        # periapicals is taken as the set, and a person has to check it.
+        try {
+            $fmx = Get-IDixelFmxSet -Conn $ixConn -PatientID $pid_ -OnOrBeforeYmd $visitYmd -MaxAgeDays $perioFmxMaxAgeDays
+            if ($fmx) {
+                $fmxFiles = @(Export-IDixelFilmRows -Conn $ixConn -PatientID $pid_ -Films $fmx.Films -OutDir $outDir -NamePrefix $namePrefix)
+                foreach ($f in $fmxFiles) { if ($files -notcontains $f) { $files += $f } }    # taken today: already exported above
+                $hasFmx = $fmxFiles.Count -gt 0; $fmxToCheck = $hasFmx
+                $shown = "{0}/{1}/{2}" -f $fmx.Date.Substring(0, 4), $fmx.Date.Substring(4, 2), $fmx.Date.Substring(6, 2)
+                $notes += "i-Dixel 在 $shown 有 $($fmxFiles.Count) 張根尖片，當作全口根尖片：請確認是不是整套"
+            }
+        } catch {
+            $notes += "i-Dixel 全口根尖片查詢失敗：$($_.Exception.Message)"
         }
     } elseif ($wantPerioXray) {
         try {
@@ -259,7 +285,7 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
                 $pano = @(Export-PanoForVisit $pid_ $visitYmd $outDir $namePrefix (-not $wantSameDayPano))
                 if ($pano.Count -gt 0) {
                     $files += $pano
-                    $takenOn = @($pano | ForEach-Object { if ($_ -match '_PAN_(\d{8})_[EW]\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
+                    $takenOn = @($pano | ForEach-Object { if ($_ -match '_PAN_(\d{8})_[EWMR]\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
                     $notes += "$panoSource 環口片（拍攝日 $($takenOn -join '、')）"
                     $kindNote = Get-EzDentPanoKindNote $pano; if ($kindNote) { $notes = @($kindNote) + @($notes) }
                 } elseif ($wantSameDayPano) {
@@ -271,6 +297,27 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
                 }
             } catch {
                 $notes += "$panoSource 查詢失敗：$($_.Exception.Message)"
+            }
+        }
+    }
+
+    # 較早的環口片（site.olderFilms，第三間診所 2026-12-25 要求自動找舊片）：91021C~23C
+    # 除了上面找到的，再列出前一次拍的；91018C 當天有拍時也列出前一次拍的。那間診所
+    # 2026/11 每次就診只附一張，有時附當天的、有時附較早的，程式分不出來，所以由人挑選。
+    $olderPanoPick = ''
+    if ($useIDixel -and $script:Site.OlderFilms -and -not $hasFmx -and ($wantPerioXray -or $codes -contains '91018C')) {
+        $panoDates = @($files | ForEach-Object { if ($_ -match '_PAN_(\d{8})_') { $Matches[1] } } | Sort-Object -Unique)
+        if ($panoDates.Count -gt 0 -and ($wantPerioXray -or $panoDates -contains $visitYmd)) {
+            try {
+                $earlier = @(Export-IDixelEarlierPano -Conn $ixConn -PatientID $pid_ -BeforeYmd $panoDates[0] -OutDir $outDir -NamePrefix $namePrefix | Where-Object { $files -notcontains $_ })
+                if ($earlier.Count -gt 0) {
+                    $files += $earlier
+                    $all = @($files | ForEach-Object { if ($_ -match '_PAN_(\d{8})_') { $Matches[1] } } | Sort-Object -Unique -Descending)
+                    $notes += "也列出較早的環口片（拍攝日 $($all[-1])）"
+                    $olderPanoPick = "列出 $($all.Count) 個日期的環口片（$($all -join '、')）：請把要附的按「確認」，其他按「有誤」"
+                }
+            } catch {
+                $notes += "較早的環口片查詢失敗：$($_.Exception.Message)"
             }
         }
     }
@@ -290,11 +337,22 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
     $needsBothDirections = $hasPreOpCode -and $hasPostOpCode
     $needsPeriapicalOnly = @($codes | Where-Object { $_ -in $periapicalOnlyCodes }).Count -gt 0
 
+    # 根管治療的術前片常是之前拍的（site.olderFilms，第三間診所 2026-12-25）：先找出
+    # 較早的根尖片；當天的片已經夠確定時不列（見下方 $useOlderPa）。90015C 單獨申報、
+    # 當天有拍根尖片時，術前片就是當天的，不用找。
+    $olderPaFiles = @(); $coverage = $null
+    $endoCode = @($codes | Where-Object { $_ -eq $rootCanalPreOpCode -or $_ -in $rootCanalPostOpCodes -or $_ -in $difficultCase2FilmCodes -or $_ -in $difficultCase3FilmCodes })
+    $preOpOnly = $endoCode.Count -gt 0 -and @($endoCode | Where-Object { $_ -ne $rootCanalPreOpCode }).Count -eq 0
+    if ($useIDixel -and $script:Site.OlderFilms -and $endoCode.Count -gt 0 -and -not ($preOpOnly -and $periapicalFiles.Count -gt 0)) {
+        try { $olderPaFiles = @(Export-IDixelEarlierPeriapicals -Conn $ixConn -PatientID $pid_ -BeforeYmd $visitYmd -OutDir $outDir -NamePrefix $namePrefix | Where-Object { $files -notcontains $_ }) }
+        catch { $notes += "較早的根尖片查詢失敗：$($_.Exception.Message)" }
+    }
+
     # 90015C 的術前片：根尖片找不到時，也可以用舊的環口片頂替（使用者
     # 2026-11-27 新增的規則）。只適用於術前這一張——90001C 家族的術後片
     # 一定要根尖片，環口片不能頂替，所以只在完全沒有根尖片時才查環口片。
     $preOpPanoFiles = @()
-    if ($hasPreOpCode -and $periapicalFiles.Count -eq 0) {
+    if ($hasPreOpCode -and $periapicalFiles.Count -eq 0 -and $olderPaFiles.Count -eq 0) {
         if (-not $panoConn) {
             $notes += "90015C術前片：$panoSource 未連線，環口片未查"
         } else {
@@ -302,7 +360,7 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
                 $preOpPanoFiles = @(Export-PanoForVisit $pid_ $visitYmd $outDir $namePrefix $true)
                 if ($preOpPanoFiles.Count -gt 0) {
                     $files += $preOpPanoFiles
-                    $takenOn = @($preOpPanoFiles | ForEach-Object { if ($_ -match '_PAN_(\d{8})_[EW]\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
+                    $takenOn = @($preOpPanoFiles | ForEach-Object { if ($_ -match '_PAN_(\d{8})_[EWMR]\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
                     $notes += "90015C術前片改用${panoSource}環口片（拍攝日 $($takenOn -join '、')）"
                     $kindNote = Get-EzDentPanoKindNote $preOpPanoFiles; if ($kindNote) { $notes = @($kindNote) + @($notes) }
                 }
@@ -349,7 +407,10 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
             $needsPeriapical = $true
             $note = "需 $($requiredStages.Count) 張根尖片（$(($requiredStages | ForEach-Object { @{pre='術前';intra='術中插針';post='術後'}[$_] }) -join '+')），目前 0 張"
             if ($preOpPanoFiles.Count -gt 0) { $note += "；90015C術前已用環口片頂替，但其餘方向仍需根尖片" }
+            if ($olderPaFiles.Count -gt 0) { $note = "需要$wantText，當天沒有根尖片，只有較早拍的" }
             $notes += $note
+        } elseif ($periapicalFiles.Count -lt $requiredStages.Count -and $periapicalFiles.Count + $olderPaFiles.Count -ge $requiredStages.Count) {
+            $notes += "需要$wantText，當天只有 $($periapicalFiles.Count) 張根尖片，其餘要從較早拍的裡面挑"
         } elseif ($periapicalFiles.Count -lt $requiredStages.Count) {
             $needsPeriapical = $true
             $notes += "需 $($requiredStages.Count) 張根尖片，目前只匯出到 $($periapicalFiles.Count) 張，一定不齊全（未呼叫 AI 判讀，張數已經不夠）"
@@ -370,7 +431,7 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
                 $pickNote = "需要$wantText，AI 沒辦法確定是哪幾張，當天的 $($periapicalFiles.Count) 張根尖片全部列出來：請把要附的按「確認」，其他按「有誤」"
             }
         }
-    } elseif ($needsPeriapicalOnly -and $periapicalFiles.Count -eq 0 -and $preOpPanoFiles.Count -eq 0) {
+    } elseif ($needsPeriapicalOnly -and $periapicalFiles.Count -eq 0 -and $preOpPanoFiles.Count -eq 0 -and -not ($olderPaFiles.Count -gt 0 -and @($codes | Where-Object { $_ -in $periapicalOnlyCodes -and $_ -ne $rootCanalPreOpCode }).Count -eq 0)) {
         $needsPeriapical = $true
         $missingCodes = (@($codes | Where-Object { $_ -in $periapicalOnlyCodes }) -join '、')
         $notes += "$missingCodes 缺根尖片"
@@ -396,7 +457,7 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
                     $pano = @(Export-PanoForVisit $pid_ $visitYmd $outDir $namePrefix $true)
                     if ($pano.Count -gt 0) {
                         $files += $pano
-                        $takenOn = @($pano | ForEach-Object { if ($_ -match '_PAN_(\d{8})_[EW]\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
+                        $takenOn = @($pano | ForEach-Object { if ($_ -match '_PAN_(\d{8})_[EWMR]\d+\.jpg$') { $Matches[1] } } | Select-Object -Unique)
                         $notes += "$panoSource 環口片（拍攝日 $($takenOn -join '、')）"
                         $kindNote = Get-EzDentPanoKindNote $pano; if ($kindNote) { $notes = @($kindNote) + @($notes) }
                     }
@@ -415,6 +476,17 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
         }
     }
 
+    # The earlier periapicals join the list last, so the counts above are the day's own
+    # films. Not when the AI already found every film it needs among the day's.
+    $useOlderPa = $olderPaFiles.Count -gt 0 -and -not ($coverage -and $coverage.Satisfied -and -not $coverage.NoAi)
+    if ($useOlderPa) {
+        $files += $olderPaFiles
+        foreach ($f in $olderPaFiles) { if ($f -match '_INTRA_(\d{4})(\d{2})(\d{2})_') { $stageByFile[(Split-Path $f -Leaf)] = "較早拍的根尖片（$($Matches[1])/$($Matches[2])/$($Matches[3])）：可能是術前片，請核對是不是同一顆牙" } }
+        $notes += "也列出較早的根尖片 $($olderPaFiles.Count) 張"
+        $pickNote = "$(if ($wantText) { "需要$wantText" } elseif ($preOpOnly) { '需要術前根尖片 1 張' } else { '需要術後根尖片，診所有時也附術前片' })；當天 $($periapicalFiles.Count) 張、較早拍的 $($olderPaFiles.Count) 張根尖片全部列出來：請核對牙位，把要附的按「確認」，其他按「有誤」"
+    }
+    if ($olderPanoPick) { $pickNote = (@($pickNote, $olderPanoPick) | Where-Object { $_ }) -join '；' }
+
     # Will-Master keeps the tooth numbers chosen when a periapical was taken
     # (Dimaxis keeps none): shown beside each film, after the AI's reading if any.
     if ($useWillMaster) {
@@ -424,6 +496,26 @@ foreach ($v in ($missingVisits | Sort-Object 就診日期, 病歷編號)) {
             $leaf = Split-Path $f -Leaf
             $stageByFile[$leaf] = (@($stageByFile[$leaf], "Will-Master 記錄的牙位：$t") | Where-Object { $_ }) -join '，'
         }
+    }
+
+    # i-Dixel: beside each film, whether its direction was changed or is unsure;
+    # and what a person has to know about this visit (RAY not searched, a picture
+    # left out). RAY is only mentioned where a panoramic could have been used.
+    if ($useIDixel) {
+        $directionCheck = $false
+        foreach ($f in $files) {
+            $t = Get-IDixelFilmNote $f
+            if (-not $t) { continue }
+            $directionCheck = $true
+            $leaf = Split-Path $f -Leaf
+            $stageByFile[$leaf] = (@($stageByFile[$leaf], $t) | Where-Object { $_ }) -join '，'
+        }
+        # A visit with 需挑選 is never uploaded automatically.
+        if (-not $pickNote -and $fmxToCheck) { $pickNote = '這些根尖片是用張數判斷成全口片套的，請確認是不是整套' }
+        if (-not $pickNote -and $directionCheck) { $pickNote = '有片子的方向要核對（看片子旁的說明），請對照 TROPHY 確認左右再按「確認」' }
+        $panoUsable = $wantSameDayPano -or $wantPerioXray -or $wantPanoRequired -or $hasPreOpCode -or $prePostCodes.Count -gt 0 -or @($codes | Where-Object { $_ -in $panoOkCodes }).Count -gt 0
+        $ixNotes = @(Receive-IDixelNotes $ixConn | Where-Object { $panoUsable -or $_ -notlike '*RAY 環口片*' })
+        $notes = @($ixNotes | Where-Object { $_ -like '⚠*' }) + @($notes) + @($ixNotes | Where-Object { $_ -notlike '⚠*' })
     }
 
     Write-Host (" exported={0} {1}" -f $files.Count, ($notes -join '；'))

@@ -36,6 +36,9 @@ Claude Code 都會讀專案根目錄的 `AGENTS.md`；Claude Code 另外透過 `
    `film_cache.json`、`xray_staging\`、`cooper_backup\`、`perio_forms\`、密碼檔都
    已列在 `.gitignore`，不要改掉。
 
+> **這是「i-Dixel ＋ RAY」版（分支 `idixel-ray`）。** 診所的根尖片在 Dimaxis 或 Will-Master、環口片在 EzDent-i 的話，不要用這一份，
+> 請改下載 `main` 版。每間診所的位置都寫在自己電腦的 `attachment_settings.json`，不要拿別間的設定檔或程式檔來用。
+
 ## 1. 這套工具假設的環境（先跟使用者對一下）
 
 | 項目 | 程式現在支援的 | 不一樣時 |
@@ -44,6 +47,7 @@ Claude Code 都會讀專案根目錄的 `AGENTS.md`；Claude Code 另外透過 `
 | 根尖片 | Planmeca **Dimaxis**（SOLID 資料庫，ScanX 等掃描器掃進 Dimaxis 的也算） | 要改寫 `dimaxis_sql_export.ps1` 的對應程式 |
 | 環口片 | VATECH **EzDent-i**（PostgreSQL 資料庫 + DICOM 檔） | 要改寫 `ezdent_pano_sql.ps1` 的對應程式 |
 | 根尖片＋環口片（另一種） | HDX WILL **Will-Master**（SQL Server 資料庫 + DICOM 檔，`willmaster_export.ps1`）；用它的診所不需要 Dimaxis、EzDent-i | 只在資料庫主機上驗證過，其他電腦要測試 |
+| 根尖片＋環口片（第三種） | Morita **i-Dixel**（影像分享資料夾，`idixel_export.ps1`）＋ **RAY SMARTDent** 的環口片（本機 PostgreSQL，`ray_pano_export.ps1`）；不需要 Dimaxis、EzDent-i，也不用輸入資料庫密碼 | RAY 只有存放它資料庫的那台電腦查得到，見 README「i-Dixel ＋ RAY」 |
 | 口內照片 | 相機照片自動存到某個網路資料夾，檔名是 `yyyyMMdd_HHmmss.jpg` | 檔名格式不同要改 `nas_photo_scan.ps1` 的 `ConvertFrom-CameraFileName` |
 | 照片辨識 | Claude／OpenAI／Gemini／DeepSeek 其中一家的看圖 API | 在審核頁面的「設定」選 |
 | 健保證明規則 | `nhi_rules.ps1`（這間原始診所的慣例） | **每間診所都要跟醫師逐條確認** |

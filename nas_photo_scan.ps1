@@ -7,10 +7,11 @@
 . "$PSScriptRoot\site_config.ps1"
 $script:CameraFolders = $script:Site.CameraFolders
 
-# Parse "20261125_144124.jpg" or "20261125_144124(0).jpg" -> [datetime]
+# Parse "20261125_144124.jpg" or "20261125_144124(0).jpg" -> [datetime]. Something
+# short may stand in front (third clinic, 2026-12-25: "37-P_20261106_152809.jpg").
 function ConvertFrom-CameraFileName {
     param([string]$FileName)
-    if ($FileName -match '^(\d{8})_(\d{6})') {
+    if ($FileName -match '^(?:[^_]{1,20}_)?(\d{8})_(\d{6})') {
         $d = $matches[1]; $t = $matches[2]
         try {
             return Get-Date -Year ([int]$d.Substring(0,4)) -Month ([int]$d.Substring(4,2)) -Day ([int]$d.Substring(6,2)) `
@@ -27,11 +28,11 @@ function Get-CameraPhotosByDate {
     $dateStr = $Date.ToString('yyyyMMdd')
     $files = foreach ($folder in $script:CameraFolders) {
         if (Test-Path $folder) {
-            Get-ChildItem -Path $folder -Filter "$dateStr*.jpg" -File -ErrorAction SilentlyContinue |
-                Where-Object { $_.BaseName -notmatch '\(\d+\)$' }
+            Get-ChildItem -Path $folder -Filter "*$dateStr*.jpg" -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.BaseName -notmatch '\(\d+\)$' -and $_.Name -match "^(?:[^_]{1,20}_)?${dateStr}_\d{6}" }
         }
     }
-    return ,($files | Sort-Object Name)
+    return ,($files | Sort-Object { ConvertFrom-CameraFileName $_.Name }, Name)
 }
 
 # Photo files taken from $From to $To inclusive (by the date in the file
@@ -44,10 +45,10 @@ function Get-CameraPhotosInRange {
     $files = foreach ($folder in $script:CameraFolders) {
         if (Test-Path $folder) {
             Get-ChildItem -Path $folder -Filter '*.jpg' -File -ErrorAction SilentlyContinue |
-                Where-Object { $_.BaseName -notmatch '\(\d+\)$' -and $_.Name -match '^(\d{8})_\d{6}' -and $Matches[1] -ge $fromStr -and $Matches[1] -le $toStr }
+                Where-Object { $_.BaseName -notmatch '\(\d+\)$' -and $_.Name -match '^(?:[^_]{1,20}_)?(\d{8})_\d{6}' -and $Matches[1] -ge $fromStr -and $Matches[1] -le $toStr }
         }
     }
-    return @($files | Sort-Object Name)    # callers wrap the call in @()
+    return @($files | Sort-Object { ConvertFrom-CameraFileName $_.Name }, Name)    # callers wrap the call in @()
 }
 
 # Groups one date's photos into "shots": consecutive photos within
@@ -64,7 +65,7 @@ function Group-CameraPhotosByShot {
         $groups = New-Object System.Collections.Generic.List[object]
         $current = $null
         $lastTime = $null
-        foreach ($f in ($all | Sort-Object Name)) {
+        foreach ($f in ($all | Sort-Object { ConvertFrom-CameraFileName $_.Name }, Name)) {
             $t = ConvertFrom-CameraFileName $f.Name
             if (-not $t) { continue }
             if ($current -and $lastTime -and (($t - $lastTime).TotalSeconds -le $GapSeconds)) {

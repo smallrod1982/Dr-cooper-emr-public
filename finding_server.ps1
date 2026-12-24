@@ -43,6 +43,7 @@ try {
     . "$PSScriptRoot\dimaxis_sql_export.ps1"
     . "$PSScriptRoot\ezdent_pano_sql.ps1"
     . "$PSScriptRoot\willmaster_export.ps1"
+    . "$PSScriptRoot\idixel_export.ps1"
     . "$PSScriptRoot\finding_ai.ps1"
 } catch { Write-Host "執行中斷：$($_.Exception.Message)"; exit 1 }
 
@@ -96,22 +97,29 @@ function Get-VisitFilms($r) {
     $films = New-Object System.Collections.ArrayList; $notes = New-Object System.Collections.ArrayList
     # Will-Master (a clinic whose films are all in it, 2026-12-10): that day's
     # films, and for the pano codes an older pano when the day has none.
-    $wm = $script:Site.XraySystem -eq 'willmaster'
+    # i-Dixel (with RAY's panoramics, 2026-12-24) goes the same way; $script:WmConn is whichever.
+    $ix = $script:Site.XraySystem -eq 'idixel'
+    $wm = $ix -or $script:Site.XraySystem -eq 'willmaster'
+    $wmName = $(if ($ix) { 'i-Dixel' } else { 'Will-Master' })
     if ($wm) {
         for ($try = 1; $try -le 2; $try++) {
             try {
                 if (-not $script:WmConn) {
                     if (((Get-Date) - $script:WmFailedAt).TotalSeconds -lt 60) { throw $script:WmError }
-                    try { $script:WmConn = Connect-WillMasterDb -NoPrompt } catch { $script:WmFailedAt = Get-Date; $script:WmError = "連不到 Will-Master 的資料庫（一分鐘後可再試）：$($_.Exception.Message)"; throw $script:WmError }
+                    try { $script:WmConn = $(if ($ix) { Connect-IDixelFilms } else { Connect-WillMasterDb -NoPrompt }) } catch { $script:WmFailedAt = Get-Date; $script:WmError = "連不到 $wmName 的$(if ($ix) { "影像資料夾" } else { "資料庫" })（一分鐘後可再試）：$($_.Exception.Message)"; throw $script:WmError }
                 }
-                $got = @(Export-WillMasterVisitFilms -Conn $script:WmConn -PatientID $r.Pid -VisitDateYmd $ymd -OutDir $filmDir -NamePrefix $vkey)
+                if ($ix) { $got = @(Export-IDixelVisitFilms -Conn $script:WmConn -PatientID $r.Pid -VisitDateYmd $ymd -OutDir $filmDir -NamePrefix $vkey) }
+                else { $got = @(Export-WillMasterVisitFilms -Conn $script:WmConn -PatientID $r.Pid -VisitDateYmd $ymd -OutDir $filmDir -NamePrefix $vkey) }
                 if (@($got | Where-Object { $_ -match '_PAN_' }).Count -eq 0 -and ($r.Code -in $panoCodes -or $got.Count -eq 0)) {
-                    $got += @(Export-WillMasterVisitPano -Conn $script:WmConn -PatientID $r.Pid -VisitDateYmd $ymd -OutDir $filmDir -NamePrefix $vkey -AllowOlder:($r.Code -in $panoCodes))
+                    if ($ix) { $got += @(Export-IDixelVisitPano -Conn $script:WmConn -PatientID $r.Pid -VisitDateYmd $ymd -OutDir $filmDir -NamePrefix $vkey -AllowOlder:($r.Code -in $panoCodes)) }
+                    else { $got += @(Export-WillMasterVisitPano -Conn $script:WmConn -PatientID $r.Pid -VisitDateYmd $ymd -OutDir $filmDir -NamePrefix $vkey -AllowOlder:($r.Code -in $panoCodes)) }
                 }
                 foreach ($f in $got) {
-                    $d = $(if ($f -match '_(?:PAN|INTRA)_(\d{4})(\d{2})(\d{2})_W') { "$($Matches[1])/$($Matches[2])/$($Matches[3])" } else { $r.Date })
-                    [void]$films.Add([ordered]@{ file = [IO.Path]::GetFileName($f); kind = $(if ($f -match '_PAN_') { '環口片' } else { '根尖片／咬翼片' }); date = $d; source = 'Will-Master'; older = ($d -ne $r.Date) })
+                    $d = $(if ($f -match '_(?:PAN|INTRA)_(\d{4})(\d{2})(\d{2})_[WMR]') { "$($Matches[1])/$($Matches[2])/$($Matches[3])" } else { $r.Date })
+                    [void]$films.Add([ordered]@{ file = [IO.Path]::GetFileName($f); kind = $(if ($f -match '_PAN_') { '環口片' } else { '根尖片／咬翼片' }); date = $d; source = $(if ($ix) { Get-IDixelFileSource $f } else { 'Will-Master' }); older = ($d -ne $r.Date) })
+                    if ($ix) { $t = Get-IDixelFilmNote $f; if ($t) { [void]$notes.Add($t) } }
                 }
+                if ($ix) { foreach ($t in @(Receive-IDixelNotes $script:WmConn)) { [void]$notes.Add($t) } }
                 break
             } catch {
                 if ($script:WmConn) { try { $script:WmConn.Close() } catch {}; $script:WmConn = $null; if ($try -eq 1) { continue } }

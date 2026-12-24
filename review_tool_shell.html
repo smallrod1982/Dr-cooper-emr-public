@@ -628,7 +628,7 @@ function decisionClass(id){
 // the file name, so a film or photo from another day stands out):
 //   camera photo   20261123_144124.jpg       -> 2026/11/23 14:41
 //   EzDent-i pano  ..._PAN_20261123_E21007    -> 2026/11/23
-//   Will-Master    ..._INTRA_20261123_W144124512 (and _PAN_) -> 2026/11/23
+//   Will-Master    ..._INTRA_20261123_W144124512 (and _PAN_) -> 2026/11/23; i-Dixel _M, RAY _R the same
 //   Dimaxis film   4349_1123_INTRA_13.jpg     -> 11/23 of the visit's year
 function shotInfo(item){
   const f = String(item.source || item.file || '').split(/[\\/]/).pop();
