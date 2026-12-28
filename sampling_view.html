@@ -25,6 +25,8 @@
   .pt.cur{background:#f5f3ff;border-left-color:var(--accent);font-weight:700}
   .pt .sn{flex:none;width:32px;font-size:12px;color:var(--muted);text-align:right} .pt .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .pt .dt{font-size:12px;color:var(--muted)} .pt .w{flex:none;color:#b45309;font-size:13px}
+  .pt .ok{flex:none;color:#15803d;font-weight:700} #todo{margin:4px 10px 0;padding:8px 10px;border-radius:6px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:13.5px;line-height:1.6} #todo.done{background:#f0fdf4;border-color:#bbf7d0;color:#166534} #todo div{display:flex;justify-content:space-between}
+  #confirm{position:sticky;bottom:-14px;margin:14px -16px -14px;padding:10px 16px;background:#fff;border-top:1px solid var(--line);display:flex;align-items:center;gap:10px} #confirm .main{flex:1;padding:9px;background:#15803d;border-color:#15803d} #confirm b{flex:1;color:#15803d}
   .empty{padding:24px 14px;color:var(--muted);line-height:1.7}
   #viewer{display:flex;flex-direction:column;min-width:0;background:#0f172a;color:#e2e8f0}
   #tabs{display:flex;gap:6px;padding:6px 10px;background:#1e293b}
@@ -45,7 +47,7 @@
   #grid .tile:hover{outline:2px solid #a78bfa}
   #chart{overflow:auto;background:#fff;border-left:1px solid var(--line);padding:14px 16px}
   #who{font-size:19px;font-weight:700} #who small{font-size:14px;font-weight:400;color:var(--muted);margin-left:6px}
-  #meta{color:var(--muted);line-height:1.6} #nav{float:right;display:flex;gap:6px} #nav button{padding:4px 9px} kbd{font:inherit;font-size:13px;border:1px solid #cbd5e1;border-bottom-width:2px;border-radius:4px;padding:0 5px;background:#f8fafc}
+  #meta{color:var(--muted);line-height:1.6;clear:right} #nav{float:right;display:flex;gap:6px} #nav button{padding:4px 9px} kbd{font:inherit;font-size:13px;border:1px solid #cbd5e1;border-bottom-width:2px;border-radius:4px;padding:0 5px;background:#f8fafc}
   .note{padding:7px 10px;border-radius:6px;font-size:13.5px;line-height:1.55;background:#fffbeb;color:#92400e;border:1px solid #fde68a;margin:8px 0}
   .visit{margin-top:12px;border:1px solid var(--line);border-radius:8px;overflow:hidden} .visit.other{opacity:.75}
   .visit>h2{margin:0;padding:7px 12px;font-size:15px;background:#f5f3ff} .visit.other>h2{background:#f1f5f9} .visit>h2 small{font-weight:400;color:var(--muted);margin-left:8px}
@@ -125,6 +127,7 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let cases = [], month = '', cur = null, images = null, tab = 'attached', pics = [], idx = 0, grid = false, live = false;
+let confirmed = {};    // case id -> when 「醫師確認」 was pressed, on any PC
 let edit = null;    // the line being corrected: { v, l, vals: { s, o, a, t, p, r } }
 const FIELDS = [['s', '主訴'], ['o', '檢查'], ['a', '診斷'], ['t', '處置'], ['p', '計畫'], ['r', '備註']];
 const view = { scale: 1, x: 0, y: 0, fitScale: 1, inv: false };
@@ -156,7 +159,7 @@ async function load(fresh){
   try {
     const d = await api('/api/cases', { m, fresh: fresh ? 1 : 0 });
     if (m !== month) return;
-    cases = d.cases; live = d.live; edit = null; setMode();
+    cases = d.cases; confirmed = d.confirmed; live = d.live; edit = null; setMode();
     const docs = [...new Set(cases.map(c => c.doctor))], was = localStorage.getItem('sampling_doctor') || '';
     $('doctor').innerHTML = `<option value="">全部醫師（${cases.length}）</option>` + docs.map(n => `<option value="${esc(n)}">${esc(n)}（${cases.filter(c => c.doctor === n).length}）</option>`).join('');
     $('doctor').value = docs.includes(was) ? was : '';
@@ -176,10 +179,12 @@ function mine(){
   return cases.filter(c => !d || c.doctor === d).sort((a, b) => docs.indexOf(a.doctor) - docs.indexOf(b.doctor) || a.serial - b.serial);
 }
 function drawList(){
-  const l = mine(); let html = '', doc = null;
+  const l = mine(), all = new Set(cases.map(c => c.doctor)), left = n => cases.filter(c => (!n || c.doctor === n) && !confirmed[c.id]).length; let html = '', doc = null;
+  for (const o of $('doctor').options) { const n = left(o.value); o.textContent = `${o.value || '全部醫師'}（${n ? `還有 ${n} 筆沒確認` : '都確認了'}）`; }
+  if (!$('doctor').value && cases.length) html = left('') ? `<div id="todo"><b>還沒確認 ${left('')} 筆</b>${[...all].filter(left).map(n => `<div><span>${esc(n)}</span><span>${left(n)} 筆</span></div>`).join('')}</div>` : '<div id="todo" class="done"><b>全部都確認了</b></div>';
   for (const c of l) {
-    if (c.doctor !== doc) { doc = c.doctor; html += `<h3>${esc(doc)} 醫師</h3>`; }
-    html += `<button class="pt ${cur && cur.id === c.id ? 'cur' : ''}" data-id="${esc(c.id)}"><span class="sn">${c.serial}</span><span class="nm">${esc(c.name || c.pid)}</span>${c.warn.length ? `<span class="w" title="${esc(c.warn.join('\n'))}">⚠</span>` : ''}<span class="dt">${esc(c.to.slice(5))}</span></button>`;
+    if (c.doctor !== doc) { doc = c.doctor; const n = cases.filter(x => x.doctor === doc).length; html += `<h3>${esc(doc)} 醫師　已確認 ${n - left(doc)}／${n}</h3>`; }
+    html += `<button class="pt ${cur && cur.id === c.id ? 'cur' : ''}" data-id="${esc(c.id)}"><span class="sn">${c.serial}</span><span class="nm">${esc(c.name || c.pid)}</span>${c.warn.length ? `<span class="w" title="${esc(c.warn.join('\n'))}">⚠</span>` : ''}${confirmed[c.id] ? `<span class="ok" title="醫師確認 ${esc(confirmed[c.id])}">✔</span>` : ''}<span class="dt">${esc(c.to.slice(5))}</span></button>`;
   }
   $('list').innerHTML = html || '<div class="empty">沒有資料。</div>';
   for (const b of $('list').querySelectorAll('.pt')) b.onclick = () => select(b.dataset.id);
@@ -211,11 +216,27 @@ function drawChart(){
         ${isEdit(vi, li) ? editForm(x) : `<dl>${FIELDS.map(([k, n]) => x[k] ? `<dt>${n}</dt><dd>${esc(x[k])}</dd>` : '').join('')}</dl>`}
         ${x.msg ? `<div class="msg">${esc(x.msg)}</div>` : ''}</div>`).join('')}
       ${v.drugs.length ? `<div class="item"><b>處方</b>${v.drugs.map(d => `<div>${esc(d.name || d.code)}　<span class="dx">每次 ${esc(d.dose)}　${esc(d.freq)}　${esc(d.days)} 天</span></div>`).join('')}</div>` : ''}
-    </section>`).join('')}`;
+    </section>`).join('')}
+    <div id="confirm">${confirmed[c.id] ? `<b>✔ 醫師已確認（${esc(confirmed[c.id])}）</b><button id="cfmBtn">取消確認</button>` : '<button id="cfmBtn" class="main">醫師確認</button>'}</div>`;
+  $('cfmBtn').onclick = () => confirmCase(c);
   $('prev').onclick = () => move(-1); $('next').onclick = () => move(1);
   for (const b of $('chart').querySelectorAll('.ed')) b.onclick = () => startEdit(+b.dataset.v, +b.dataset.l);
   if (edit) wireEdit();
 }
+
+// ---- 醫師確認 ----
+async function confirmCase(c){
+  const done = !confirmed[c.id];
+  if (done && edit) { alert('這一筆還在修改中，請先寫入或取消，再按「醫師確認」。'); return; }
+  $('cfmBtn').disabled = true;
+  try { const d = await api('/api/confirm', null, { month, id: c.id, done }); if (d.month === month) { confirmed = d.confirmed; drawList(); } } catch (e) { alert(e.message); }
+  if (!edit) { const y = $('chart').scrollTop; drawChart(); $('chart').scrollTop = y; } else $('cfmBtn').disabled = false;
+}
+// Another PC may have confirmed some meanwhile.
+window.addEventListener('focus', async () => {
+  if (!cases.length || $('reload').disabled) return;
+  const m = month; try { const d = await api('/api/confirmed', { m }); if (m !== month || JSON.stringify(d.confirmed) === JSON.stringify(confirmed)) return; confirmed = d.confirmed; drawList(); if (!edit) drawChart(); } catch (e) {}
+});
 
 // ---- correcting the chart ----
 const lineOf = () => cur.visits[edit.v].lines[edit.l];

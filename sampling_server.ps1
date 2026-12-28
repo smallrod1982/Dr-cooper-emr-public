@@ -95,12 +95,19 @@ while ($listener.IsListening) {
             Send-Json $ctx 200 @{ months = [string[]]@(Get-SamplingMonths) }
         } elseif ($path -eq '/api/cases') {
             $cs = @(Get-LoadedCases $month -Fresh:($q['fresh'] -eq '1'))
-            Send-Json $ctx 200 @{ month = $month; live = (Get-FindingLive); checked = [bool]$script:Checked[$month]; cases = @($cs | ForEach-Object { ConvertTo-CaseJson $_ }) }
+            Send-Json $ctx 200 @{ month = $month; live = (Get-FindingLive); checked = [bool]$script:Checked[$month]; confirmed = (Get-SamplingConfirmed $month $cs); cases = @($cs | ForEach-Object { ConvertTo-CaseJson $_ }) }
         } elseif ($path -eq '/api/checks') {
             $cs = @(Get-LoadedCases $month)
             if (-not $script:Checked[$month]) { Add-SamplingChecks $cs; $script:Checked[$month] = $true }
             $w = @{}; foreach ($c in $cs) { $w[$c.Id] = [string[]]@($c.Warn) }
             Send-Json $ctx 200 @{ month = $month; warn = $w }
+        } elseif ($path -eq '/api/confirmed') {    # asked again whenever the page is looked at: another PC may have confirmed some
+            Send-Json $ctx 200 @{ month = $month; confirmed = (Get-SamplingConfirmed $month @(Get-LoadedCases $month)) }
+        } elseif ($path -eq '/api/confirm' -and $isPost) {
+            $body = Read-Body $req; $m = [string]$body.month; $c = Get-LoadedCase $m ([string]$body.id)
+            if (-not $c) { Send-Json $ctx 404 @{ error = '清單裡找不到這一筆，請重新整理。' }; continue }
+            try { Set-SamplingConfirmed $m $c ([bool]$body.done) } catch { Send-Json $ctx 400 @{ error = "沒有記到：$($_.Exception.Message)" }; continue }
+            Send-Json $ctx 200 @{ month = $m; confirmed = (Get-SamplingConfirmed $m @(Get-LoadedCases $m)) }
         } elseif ($path -eq '/api/images') {
             $c = Get-LoadedCase $month ([string]$q['id'])
             if (-not $c) { Send-Json $ctx 404 @{ error = '清單裡找不到這一筆，請重新整理。' }; continue }

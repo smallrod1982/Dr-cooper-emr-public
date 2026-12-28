@@ -41,6 +41,26 @@ function Save-SamplingList([string]$Month, $Cases) {
     Move-Item -LiteralPath $tmp -Destination $p -Force
 }
 
+# 「醫師確認」 (2026-12-28, the clinic: 「醫師看過沒問題可以加個 醫師確認 按鈕嗎 ? 讓助理可以知道還有誰還沒看過抽審」):
+# one small file per confirmed case, so two PCs confirming at once cannot lose each other's, and apart
+# from the list, so importing it again keeps them. The name holds the visit too: a 流水號 that came to
+# mean another visit is not confirmed. When: the file's time. Who sat there is not known, only which PC.
+function Get-SamplingConfirmPath([string]$Month, $Case) {
+    if ($Month -notmatch '^\d{5}$') { throw "費用年月的格式不對：$Month" }
+    return (Join-Path (Join-Path (Get-SamplingDir) "${Month}_confirmed") "$($Case.Id)_$($Case.Pid)_$($Case.VisitNo).txt")
+}
+function Get-SamplingConfirmed([string]$Month, $Cases) {    # case Id -> yyyy/MM/dd HH:mm
+    $have = @{}; $dir = Join-Path (Get-SamplingDir) "${Month}_confirmed"; $out = @{}
+    if (Test-Path -LiteralPath $dir) { foreach ($f in (Get-ChildItem -LiteralPath $dir -File -Filter *.txt)) { $have[$f.Name] = $f.LastWriteTime } }
+    foreach ($c in $Cases) { $n = Split-Path (Get-SamplingConfirmPath $Month $c) -Leaf; if ($have.ContainsKey($n)) { $out[$c.Id] = $have[$n].ToString('yyyy/MM/dd HH:mm', [Globalization.CultureInfo]::InvariantCulture) } }
+    return $out
+}
+function Set-SamplingConfirmed([string]$Month, $Case, [bool]$Done) {
+    $p = Get-SamplingConfirmPath $Month $Case
+    if ($Done) { [void][IO.Directory]::CreateDirectory((Split-Path $p -Parent)); [IO.File]::WriteAllText($p, $env:COMPUTERNAME) }
+    elseif (Test-Path -LiteralPath $p) { [IO.File]::Delete($p) }
+}
+
 function Test-SamplingRocDate([string]$s) {
     if ($s -notmatch '^\d{6,7}$') { return $false }
     $s = $s.PadLeft(7, '0'); $d = [datetime]::MinValue
