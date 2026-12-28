@@ -45,7 +45,7 @@
   #grid .tile:hover{outline:2px solid #a78bfa}
   #chart{overflow:auto;background:#fff;border-left:1px solid var(--line);padding:14px 16px}
   #who{font-size:19px;font-weight:700} #who small{font-size:14px;font-weight:400;color:var(--muted);margin-left:6px}
-  #meta{color:var(--muted);line-height:1.6} #nav{float:right;display:flex;gap:6px}
+  #meta{color:var(--muted);line-height:1.6} #nav{float:right;display:flex;gap:6px} #nav button{padding:4px 9px} kbd{font:inherit;font-size:13px;border:1px solid #cbd5e1;border-bottom-width:2px;border-radius:4px;padding:0 5px;background:#f8fafc}
   .note{padding:7px 10px;border-radius:6px;font-size:13.5px;line-height:1.55;background:#fffbeb;color:#92400e;border:1px solid #fde68a;margin:8px 0}
   .visit{margin-top:12px;border:1px solid var(--line);border-radius:8px;overflow:hidden} .visit.other{opacity:.75}
   .visit>h2{margin:0;padding:7px 12px;font-size:15px;background:#f5f3ff} .visit.other>h2{background:#f1f5f9} .visit>h2 small{font-weight:400;color:var(--muted);margin-left:8px}
@@ -65,7 +65,11 @@
   #dlg{position:fixed;inset:0;background:rgba(15,23,42,.55);display:none;align-items:center;justify-content:center;z-index:20}
   #dlg .box{background:#fff;border-radius:12px;padding:20px 24px;width:min(720px,94vw);box-shadow:0 20px 50px rgba(0,0,0,.35)}
   #dlg h2{margin:0 0 8px;font-size:19px} #dlg p{margin:0 0 10px;color:var(--muted);line-height:1.6}
-  #dlg textarea{width:100%;height:260px;border:1px solid #cbd5e1;border-radius:6px;padding:8px;font-family:Consolas,"Microsoft JhengHei",monospace;font-size:14px;white-space:pre}
+  #dlg textarea{width:100%;height:180px;border:1px solid #cbd5e1;border-radius:6px;padding:8px;font-family:Consolas,"Microsoft JhengHei",monospace;font-size:14px;white-space:pre}
+  #dlg ol{margin:0 0 12px;padding-left:22px;line-height:1.7} #dlg code{background:#f1f5f9;border-radius:4px;padding:0 5px}
+  #drop{border:2px dashed #cbd5e1;border-radius:10px;padding:26px 16px;text-align:center;line-height:2} #drop.over{border-color:var(--accent);background:#f5f3ff}
+  #dlg details{margin-top:12px} #dlg summary{cursor:pointer;color:var(--muted)} #dlg details p{margin-top:8px}
+  #dlgMsg.ok{color:#166534} #dlgMsg:not(:empty){margin-top:10px}
   #dlgMsg{white-space:pre-line;color:var(--bad);max-height:150px;overflow:auto;line-height:1.6} .btns{display:flex;gap:8px;margin-top:10px}
 </style>
 </head>
@@ -97,11 +101,20 @@
 </main>
 <div id="dlg"><div class="box">
   <h2>匯入抽審名單</h2>
-  <p>從 Excel 把名單整塊複製，貼在下面。一行一筆，<b>流水號在最前面</b>，後面要有就醫日期或身分證號，程式會跟申報資料核對，對不上的會列出來。</p>
-  <p><label>費用年月 <input type="text" id="impMonth" size="6" maxlength="5"></label>　（同一個月再匯入一次，會換成新的名單）</p>
-  <textarea id="impText" spellcheck="false" placeholder="流水號　身分證號　份數　姓名　出生日期　就醫日期　治療結束日　醫師"></textarea>
+  <ol>
+    <li>從健保署 VPN 下載那個月的抽審資料。</li>
+    <li>找檔名裡有 <code>.SMP.CSV</code> 或 <code>.SMP.TXT</code> 的檔案，兩個內容一樣，選一個就好。PDF 和 <code>HELP_PBC.TXT</code> 不用。</li>
+    <li>放到下面。壓縮檔不用解開，也可以把整個資料夾拖進來。</li>
+  </ol>
+  <div id="drop">把檔案拖到這裡，或<br><button id="pick" class="main">選擇檔案…</button><input type="file" id="file" accept=".csv,.txt,.zip" multiple hidden></div>
+  <details id="paste"><summary>沒有檔案，改用貼上</summary>
+    <p>從 Excel 把名單整塊複製，貼在下面。一行一筆，<b>流水號在最前面</b>，後面要有就醫日期或身分證號。</p>
+    <p><label>費用年月 <input type="text" id="impMonth" size="6" maxlength="5"></label></p>
+    <textarea id="impText" spellcheck="false" placeholder="流水號　身分證號　份數　姓名　出生日期　就醫日期　治療結束日　醫師"></textarea>
+    <div class="btns"><button id="impGo" class="main">匯入貼上的名單</button></div>
+  </details>
   <div id="dlgMsg"></div>
-  <div class="btns"><button id="impGo" class="main">匯入</button><button id="impForce" style="display:none"></button><button id="impCancel">取消</button></div>
+  <div class="btns"><button id="impForce" style="display:none"></button><button id="impCancel">取消</button></div>
 </div></div>
 <div id="cf"><div class="box">
   <h2 id="cfTitle"></h2><div id="cfWho"></div><div id="cfBody"></div>
@@ -186,7 +199,7 @@ function drawChart(){
   const c = cur; if (!c) { $('chart').innerHTML = ''; return; }
   const l = mine(), i = l.indexOf(c);
   $('chart').innerHTML = `
-    <div id="nav"><button id="prev" ${i > 0 ? '' : 'disabled'}>◂ 上一位</button><button id="next" ${i < l.length - 1 ? '' : 'disabled'}>下一位 ▸</button></div>
+    <div id="nav"><button id="prev" ${i > 0 ? '' : 'disabled'}>上一位 <kbd>←</kbd></button><button id="next" ${i < l.length - 1 ? '' : 'disabled'}>下一位 <kbd>→</kbd></button></div>
     <div id="who">${esc(c.name)}<small>${esc(c.pid)}</small></div>
     <div id="meta">流水號 ${c.serial}　${esc(c.sex)}　${c.age == null ? '' : c.age + ' 歲'}（${esc(c.birth.replace(/^0?(\d+)(\d\d)(\d\d)$/, '$1/$2/$3'))} 生）<br>${esc(c.from)}${c.to !== c.from ? ' ～ ' + esc(c.to) : ''}　${esc(c.doctor)} 醫師</div>
     ${c.warn.length ? `<div class="note"><b>要留意</b><br>${c.warn.map(w => '・' + esc(w)).join('<br>')}</div>` : ''}
@@ -323,25 +336,57 @@ $('stage').addEventListener('mousedown', e => { if ($('grid')) return; from = { 
 window.addEventListener('mousemove', e => { if (!from) return; view.x = e.clientX - from.x; view.y = e.clientY - from.y; applyView(); });
 window.addEventListener('mouseup', () => { from = null; $('stage').classList.remove('drag'); });
 $('stage').addEventListener('dblclick', fitFilm);
-$('bri').oninput = applyView; $('con').oninput = applyView; $('inv').onclick = () => { view.inv = !view.inv; applyView(); };
+$('bri').oninput = applyView; $('con').oninput = applyView; $('bri').onchange = $('con').onchange = e => e.target.blur();    // or the arrow keys stay with the slider
+$('inv').onclick = () => { view.inv = !view.inv; applyView(); };
 $('fit').onclick = () => { $('bri').value = $('con').value = 100; view.inv = false; fitFilm(); applyView(); };
 window.addEventListener('resize', fitFilm);
 
 // ---- import ----
-function openImport(){ const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); $('impMonth').value = `${d.getFullYear() - 1911}${String(d.getMonth() + 1).padStart(2, '0')}`; $('impText').value = ''; $('dlgMsg').textContent = ''; $('impForce').style.display = 'none'; $('dlg').style.display = 'flex'; $('impText').focus(); }
-async function doImport(force){
-  $('impGo').disabled = $('impForce').disabled = true; $('dlgMsg').textContent = '核對中…';
+function openImport(){ const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); $('impMonth').value = `${d.getFullYear() - 1911}${String(d.getMonth() + 1).padStart(2, '0')}`; $('impText').value = ''; $('paste').open = false; $('impCancel').textContent = '取消'; say(''); $('dlg').style.display = 'flex'; }
+function say(t, ok){ $('dlgMsg').textContent = t; $('dlgMsg').className = ok ? 'ok' : ''; $('impForce').style.display = 'none'; }
+let lastImport = null;    // [path, body], sent again by 只匯入對得上的
+async function doImport(path, body, force){
+  lastImport = [path, body]; const btns = ['impGo', 'impForce', 'pick']; for (const b of btns) $(b).disabled = true; say('跟申報資料核對中…', true);
   try {
-    const d = await api('/api/import', null, { month: $('impMonth').value, text: $('impText').value, force });
-    if (d.saved) { $('dlg').style.display = 'none'; cur = null; await start(d.month); return; }
-    $('dlgMsg').textContent = `還沒有匯入。名單 ${d.rows} 筆，對得上 ${d.found} 筆，有問題的：\n` + d.problems.join('\n');
+    const d = await api(path, null, { ...body, force });
+    if (d.saved) {
+      const diff = !d.had ? '' : d.added.length || d.removed.length ? `\n跟原本的 ${d.had} 筆比：` + [d.added.length ? `多了流水號 ${d.added.join('、')}` : '', d.removed.length ? `少了流水號 ${d.removed.join('、')}` : ''].filter(Boolean).join('；') : '\n跟原本匯入的一樣。';
+      say(`✔ 已匯入 ${d.month.slice(0, 3)} 年 ${+d.month.slice(3)} 月的抽審名單 ${d.found} 筆${d.problems.length ? `（有 ${d.problems.length} 筆對不上，沒有匯入）` : '，全部跟申報資料對得上'}。` + diff, true);
+      $('impCancel').textContent = '開始檢查'; cur = null; start(d.month); return;
+    }
+    say(`${+d.month.slice(3)} 月的名單還沒有匯入。名單 ${d.rows} 筆，對得上 ${d.found} 筆，有問題的：\n` + d.problems.join('\n'));
     $('impForce').style.display = d.found ? '' : 'none'; $('impForce').textContent = `只匯入對得上的 ${d.found} 筆`;
-  } catch (e) { $('dlgMsg').textContent = e.message; }
-  finally { $('impGo').disabled = $('impForce').disabled = false; }
+  } catch (e) { say(e.message); }
+  finally { for (const b of btns) $(b).disabled = false; }
 }
+// What was picked or dropped: the list is found among it, the rest is left alone.
+async function takeFiles(files){
+  const ok = files.filter(f => /\.(csv|txt|zip)$/i.test(f.name) && !/^HELP|\.pdf/i.test(f.name) && f.size < 1e6);
+  if (!ok.length) { say(files.length ? `這裡面沒有抽審名單：${files.slice(0, 5).map(f => f.name).join('、')}\n請選檔名裡有 .SMP.CSV 或 .SMP.TXT 的那一個。` : '沒有讀到檔案。'); return; }
+  const rank = f => /\.smp\.csv/i.test(f.name) ? 0 : /\.smp\.txt/i.test(f.name) ? 1 : 2, months = new Set(ok.map(f => (f.name.match(/-(1\d{4})-\d-/) || [])[1]).filter(Boolean));
+  if (months.size > 1) { say(`這裡面有 ${months.size} 個月的名單（${[...months].join('、')}），請一次放一個月。`); return; }
+  const f = ok.sort((a, b) => rank(a) - rank(b))[0];
+  const data = await new Promise((done, bad) => { const r = new FileReader(); r.onload = () => done(r.result.split(',')[1] || ''); r.onerror = () => bad(r.error); r.readAsDataURL(f); }).catch(() => null);
+  if (data === null) { say(`讀不到「${f.name}」，請再選一次。`); return; }
+  await doImport('/api/importfile', { name: f.name, data }, false);
+}
+async function filesIn(entry){    // a dropped folder, with the folders in it
+  if (entry.isFile) return new Promise(r => entry.file(f => r([f]), () => r([])));
+  const rd = entry.createReader(), all = [];
+  for (;;) { const part = await new Promise(r => rd.readEntries(r, () => r([]))); if (!part.length) break; for (const e of part) all.push(...await filesIn(e)); }
+  return all;
+}
+$('pick').onclick = () => $('file').click();
+$('file').onchange = () => { const l = [...$('file').files]; $('file').value = ''; if (l.length) takeFiles(l); };
+$('dlg').addEventListener('dragover', e => { e.preventDefault(); $('drop').classList.add('over'); });
+$('dlg').addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop').classList.remove('over'); });
+$('dlg').addEventListener('drop', async e => {
+  e.preventDefault(); $('drop').classList.remove('over'); if ($('pick').disabled) return;
+  const got = await Promise.all([...e.dataTransfer.items].map(i => i.webkitGetAsEntry()).filter(Boolean).map(filesIn)); takeFiles(got.flat());
+});
 $('changesBtn').onclick = () => window.open('/changes', '_blank');
 $('importBtn').onclick = () => { if (leaveOk()) { edit = null; if (cur) drawChart(); openImport(); } }; $('impCancel').onclick = () => $('dlg').style.display = 'none';
-$('impGo').onclick = () => doImport(false); $('impForce').onclick = () => doImport(true); $('impText').oninput = () => $('impForce').style.display = 'none';
+$('impGo').onclick = () => doImport('/api/import', { month: $('impMonth').value, text: $('impText').value }, false); $('impForce').onclick = () => doImport(...lastImport, true); $('impText').oninput = () => $('impForce').style.display = 'none';
 
 window.addEventListener('keydown', e => {
   if ($('dlg').style.display === 'flex') { if (e.key === 'Escape') $('dlg').style.display = 'none'; return; }
@@ -350,7 +395,7 @@ window.addEventListener('keydown', e => {
   if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); move(e.key === 'ArrowRight' ? 1 : -1); }
   else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && pics.length > 1) { e.preventDefault(); if (grid) grid = false; else idx = (idx + (e.key === 'ArrowDown' ? 1 : -1) + pics.length) % pics.length; show(); }
 });
-$('month').onchange = () => { if (!leaveOk()) { $('month').value = month; return; } edit = null; cur = null; load(); };
+$('month').onchange = () => { if (!leaveOk()) { $('month').value = month; return; } edit = null; $('month').blur(); cur = null; load(); };
 $('doctor').onchange = () => { if (!leaveOk()) { $('doctor').value = localStorage.getItem('sampling_doctor') || ''; return; } edit = null; localStorage.setItem('sampling_doctor', $('doctor').value); $('doctor').blur(); cur = null; drawList(); const l = mine(); if (l.length) select(l[0].id); };
 $('reload').onclick = () => { if (leaveOk()) { edit = null; load(true); } };
 start();

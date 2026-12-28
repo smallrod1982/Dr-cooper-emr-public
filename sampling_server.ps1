@@ -54,6 +54,17 @@ function Get-CaseImages($c) {
     return [ordered]@{ attached = @($att); films = @($films); notes = [string[]]@($notes) }
 }
 
+# Checked rows -> saved when all of them were found (or the user took the ones that were), and what the page says about it.
+function Import-SamplingRows([string]$Month, $Rows, [bool]$Force) {
+    $was = @(); if ($Month -in @(Get-SamplingMonths)) { $was = @((Read-SamplingList $Month).cases | ForEach-Object { "$($_.class)|$($_.serial)" }) }
+    $res = Resolve-SamplingRows $Month $Rows
+    $save = $res.Cases.Count -gt 0 -and ($res.Problems.Count -eq 0 -or $Force)
+    if ($save) { Save-SamplingList $Month $res.Cases; $script:Cases.Remove($Month); Write-Host "匯入 $Month 抽審名單：$($res.Cases.Count) 筆" }
+    $now = @($res.Cases | ForEach-Object { "$($_.class)|$($_.serial)" }); $serial = { [int]($_ -split '\|')[1] }
+    return [ordered]@{ saved = $save; month = $Month; rows = @($Rows).Count; found = $res.Cases.Count; problems = [string[]]@($res.Problems); had = $was.Count
+        added = [int[]]@($now | Where-Object { $_ -notin $was } | ForEach-Object $serial); removed = [int[]]@($was | Where-Object { $_ -notin $now } | ForEach-Object $serial) }
+}
+
 function Send-Bytes($ctx, [int]$code, [string]$type, [byte[]]$bytes) {
     $ctx.Response.StatusCode = $code; $ctx.Response.ContentType = $type; $ctx.Response.Headers['Cache-Control'] = 'no-store'
     $ctx.Response.ContentLength64 = $bytes.Length; $ctx.Response.OutputStream.Write($bytes, 0, $bytes.Length); $ctx.Response.OutputStream.Close()
@@ -140,10 +151,16 @@ while ($listener.IsListening) {
             if ($m -notmatch '^1\d{2}(0[1-9]|1[0-2])$') { Send-Json $ctx 400 @{ error = '費用年月請填民國年月 5 碼，例如 11511。' }; continue }
             $rows = @(ConvertFrom-SamplingText ([string]$body.text))
             if (-not $rows.Count) { Send-Json $ctx 400 @{ error = '沒有看到流水號：每一行一筆，流水號要在最前面。' }; continue }
-            try { $res = Resolve-SamplingRows $m $rows } catch { Send-Json $ctx 400 @{ error = $_.Exception.Message }; continue }
-            $save = $res.Cases.Count -gt 0 -and ($res.Problems.Count -eq 0 -or [bool]$body.force)
-            if ($save) { Save-SamplingList $m $res.Cases; $script:Cases.Remove($m); Write-Host "匯入 $m 抽審名單：$($res.Cases.Count) 筆" }
-            Send-Json $ctx 200 @{ saved = $save; month = $m; rows = $rows.Count; found = $res.Cases.Count; problems = [string[]]@($res.Problems); replaces = ($m -in @(Get-SamplingMonths)) }
+            try { $out = Import-SamplingRows $m $rows ([bool]$body.force) } catch { Send-Json $ctx 400 @{ error = $_.Exception.Message }; continue }
+            Send-Json $ctx 200 $out
+        } elseif ($path -eq '/api/importfile' -and $isPost) {    # the file downloaded from 健保署
+            $body = Read-Body $req; $name = [string]$body.name
+            try {
+                $got = ConvertFrom-SamplingFile $name ([Convert]::FromBase64String([string]$body.data))
+                if (-not $got) { throw "「$name」裡面沒有抽審名單。" }
+                $out = Import-SamplingRows $got.Month $got.Rows ([bool]$body.force)
+            } catch { Send-Json $ctx 400 @{ error = $_.Exception.Message }; continue }
+            Send-Json $ctx 200 $out
         } else { Send-Json $ctx 404 @{ error = 'not found' } }
     } catch {
         Write-Host "處理 $($ctx.Request.Url.AbsolutePath) 時發生錯誤：$($_.Exception.Message)"

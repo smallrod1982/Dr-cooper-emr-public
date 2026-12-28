@@ -64,6 +64,52 @@ function ConvertFrom-SamplingText([string]$Text) {
     return $rows.ToArray()
 }
 
+# The list 健保署 lets the clinic download over its VPN: <機構代碼>-13-<費用年月>-1-<日期>.SMP.CSV or
+# .SMP.TXT, the same cases in both (checked on 115/11, 70 cases), or the zip it came in. The TXT is
+# fixed width in Big5 bytes (HELP_PBC.TXT, which comes with it, lists the columns); the CSV has a heading.
+# Told apart by what is inside, not by the name. $null when it is neither.
+# Unlike the paper list these name the 案件分類, so a 流水號 fits one case only.
+function ConvertFrom-SamplingFile([string]$Name, [byte[]]$Bytes) {
+    if ($Bytes.Length -gt 4 -and $Bytes[0] -eq 0x50 -and $Bytes[1] -eq 0x4B) {
+        Add-Type -AssemblyName System.IO.Compression
+        $zip = New-Object IO.Compression.ZipArchive((New-Object IO.MemoryStream(, $Bytes)), [IO.Compression.ZipArchiveMode]::Read)
+        try {
+            foreach ($e in ($zip.Entries | Where-Object { $_.Name -match '\.(csv|txt)$' -and $_.Name -notmatch '^HELP' -and $_.Length -lt 5MB })) {
+                $ms = New-Object IO.MemoryStream; $s = $e.Open(); try { $s.CopyTo($ms) } finally { $s.Close() }
+                $got = ConvertFrom-SamplingFile $e.Name $ms.ToArray(); if ($got) { return $got }
+            }
+        } finally { $zip.Dispose() }
+        return $null
+    }
+    $rows = New-Object System.Collections.ArrayList; $no = 0
+    $text = [Text.Encoding]::GetEncoding(950).GetString($Bytes)
+    if ($text -notmatch '醫事機構代碼') { $u = [Text.Encoding]::UTF8.GetString($Bytes).TrimStart([char]0xFEFF); if ($u -match '醫事機構代碼') { $text = $u } }    # saved again from Excel
+    if ($text -match '^\W*醫事機構代碼') {
+        $need = '費用年月', '案件分類', '流水號', '身分證號', '出生日期', '就醫日期', '治療結束日期'
+        $csv = @($text | ConvertFrom-Csv)
+        $miss = @($need | Where-Object { -not $csv.Count -or $_ -notin @($csv[0].PSObject.Properties.Name) })
+        if ($miss.Count) { throw "「$Name」少了這些欄位：$($miss -join '、')。請用健保署下載的原始檔案。" }
+        foreach ($r in $csv) {
+            $no++; $v = @{}; foreach ($k in $need) { $v[$k] = ([string]$r.$k).Trim("' `"".ToCharArray()) }
+            if ($v['流水號'] -notmatch '^\d{1,6}$') { continue }
+            [void]$rows.Add([pscustomobject]@{ Line = $no; Month = $v['費用年月']; Class = $v['案件分類'].PadLeft(2, '0'); Serial = [int]$v['流水號']; Id = $v['身分證號'].ToUpper(); Dates = @($v['出生日期'], $v['就醫日期'], $v['治療結束日期']) })
+        }
+    } else {
+        # One character per byte, so the columns stay where they are whatever the name holds.
+        foreach ($line in ([Text.Encoding]::GetEncoding(28591).GetString($Bytes) -split "\r?\n")) {
+            $no++
+            if ($line -notmatch '^\s\d{10}(\d{5}).\d{7}(.{2})([ \d]{6}).{2}(.{10}).*?(\d{7})(\d{7})([ \d]{7}).?$') { continue }
+            $m = $Matches
+            [void]$rows.Add([pscustomobject]@{ Line = $no; Month = $m[1]; Class = $m[2].Trim().PadLeft(2, '0'); Serial = [int]$m[3].Trim(); Id = $m[4].Trim().ToUpper(); Dates = @($m[5], $m[6], $m[7]) })
+        }
+    }
+    if (-not $rows.Count) { return $null }
+    foreach ($r in $rows) { $r.Dates = @($r.Dates | Where-Object { Test-SamplingRocDate $_ } | ForEach-Object { $_.PadLeft(7, '0') }) }
+    $months = @($rows | ForEach-Object { $_.Month } | Select-Object -Unique)
+    if ($months.Count -ne 1 -or $months[0] -notmatch '^1\d{2}(0[1-9]|1[0-2])$') { throw "「$Name」裡的費用年月不對：$($months -join '、')" }
+    return [pscustomobject]@{ Name = $Name; Month = $months[0]; Rows = $rows.ToArray() }
+}
+
 # The claim cases of a month (one row per case).
 function Read-SamplingClaims([string]$Month) {
     $all = @(Read-ListRows (Join-Path $script:Site.CooperRoot 'RC11TOT.DBF') '費用年月' $Month $Month $null $null)
@@ -83,7 +129,7 @@ function Resolve-SamplingRows([string]$Month, $Rows) {
         if (-not $r.Id -and -not $r.Dates.Count) { [void]$problems.Add("流水號 $($r.Serial)：只有流水號，沒有日期或身分證號可以核對"); continue }
         $hit = @($bySerial[$r.Serial] | Where-Object {
             $c = $_; $d = @($r.Dates); $birth = ([string]$c['出生日期']).PadLeft(7, '0'); $visit = $c['就醫日期']; $ends = @($c['治療結束日'], $c['結束日期'])
-            $ok = (-not $r.Id) -or $r.Id -eq $c['身份證號']
+            $ok = ((-not $r.Id) -or $r.Id -eq $c['身份證號']) -and ((-not $r.Class) -or $r.Class -eq $c['案件分類'])    # only the downloaded list has the 案件分類
             if ($d.Count -ge 3) { $ok = $ok -and $d[0] -eq $birth -and $d[1] -eq $visit -and $d[2] -in $ends }
             elseif ($d.Count -eq 2) { $ok = $ok -and (($d[0] -eq $visit -and $d[1] -in $ends) -or ($d[0] -eq $birth -and $d[1] -eq $visit)) }
             elseif ($d.Count -eq 1) { $ok = $ok -and $d[0] -eq $visit }
