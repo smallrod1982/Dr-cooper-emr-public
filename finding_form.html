@@ -338,7 +338,7 @@ function drawForm(){
   if (isDone) notes.push(`<div class="note good">✓ ${live ? '已寫入 Cooper。' : '練習模式：已寫到複本（Cooper 沒有變）。'}要改可以直接改，再按寫入就會蓋過去。</div>`);
   if (r.today) notes.push('<div class="note warn">這是今天的就診。Cooper 的看診畫面如果還開著這位病人，要先關掉才能寫入。</div>');
   if (r.sign) notes.push(`<div class="note bad">這次就診的電子病歷已經送到待簽區（${esc(r.sign)}），程式不會再改它的病歷。要補寫請在 Cooper 處理。</div>`);
-  else if (r.inList) notes.push('<div class="note info">這次就診已經在 Cooper 的健保上傳清單裡。寫入後 Cooper 的病歷會更新，但清單裡那一份病歷文字是產生清單時複製的，不會自動跟著改。</div>');
+  else if (r.inList) notes.push('<div class="note info">這次就診已經在 Cooper 的健保上傳清單裡。寫入後 Cooper 的病歷會更新，但清單裡那一份病歷文字是產生清單時複製的，不會自動跟著改，要重新產生那一天的清單（主視窗的「重新產生上傳清單」）（會自動列進「病歷更動清單」）。</div>');
   if (r.elsewhere) notes.push('<div class="note warn">這一筆的其他欄位（主訴、診斷、處置…）有寫字，finding 可能寫在那裡了，請先到 Cooper 看一下。</div>');
   if (r.state.startsWith('O 欄是空的')) notes.push('<div class="note warn">Cooper 裡這一筆的「檢查項目及結果」是空的（範本被刪掉了），這裡用範本重新帶出來。</div>');
   const a = r.ai, marks = d.aiMarks || {};
@@ -458,9 +458,9 @@ async function write(thenId){
   const btn = $('writeBtn'); btn.disabled = true; btn.textContent = '寫入中…';
   try {
     // Writing again replaces what was written here (the server checks the chart still holds exactly that).
-    await api('/api/write', { id: r.id, expectedOld: done.has(r.id) ? written[r.id] : r.text, text, by: $('doctor').value, live, ai: !!d.aiUsed });
+    const res = await api('/api/write', { id: r.id, expectedOld: done.has(r.id) ? written[r.id] : r.text, text, by: $('doctor').value, live, ai: !!d.aiUsed });
     done.add(r.id); written[r.id] = text;
-    toast(live ? `已寫入 Cooper：${r.name || r.pid}` : `練習寫入完成（Cooper 沒有變）：${r.name || r.pid}`);
+    toast(live ? `已寫入 Cooper：${r.name || r.pid}。${res.note || '已記到「病歷更動清單」。'}` : `練習寫入完成（Cooper 沒有變）：${r.name || r.pid}`, live && !!res.note);
     const left = mine().filter(x => !done.has(x.id));
     if (thenId) select(thenId); else if (left.length) step(1); else { drawList(); drawForm(); }
   } catch (e) { toast(e.message, true); drawForm(); }

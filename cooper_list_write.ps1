@@ -16,7 +16,7 @@
 #
 # The rules, all checked here and not only on the page:
 #   - one list per day: a day that already has an E_rc10 or E_rc11 row is left alone
-#     (to make it again, delete it in Cooper with its own 「刪除」 first)
+#     (to make it again: cooper_list_remake.ps1, or Cooper's own 「重新產生」)
 #   - never today or later: visits still being typed would go in unfinished, and the
 #     list keeps its own copy of the chart text
 #   - the whole day or nothing: one visit this program is not sure how to write
@@ -98,7 +98,7 @@ function Get-CooperListPlan {
     $roc = ConvertTo-RocDateString $Date.Date
     $plan = [pscustomobject]@{ Date = $Date.Date; Roc = $roc; Records = @(); Refuse = ''; Constants = $null; MainRoot = $MainRoot; E2Root = $E2Root }
     if ($Date.Date -ge (Get-Date).Date) { $plan.Refuse = '今天的就診要等隔天才能產生上傳清單（還在看診，病歷還沒寫完）。'; return $plan }
-    if ((Get-ListDayState $roc $E2Root).Exists) { $plan.Refuse = "$($Date.ToString('yyyy/MM/dd')) 已經有上傳清單了，沒有再產生。要重做的話，先在 Cooper 用「刪除」把那一天的清單刪掉。"; return $plan }
+    if ((Get-ListDayState $roc $E2Root).Exists) { $plan.Refuse = "$($Date.ToString('yyyy/MM/dd')) 已經有上傳清單了，沒有再產生。病歷後來改過的話，用「重新產生上傳清單」。"; return $plan }
     $src = Read-ListSource -From $roc -MainRoot $MainRoot -E2Root $E2Root
     $visits = @($src.Visits | Where-Object { Test-ListVisit $_ } | Sort-Object { [int]$_['IKEY'] })
     if (-not $visits.Count) { $plan.Refuse = "$($Date.ToString('yyyy/MM/dd')) 沒有要申報的就診。"; return $plan }
@@ -120,7 +120,7 @@ function Get-ListDayState([string]$Roc, [string]$E2Root) {
 function Backup-CooperListTables([string]$Root) {
     $dest = Join-Path "$PSScriptRoot\cooper_backup" ((Get-Date -Format 'yyyyMMdd_HHmmss') + '_before_list')
     New-Item -ItemType Directory -Path $dest -Force | Out-Null
-    foreach ($f in (Get-ChildItem -LiteralPath $Root -File | Where-Object { $_.Name -match '^e_rc1[012]\.(dbf|cdx|fpt)$' })) {
+    foreach ($f in (Get-ChildItem -LiteralPath $Root -File | Where-Object { $_.Name -match '^e_rc1([012]|1_changed)\.(dbf|cdx|fpt)$' })) {
         $in = [IO.File]::Open($f.FullName, 'Open', 'Read', 'ReadWrite')
         try { $out = [IO.File]::Create((Join-Path $dest $f.Name)); try { $in.CopyTo($out, 4MB) } finally { $out.Close() } } finally { $in.Close() }
     }
@@ -131,7 +131,7 @@ function Backup-CooperListTables([string]$Root) {
     }
     # Only folders this function made: its name pattern, and nothing but these tables inside.
     $old = @(Get-ChildItem -LiteralPath "$PSScriptRoot\cooper_backup" -Directory | Where-Object { $_.Name -match '^\d{8}_\d{6}_before_list$' } | Sort-Object Name -Descending | Select-Object -Skip $script:ListBackupKeep)
-    foreach ($d in $old) { if (-not @(Get-ChildItem -LiteralPath $d.FullName -Force | Where-Object { $_.PSIsContainer -or $_.Name -notmatch '^e_rc1[012]\.(dbf|cdx|fpt)$' }).Count) { try { Remove-Item -LiteralPath $d.FullName -Recurse -Force } catch {} } }
+    foreach ($d in $old) { if (-not @(Get-ChildItem -LiteralPath $d.FullName -Force | Where-Object { $_.PSIsContainer -or $_.Name -notmatch '^e_rc1([012]|1_changed)\.(dbf|cdx|fpt)$' }).Count) { try { Remove-Item -LiteralPath $d.FullName -Recurse -Force } catch {} } }
     return $dest
 }
 
@@ -167,14 +167,40 @@ function Repair-CooperListLeftover([string]$Root = $script:Site.CooperDataRoot) 
     try { return @(Clear-CooperListLeftover $Root) } finally { $lock.Dispose() }
 }
 
+function Assert-ListTextFits($Records, [string]$Root) {
+    # Every text must fit its field and be writable in Big5.
+    $len = @{}; foreach ($t in 'E_rc11', 'E_rc12') { foreach ($f in (Get-ListFields (Join-Path $Root "$t.DBF"))) { $len["$t.$($f.Name)"] = $f } }
+    $check = { param($t, $k, $v)
+        if (-not $len.ContainsKey("$t.$k")) { throw "Cooper 的 $t 沒有「$k」這個欄位了（可能更新過），沒有寫入任何東西。" }
+        if ($v -is [string] -and $v) {
+            if ($script:ListEnc.GetString($script:ListEnc.GetBytes($v)) -cne $v) { throw "「$k」裡有 Cooper 存不下的字，沒有寫入任何東西。這一天請在 Cooper 用「1.資料轉入選取」產生。" }
+            if ($len["$t.$k"].Type -eq 'C' -and $script:ListEnc.GetByteCount($v) -gt $len["$t.$k"].Len) { throw "「$k」超過欄位長度，沒有寫入任何東西。" }
+        } }
+    foreach ($r in $Records) { foreach ($k in $r.Main.Keys) { & $check 'E_rc11' $k $r.Main[$k] }; foreach ($l in $r.Lines) { foreach ($k in $l.Keys) { & $check 'E_rc12' $k $l[$k] } } }
+}
+function Add-ListParameter($Cmd, [string]$Field, $Value) {
+    $type = $(if ($Field -in $script:ListMemoFields -or $Field -in '變更前', '變更後') { [System.Data.OleDb.OleDbType]::LongVarChar } elseif ($Value -is [bool]) { [System.Data.OleDb.OleDbType]::Boolean } elseif ($Value -is [int]) { [System.Data.OleDb.OleDbType]::Integer } elseif ($Value -is [double]) { [System.Data.OleDb.OleDbType]::Double } elseif ($Value -is [datetime]) { [System.Data.OleDb.OleDbType]::DBTimeStamp } else { [System.Data.OleDb.OleDbType]::VarChar })
+    $p = $Cmd.Parameters.Add("p$($Cmd.Parameters.Count)", $type); $p.Value = $(if ($null -eq $Value) { '' } else { $Value })
+}
+# The rows as they go into the tables: what the chart decides plus what every row has.
+function New-ListMainRow($Rec, $Constants, [string]$Stamp, [string]$Pc) {
+    $row = [ordered]@{}; foreach ($k in $Rec.Main.Keys) { if ($Rec.Main[$k] -isnot [string] -or $Rec.Main[$k]) { $row[$k] = $Rec.Main[$k] } }
+    $row.抽查SW = $false; $row.選取 = $false; $row.產生次數 = 1; $row.醫事機構號 = $Constants.Clinic; $row.院所名稱 = $Constants.ClinicName; $row.建檔日期 = $Stamp; $row.操作電腦 = $Pc
+    return $row
+}
+function New-ListLineRow($Rec, $Line, $Constants, [string]$Roc, [string]$Stamp, [string]$Pc) {
+    $row = [ordered]@{}; foreach ($k in $Line.Keys) { if ($Line[$k] -isnot [string] -or $Line[$k]) { $row[$k] = $Line[$k] } }
+    $row.醫事機構號 = $Constants.Clinic; $row.就醫日期 = $Roc; $row.病歷編號 = $Rec.Main.病歷編號; $row.就診次數 = $Rec.Main.就診次數; $row.O_IKEY = $Rec.Main.O_IKEY; $row.建檔日期 = $Stamp; $row.操作電腦 = $Pc
+    return $row
+}
+function Get-ListImageFolder($Rec, [string]$Roc, [string]$Root) {
+    return Join-Path $Root ('{0}\{1}\{2}_{3}_{4}_{5:D3}' -f $Roc.Substring(0, 3), $Roc, $Rec.Main.姓名.Replace(' ', '_'), $Rec.Main.出生日期, $Rec.Main.病歷編號, $Rec.Main.就診次數)
+}
 function Invoke-ListInsert($Conn, [string]$Table, $Row) {
     $cmd = $Conn.CreateCommand()
     $cmd.CommandText = "INSERT INTO $Table (" + (@($Row.Keys) -join ', ') + ') VALUES (' + ((1..$Row.Count | ForEach-Object { '?' }) -join ', ') + ')'
-    $i = 0
     foreach ($k in $Row.Keys) {
-        $v = $Row[$k]; $i++
-        $type = $(if ($k -in $script:ListMemoFields) { [System.Data.OleDb.OleDbType]::LongVarChar } elseif ($v -is [bool]) { [System.Data.OleDb.OleDbType]::Boolean } elseif ($v -is [int]) { [System.Data.OleDb.OleDbType]::Integer } elseif ($v -is [double]) { [System.Data.OleDb.OleDbType]::Double } else { [System.Data.OleDb.OleDbType]::VarChar })
-        $p = $cmd.Parameters.Add("p$i", $type); $p.Value = $(if ($null -eq $v) { '' } else { $v })
+        Add-ListParameter $cmd $k $Row[$k]
     }
     if ($cmd.ExecuteNonQuery() -ne 1) { throw "$Table 沒有寫進去。" }
 }
@@ -189,15 +215,7 @@ function New-CooperUploadList {
     if (-not $script:ListRulesDone) { $script:ListRulesDone = Test-CooperListRules -MainRoot $Plan.MainRoot -E2Root $Plan.E2Root }
     $rules = $script:ListRulesDone
     if (-not $rules.Ok) { throw "產生前的比對沒有通過，沒有寫入任何東西。$($rules.Detail) 這一天請在 Cooper 用「1.資料轉入選取」產生。" }
-    # Every text must fit its field and be writable in Big5.
-    $len = @{}; foreach ($t in 'E_rc11', 'E_rc12') { foreach ($f in (Get-ListFields (Join-Path $WriteRoot "$t.DBF"))) { $len["$t.$($f.Name)"] = $f } }
-    $check = { param($t, $k, $v)
-        if (-not $len.ContainsKey("$t.$k")) { throw "Cooper 的 $t 沒有「$k」這個欄位了（可能更新過），沒有寫入任何東西。" }
-        if ($v -is [string] -and $v) {
-            if ($script:ListEnc.GetString($script:ListEnc.GetBytes($v)) -cne $v) { throw "「$k」裡有 Cooper 存不下的字，沒有寫入任何東西。這一天請在 Cooper 用「1.資料轉入選取」產生。" }
-            if ($len["$t.$k"].Type -eq 'C' -and $script:ListEnc.GetByteCount($v) -gt $len["$t.$k"].Len) { throw "「$k」超過欄位長度，沒有寫入任何東西。" }
-        } }
-    foreach ($r in $Plan.Records) { foreach ($k in $r.Main.Keys) { & $check 'E_rc11' $k $r.Main[$k] }; foreach ($l in $r.Lines) { foreach ($k in $l.Keys) { & $check 'E_rc12' $k $l[$k] } } }
+    Assert-ListTextFits $Plan.Records $WriteRoot
 
     $lock = Enter-CooperListLock $WriteRoot
     try {
@@ -212,19 +230,13 @@ function New-CooperUploadList {
             $c = $conn.CreateCommand(); $c.CommandText = 'SET NULL OFF'; [void]$c.ExecuteNonQuery()    # a column not named is blank, as in Cooper's rows
             foreach ($r in $Plan.Records) {
                 $stamp = Get-Date -Format 'yyyyMMddHHmmss'
-                $row = [ordered]@{}; foreach ($k in $r.Main.Keys) { if ($r.Main[$k] -isnot [string] -or $r.Main[$k]) { $row[$k] = $r.Main[$k] } }
-                $row.抽查SW = $false; $row.選取 = $false; $row.產生次數 = 1; $row.醫事機構號 = $Plan.Constants.Clinic; $row.院所名稱 = $Plan.Constants.ClinicName; $row.建檔日期 = $stamp; $row.操作電腦 = $pc
                 [void]$made.Add($r.Main.O_IKEY)
-                Invoke-ListInsert $conn 'E_rc11' $row
-                foreach ($l in $r.Lines) {
-                    $row = [ordered]@{}; foreach ($k in $l.Keys) { if ($l[$k] -isnot [string] -or $l[$k]) { $row[$k] = $l[$k] } }
-                    $row.醫事機構號 = $Plan.Constants.Clinic; $row.就醫日期 = $Plan.Roc; $row.病歷編號 = $r.Main.病歷編號; $row.就診次數 = $r.Main.就診次數; $row.O_IKEY = $r.Main.O_IKEY; $row.建檔日期 = $stamp; $row.操作電腦 = $pc
-                    Invoke-ListInsert $conn 'E_rc12' $row
-                }
+                Invoke-ListInsert $conn 'E_rc11' (New-ListMainRow $r $Plan.Constants $stamp $pc)
+                foreach ($l in $r.Lines) { Invoke-ListInsert $conn 'E_rc12' (New-ListLineRow $r $l $Plan.Constants $Plan.Roc $stamp $pc) }
             }
             foreach ($r in $Plan.Records) {
                 if (-not ($r.Main.X_RAY -or $r.Main.附件)) { continue }
-                $dir = Join-Path $WriteRoot ('{0}\{1}\{2}_{3}_{4}_{5:D3}' -f $Plan.Roc.Substring(0, 3), $Plan.Roc, $r.Main.姓名.Replace(' ', '_'), $r.Main.出生日期, $r.Main.病歷編號, $r.Main.就診次數)
+                $dir = Get-ListImageFolder $r $Plan.Roc $WriteRoot
                 if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null; [void]$dirs.Add($dir) }
             }
             $n = $Plan.Records.Count

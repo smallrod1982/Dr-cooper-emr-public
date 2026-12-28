@@ -56,3 +56,7 @@ cooper_compat_pending.json
 
 # X 光 finding 還沒填的清單 (xray_finding_check.ps1) -- patient names.
 finding_reports/
+
+# 抽審名單 (sampling_data.ps1) when kept on this PC: chart numbers.
+sampling_lists/
+chart_changes/

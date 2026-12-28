@@ -109,6 +109,8 @@
   .toothBtn{font:inherit;font-weight:700;width:58px;padding:3px 0;border-radius:8px;border:1px solid var(--border);background:var(--soft);color:var(--text);cursor:pointer}
   .toothBtn:hover{border-color:var(--accent);color:var(--accent)}
   .toothBtn.missing{background:var(--cell-off);color:var(--muted);text-decoration:line-through}
+  .toothBtn.lk{opacity:.55;cursor:not-allowed}
+  .selBar .stateSet{margin-left:10px;padding-left:12px;border-left:1px solid var(--border)} .selBar .stateSet button{margin-left:3px}
   .toothBtn.implant{background:var(--good-bg);color:var(--good)}
   .toothBtn.residual,.toothBtn.impacted{background:var(--cell-off);color:#b45309}
   .trio{display:inline-flex;gap:1px;margin:1px 1px}
@@ -230,7 +232,7 @@
         <div style="font-weight:700;margin-bottom:6px">操作方式</div>
         <div class="hint">
           ・囊袋：直接按數字鍵，游標自動跳下一格；方向鍵移動，Backspace 清除並退一格。10mm 以上按 Shift+數字（Shift+0＝10、Shift+1＝11…，上排數字鍵和右邊的數字鍵盤都可以）。格子裡原本有數字不用先刪，新的會直接蓋掉。<br>
-          ・點牙位號碼切換：正常 → 缺牙 → 植牙 → 殘根 → 阻生齒。後面四種都不填、不列入齒數計算。術前囊袋和三次牙菌斑共用同一份牙位設定；術後囊袋預設跟術前一樣。<br>
+          ・點牙位號碼切換：正常 → 缺牙 → 植牙 → 殘根 → 阻生齒。後面四種都不填、不列入齒數計算。術前囊袋和三次牙菌斑共用同一份牙位設定；術後囊袋預設跟術前一樣。已經填了草稿也可以改。「選取模式」開著時點牙位號碼是選整顆，選好後按上面的「牙位狀態改成…」。<br>
           ・治療期間拔了牙（或做了植牙）：在「② 術後囊袋」按「改術後牙位」，再點那顆的牙位號碼。只改術後，術前和牙菌斑紀錄不會跟著變；跟術前不同的牙位號碼會有外框。<br>
           ・牙菌斑：點一下切換有／無，或按 1／0 連續輸入。<br>
           ・🤖 草稿：「AI 判讀並產生初稿」（或清單上的批次）讓 AI 看環口片的牙位和骨吸收分級，缺牙、植牙、殘根、阻生齒自動遮起來，空格依固定規則預填；牙菌斑可用快捷鍵或染色照片預填；術後可「一鍵填入基準值」（術前數值）。預填的格子都是草稿（虛線框），依實測改過的格子虛線會消失。<br>
@@ -341,6 +343,9 @@ function pdOf(ex, t, side){ const e = S.exam[ex].pd[t]; return (e && e[side]) ||
 const plSec = k => 'pl' + k;
 const cellKey = (t, side, i) => `${t}${side}${i}`;
 const isDraft = (sec, t, side, i) => S.draft[sec].includes(cellKey(t, side, i));
+// Cells still waiting for the dentist. Those of a tooth marked missing/implant/... are hidden and not counted
+// (they are kept: set back to 正常, the tooth has its draft again).
+const draftLeft = sec => S.draft[sec].filter(k => presentIn(sec, +k.slice(0, 2))).length;
 function markDraft(sec, t, side, i, on){
   const a = S.draft[sec], key = cellKey(t, side, i), j = a.indexOf(key);
   if (on && j < 0) a.push(key); else if (!on && j >= 0) a.splice(j, 1);
@@ -355,7 +360,7 @@ function secHasData(sec){
 function unconfirmed(){
   const out = [];
   for (const sec of Object.keys(SECS)) {
-    if (S.draft[sec].length) out.push(`${secName(sec)}還有 ${S.draft[sec].length} 格草稿沒確認`);
+    if (draftLeft(sec)) out.push(`${secName(sec)}還有 ${draftLeft(sec)} 格草稿沒確認`);
     else if (secHasData(sec) && !locked(sec)) out.push(`${secName(sec)}還沒按「醫師確認並鎖定」`);
   }
   return out;
@@ -430,6 +435,7 @@ function go(k){
 //   - post-op: a tooth number chooses the tooth; with 「改術後牙位」 on it changes the tooth's
 //     post-op status instead (cyclePostTooth -- the post-op list only, see statusIn)
 //   - pre-op: a tooth number changes missing/implant/...; with 選取模式 on, or Ctrl/Shift held, it chooses the tooth
+//   - whole teeth chosen: the bar also sets their state (missing/implant/...)
 //   - a cell: with 選取模式 on, or Ctrl/Shift held, a click chooses it; pressing on a cell and
 //     dragging over others chooses them all (no mode needed); a plain click still just types
 // then a number -- the bar's buttons or the keyboard -- sets them. These are entered values, not drafts.
@@ -454,6 +460,20 @@ function setSel(v){
   siteSel.clear(); save(); draw();
 }
 function postSetSel(v){ setSel(v); }
+// The chosen whole teeth all become missing / implant / ... (2026-12-28, the clinic: 「如果AI辨識錯誤 且已經
+// 填入了草稿囊袋，無法變更牙齒狀態 (缺失 植牙等)」: with 選取模式 on, a tooth number only chose the tooth).
+function setStateSel(want){
+  if (!examTab()) return;
+  if (tab === 'pre' ? anyLocked() : locked('post')) { toothLocked(); return; }
+  for (const t of ALL.filter(t => presentIn(tab, t) && toothSel(t))) { if (tab === 'post') setPostTooth(t, want); else S.teeth[t] = want; }
+  siteSel.clear(); save(); draw();
+}
+// Why a tooth number does not change, and where to unlock.
+function toothLocked(){
+  if (tab === 'post') { alert('術後囊袋已經鎖定，不能改牙位狀態。\n\n要改請先按這一頁的「解除鎖定修改」。'); return; }
+  const names = Object.keys(SECS).filter(locked).map(secName);
+  alert(`${names.map(n => `「${n}」`).join('、')}已經鎖定，不能改牙位狀態（術前囊袋和三次牙菌斑共用同一份）。\n\n要改請先到鎖定的那一部分按「解除鎖定修改」，每一個鎖定的部分都要解除。` + (maint() ? '' : '\n\n如果是治療期間才拔的牙，不用解除：請到「② 術後囊袋」按「改術後牙位」。'));
+}
 function selBar(ex){
   const lk = locked(ex) ? 'disabled' : '', n = siteSel.size;
   const whole = ALL.filter(t => presentIn(ex, t) && toothSel(t)), loose = n - whole.length * 6;
@@ -462,6 +482,7 @@ function selBar(ex){
       <span>批次輸入實測值：${what}，設為</span>
       ${[1,2,3,4,5,6,7,8,9,10,11,12,13].map(v => `<button ${lk || !n ? 'disabled' : ''} onclick="setSel(${v})">${v}</button>`).join('')}<span>mm</span>
       <button ${!n ? 'disabled' : ''} onclick="clearSel()">取消選取</button>
+      <span class="stateSet">牙位狀態改成 ${['missing', 'implant', 'residual', 'impacted'].map(s => `<button ${lk || !whole.length ? 'disabled' : ''} title="${whole.length ? `把選好的整顆牙（${whole.join('、')}）改成${statusName(s)}` : '先選整顆牙（點牙位號碼），再按這裡'}" onclick="setStateSel('${s}')">${statusName(s)}</button>`).join('')}</span>
       <span class="hint">${ex === 'post' ? '點牙位號碼選整顆（六個點）。' : ''}選個別的點：開「選取模式」再點格子${ex === 'pre' ? '或牙位號碼' : ''}，或直接按住格子拖曳連選（按住 Ctrl 再點也可以）。選好後按上面的數字或鍵盤 1～9（10 以上按 Shift+數字，Shift+0＝10）。這是醫師輸入的實測值（不是草稿）。</span></div>`;
 }
 function toothCell(t){
@@ -471,8 +492,8 @@ function toothCell(t){
     const sp = statusIn('post', t), lkp = locked('post'), diff = sp !== status(t);
     const lab = TOOTH_TAG[sp] ? `${t} ${TOOTH_TAG[sp]}` : t, was = diff ? `（術前：${statusName(status(t))}）` : '';
     if (postEdit && !lkp) return `<button class="toothBtn ${sp} ${diff ? 'diff' : ''}" title="點一下切換術後的牙位狀態：正常／缺牙／植牙／殘根／阻生齒。只改術後，術前不變${was}" onclick="cyclePostTooth(${t})">${lab}</button>`;
-    if (sp === 'ok') return `<button class="toothBtn ok ${diff ? 'diff' : ''} ${toothSel(t) ? 'sel' : ''}" ${lkp ? 'disabled' : ''} title="點一下選取／取消整顆（六個點），再用上方的「批次輸入實測值」一次填${was}" onclick="toggleToothSel(${t})">${t}</button>`;
-    return `<button class="toothBtn ${sp} ${diff ? 'diff' : ''}" ${lkp ? 'disabled' : ''} title="${lkp ? '術後已鎖定，要改請先解除鎖定' : '要改這顆在術後的狀態：先按上面的「改術後牙位」，再點牙位號碼'}${was}" onclick="setPostEdit(true)">${lab}</button>`;
+    if (sp === 'ok') return `<button class="toothBtn ok ${diff ? 'diff' : ''} ${toothSel(t) ? 'sel' : ''} ${lkp ? 'lk' : ''}" title="${lkp ? '術後已鎖定，要改請先解除鎖定' : '點一下選取／取消整顆（六個點），再用上方的按鈕一次填數值或改牙位狀態'}${was}" onclick="${lkp ? 'toothLocked()' : `toggleToothSel(${t})`}">${t}</button>`;
+    return `<button class="toothBtn ${sp} ${diff ? 'diff' : ''} ${lkp ? 'lk' : ''}" title="${lkp ? '術後已鎖定，要改請先解除鎖定' : '要改這顆在術後的狀態：先按上面的「改術後牙位」，再點牙位號碼'}${was}" onclick="${lkp ? 'toothLocked()' : 'setPostEdit(true)'}">${lab}</button>`;
   }
   const st = status(t);
   const label = TOOTH_TAG[st] ? `${t} ${TOOTH_TAG[st]}` : t;
@@ -480,10 +501,10 @@ function toothCell(t){
   // choosing a tooth for batch entry on the pre-op page only needs that page unlocked.
   const pick = tab === 'pre' && st === 'ok' && selMode && !locked('pre');
   const lk = anyLocked() && !pick;
-  return `<button class="toothBtn ${st} ${tab === 'pre' && st === 'ok' && toothSel(t) ? 'sel' : ''}" ${lk ? 'disabled' : ''} title="${lk ? '已有部分鎖定，要改牙位狀態請先解除鎖定' : pick ? '選取模式：點一下選取／取消整顆（六個點）' : '點一下切換：正常／缺牙／植牙／殘根／阻生齒'}" onclick="toothClick(event,${t})">${label}</button>`;
+  return `<button class="toothBtn ${st} ${tab === 'pre' && st === 'ok' && toothSel(t) ? 'sel' : ''} ${lk ? 'lk' : ''}" title="${lk ? '已有部分鎖定，要改牙位狀態請先解除鎖定' : pick ? '選取模式：點一下選取／取消整顆（六個點），再用上方的按鈕填數值或改牙位狀態' : '點一下切換：正常／缺牙／植牙／殘根／阻生齒'}" onclick="toothClick(event,${t})">${label}</button>`;
 }
 function cycleTooth(t){
-  if (anyLocked()) return;
+  if (anyLocked()) { toothLocked(); return; }
   const next = { ok:'missing', missing:'implant', implant:'residual', residual:'impacted', impacted:'ok' }[status(t)];
   if (next === 'ok') delete S.teeth[t]; else S.teeth[t] = next;
   save(); draw();
@@ -494,13 +515,15 @@ function cycleTooth(t){
 function setPostEdit(on){ postEdit = !!on && !locked('post'); if (postEdit) siteSel.clear(); draw(); }
 function cyclePostTooth(t){
   if (locked('post')) return;
+  setPostTooth(t, { ok:'missing', missing:'implant', implant:'residual', residual:'impacted', impacted:'ok' }[statusIn('post', t)]);
+  save(); draw();
+}
+function setPostTooth(t, next){
   const cur = statusIn('post', t);
-  const next = { ok:'missing', missing:'implant', implant:'residual', residual:'impacted', impacted:'ok' }[cur];
   if (next === status(t)) delete S.teethPost[t]; else S.teethPost[t] = next;
   const mine = k => k.startsWith(t + 'b') || k.startsWith(t + 'l');
   if (cur === 'ok') { postStash[t] = S.draft.post.filter(mine); S.draft.post = S.draft.post.filter(k => !mine(k)); for (const k of toothKeys(t)) siteSel.delete(k); }
   else if (next === 'ok') { for (const k of postStash[t] || []) { const v = pdOf('post', t, k.slice(-2, -1))[+k.slice(-1)]; if (v != null && !S.draft.post.includes(k)) S.draft.post.push(k); } delete postStash[t]; }
-  save(); draw();
 }
 
 // A missing or implant tooth has no sites to fill: one cell that says so
@@ -843,7 +866,7 @@ async function aiPano(fresh){
 
 // ---- confirm and lock ----
 function lockBar(sec){
-  const L = S.locks[sec], n = S.draft[sec].length;
+  const L = S.locks[sec], n = draftLeft(sec);
   if (L) return `<div class="lockBar locked">🔒 ${esc(L.doctor)} 醫師 ${shortTime(L.at)} 確認並鎖定${L.keptDrafts ? `（其中 ${L.keptDrafts} 格是預填後直接確認）` : ''}<button onclick="unlockSec('${sec}')">解除鎖定修改</button></div>`;
   const has = secHasData(sec);
   return `<div class="lockBar ${n ? 'hasDraft' : ''}"><span>${n ? `📝 草稿：還有 <b>${n}</b> 格是預填的（虛線框），請依實測修改；改過的格子虛線會消失。` : (has ? '已填，尚未確認。' : '還沒有資料。')}</span>
@@ -851,7 +874,7 @@ function lockBar(sec){
 }
 function secMeta(sec){ return sec === 'pre' || sec === 'post' ? S.exam[sec] : S.plaque[+sec.slice(2)]; }
 function lockSec(sec){
-  const m = secMeta(sec), n = S.draft[sec].length;
+  const m = secMeta(sec), n = draftLeft(sec);
   if (!m.doctor || !m.date) { alert('請先填這一部分的日期和醫師。'); return; }
   const empty = ALL.filter(t => presentIn(sec, t)).reduce((a, t) => a + ['b','l'].reduce((b, s) => b + (sec.startsWith('pl') ? plOf(+sec.slice(2), t, s) : pdOf(sec, t, s)).filter(v => v == null).length, 0), 0);
   const msg = `${m.doctor} 醫師確認：${secName(sec)}（${m.date}）的數值是實際檢查的結果。` +
@@ -948,7 +971,7 @@ function copyBaseline(){
 }
 // Live check against the stage-3 rule, as the dentist types the measured values.
 function complianceBar(){
-  const c = calc(), d = S.draft.post.length;
+  const c = calc(), d = draftLeft('post');
   if (!c.deep) return '<div class="aiRes hint">術前還沒有 ≥5mm 的牙，算不出改善率。</div>';
   if (!c.rateBase) return `<div class="aiRes hint">術前 ≥5mm 的 ${c.deep} 顆牙在術後都已經不在（拔除等），算不出改善率。</div>`;
   const rate = c.rate == null ? 0 : c.rate, ok = rate >= 70;
@@ -1379,7 +1402,7 @@ async function batchOne(key){
   if (!maint() && !locked('pl0') && !secHasData('pl0')) notes.push(`第 1 次牙菌斑預填 ${plaqueRiskDraft(0)} 格`);
   batchStep('儲存草稿');
   await api('/api/record?key=' + encodeURIComponent(key), { body: { stateText: stateText(), summary: summaryOf(), baseSavedAt: rec ? rec.savedAt : '' } });
-  return '✓ ' + notes.join('；') + (Object.values(S.draft).some(a => a.length) ? '（草稿，待醫師確認）' : '');
+  return '✓ ' + notes.join('；') + (Object.keys(SECS).some(draftLeft) ? '（草稿，待醫師確認）' : '');
 }
 // Finished for good: the sheets were made with the post-treatment chart
 // complete and at least two plaque records. 完成 pressed after stage 1 only
@@ -1465,11 +1488,11 @@ function summaryOf(){
   const plaque = [0, 1, 2].map(k => { const p = plaqueScore(k); return { date: S.plaque[k].date, recorded: p.recorded, score: p.score }; });
   if (maint()) return { kind: 'maint', preFilled: c.preFilled, postFilled: 0, sites: c.sites, postSites: 0, total: c.total, deep: c.deep, improved: null, rate: null,
            plaqueDone: plaque.filter(p => p.recorded > 0).length, plaque, preDate: S.exam.pre.date, postDate: '', doctor: S.exam.pre.doctor,
-           drafts: Object.values(S.draft).reduce((a, x) => a + x.length, 0), locked: Object.keys(SECS).filter(locked),
+           drafts: Object.keys(SECS).reduce((a, s) => a + draftLeft(s), 0), locked: Object.keys(SECS).filter(locked),
            ready: locked('pre') && unconfirmed().length === 0 };
   return { preFilled: c.preFilled, postFilled: c.postFilled, sites: c.sites, postSites: c.postSites, total: c.total, deep: c.deep, improved: c.improved, rate: c.rate, rateBase: c.rateBase, deepGone: c.deepGone,
            plaqueDone: plaque.filter(p => p.recorded > 0).length, plaque, preDate: S.exam.pre.date, postDate: S.exam.post.date, doctor: S.exam.pre.doctor || S.exam.post.doctor,
-           drafts: Object.values(S.draft).reduce((a, x) => a + x.length, 0), locked: Object.keys(SECS).filter(locked),
+           drafts: Object.keys(SECS).reduce((a, s) => a + draftLeft(s), 0), locked: Object.keys(SECS).filter(locked),
            ready: anyLocked() && unconfirmed().length === 0 };    // nothing left unconfirmed: may be sent from the list
 }
 function failSave(e, key){

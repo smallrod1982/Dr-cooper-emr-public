@@ -11,7 +11,7 @@
 # the limit (a copy keeps its source's written time, so both are looked at):
 #   xray_staging\<year>\...      films exported from Dimaxis / EzDent-i for the review page
 #   xray_staging\_edited\...     turned copies of those
-#   xray_staging\finding_films   films for the finding page
+#   xray_staging\finding_films   films for the finding page and the 抽審 page
 #   xray_staging\perio_pano      panos for the perio form page
 #   xray_staging\finding_practice  the practice copy of the chart table (made new at each practice start)
 #   xray_staging\*.csv           the lists a search wrote
