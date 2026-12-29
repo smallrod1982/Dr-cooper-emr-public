@@ -1,0 +1,425 @@
+﻿<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>檢查抽審資料</title>
+<!-- Served by sampling_server.ps1: the cases 健保署 drew, the pictures attached in
+     Cooper and the films on the left, the chart on the right, whose texts can be corrected and
+     written into Cooper. The viewer is the finding page's. 2026-12-28. -->
+<style>
+  :root{--ink:#1f2937;--muted:#64748b;--line:#e2e8f0;--bg:#f1f5f9;--accent:#7c3aed;--bad:#b91c1c}
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{font-family:"Microsoft JhengHei UI","Microsoft JhengHei",sans-serif;color:var(--ink);background:var(--bg);display:flex;flex-direction:column;font-size:15px}
+  header{display:flex;align-items:center;gap:12px;padding:8px 14px;background:#fff;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  header h1{font-size:18px;margin:0 6px 0 0;white-space:nowrap} header label,#count{color:var(--muted);white-space:nowrap}
+  select,input,textarea,button{font:inherit}
+  select,input[type=text]{padding:5px 8px;border:1px solid #cbd5e1;border-radius:6px;background:#fff}
+  button{padding:6px 12px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;cursor:pointer}
+  button:hover{background:#f8fafc} button:disabled{opacity:.5;cursor:default}
+  button.main{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:700}
+  main{flex:1;display:grid;grid-template-columns:230px minmax(0,1fr) 500px;min-height:0}
+  #list{overflow:auto;background:#fff;border-right:1px solid var(--line);padding:6px 0}
+  #list h3{font-size:13px;color:var(--muted);margin:10px 12px 4px}
+  .pt{display:flex;align-items:center;gap:6px;width:100%;text-align:left;border:none;border-radius:0;background:none;padding:7px 12px;border-left:4px solid transparent}
+  .pt.cur{background:#f5f3ff;border-left-color:var(--accent);font-weight:700}
+  .pt .sn{flex:none;width:32px;font-size:12px;color:var(--muted);text-align:right} .pt .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pt .dt{font-size:12px;color:var(--muted)} .pt .w{flex:none;color:#b45309;font-size:13px}
+  .pt .ok{flex:none;color:#15803d;font-weight:700} #todo{margin:4px 10px 0;padding:8px 10px;border-radius:6px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:13.5px;line-height:1.6} #todo.done{background:#f0fdf4;border-color:#bbf7d0;color:#166534} #todo div{display:flex;justify-content:space-between}
+  #confirm{position:sticky;bottom:-14px;margin:14px -16px -14px;padding:10px 16px;background:#fff;border-top:1px solid var(--line);display:flex;align-items:center;gap:10px} #confirm .main{flex:1;padding:9px;background:#15803d;border-color:#15803d} #confirm b{flex:1;color:#15803d}
+  .empty{padding:24px 14px;color:var(--muted);line-height:1.7}
+  #viewer{display:flex;flex-direction:column;min-width:0;background:#0f172a;color:#e2e8f0}
+  #tabs{display:flex;gap:6px;padding:6px 10px;background:#1e293b}
+  #tabs button{background:#334155;color:#e2e8f0;border-color:#475569;padding:4px 12px} #tabs button.on{background:var(--accent);border-color:var(--accent);font-weight:700}
+  #stage{flex:1;position:relative;overflow:hidden;cursor:grab;min-height:0} #stage.drag{cursor:grabbing} #stage.grid{cursor:default}
+  #stage img{position:absolute;left:50%;top:50%;max-width:none;transform-origin:center;user-select:none;-webkit-user-drag:none}
+  #stageMsg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:30px;color:#94a3b8;line-height:1.8;white-space:pre-line}
+  #filmInfo{position:absolute;left:10px;top:8px;background:rgba(15,23,42,.8);padding:3px 9px;border-radius:6px;font-size:13px;z-index:2}
+  #filmInfo.older{background:#b45309;color:#fff;font-weight:700}
+  #tools{display:flex;align-items:center;gap:10px;padding:6px 10px;background:#1e293b;font-size:13px;flex-wrap:wrap}
+  #tools input[type=range]{width:110px} #tools button{background:#334155;color:#e2e8f0;border-color:#475569;padding:3px 9px}
+  #thumbs{display:flex;gap:6px;padding:6px 10px;background:#1e293b;overflow-x:auto;min-height:74px}
+  #thumbs img{height:60px;border:2px solid transparent;border-radius:4px;cursor:pointer;opacity:.7} #thumbs img.cur{border-color:#a78bfa;opacity:1}
+  #grid{position:absolute;inset:0;display:grid;gap:6px;padding:36px 6px 6px}
+  #grid .tile{position:relative;min-width:0;min-height:0;display:flex;align-items:center;justify-content:center;cursor:zoom-in;overflow:hidden;border-radius:4px}
+  #grid .tile img{position:static;max-width:100%;max-height:100%;object-fit:contain;transform:none}
+  #grid .tile .cap{position:absolute;left:6px;bottom:6px;background:rgba(15,23,42,.8);font-size:12px;padding:1px 7px;border-radius:4px} #grid .tile .cap.older{background:#b45309}
+  #grid .tile:hover{outline:2px solid #a78bfa}
+  #chart{overflow:auto;background:#fff;border-left:1px solid var(--line);padding:14px 16px}
+  #who{font-size:19px;font-weight:700} #who small{font-size:14px;font-weight:400;color:var(--muted);margin-left:6px}
+  #meta{color:var(--muted);line-height:1.6;clear:right} #nav{float:right;display:flex;gap:6px} #nav button{padding:4px 9px} kbd{font:inherit;font-size:13px;border:1px solid #cbd5e1;border-bottom-width:2px;border-radius:4px;padding:0 5px;background:#f8fafc}
+  .note{padding:7px 10px;border-radius:6px;font-size:13.5px;line-height:1.55;background:#fffbeb;color:#92400e;border:1px solid #fde68a;margin:8px 0}
+  .visit{margin-top:12px;border:1px solid var(--line);border-radius:8px;overflow:hidden} .visit.other{opacity:.75}
+  .visit>h2{margin:0;padding:7px 12px;font-size:15px;background:#f5f3ff} .visit.other>h2{background:#f1f5f9} .visit>h2 small{font-weight:400;color:var(--muted);margin-left:8px}
+  .item{padding:9px 12px;border-top:1px solid var(--line)}
+  .item b.c{font-family:Consolas,monospace} .tooth{background:#ede9fe;color:#5b21b6;border-radius:4px;padding:0 6px;font-weight:700}
+  .dx{color:var(--muted);margin:2px 0}
+  dl{display:grid;grid-template-columns:64px 1fr;gap:3px 8px;margin:5px 0 0} dt{color:var(--muted);font-size:13px;padding-top:1px} dd{margin:0;white-space:pre-wrap;line-height:1.5;overflow-wrap:anywhere}
+  .mode{margin-left:auto;display:flex;align-items:center;gap:8px;padding:5px 10px;border-radius:8px;font-weight:700;white-space:nowrap}
+  .mode.practice{background:#fef3c7;color:#92400e} .mode.live{background:#fee2e2;color:#991b1b} .mode button{font-weight:400;padding:3px 8px}
+  .item .ed{float:right;padding:2px 10px;font-size:13px} .item.editing{background:#faf5ff}
+  .item textarea{width:100%;border:1px solid #cbd5e1;border-radius:6px;padding:5px 7px;line-height:1.5;resize:vertical} .item textarea.chg{border-color:var(--accent);background:#fff;box-shadow:0 0 0 1px var(--accent)}
+  .msg{margin-top:6px;font-size:13.5px;line-height:1.5;color:#166534;white-space:pre-line} .msg.err{color:var(--bad)}
+  #cf{position:fixed;inset:0;background:rgba(15,23,42,.55);display:none;align-items:center;justify-content:center;z-index:21}
+  #cf .box{background:#fff;border-radius:12px;padding:20px 24px;width:min(900px,94vw);max-height:90vh;display:flex;flex-direction:column}
+  #cf h2{margin:0 0 4px;font-size:19px} #cfWho{color:var(--muted)} #cfBody{overflow:auto;margin-top:8px}
+  .cmp{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;margin-bottom:12px} .cmp b{grid-column:1/3} .cmp div{white-space:pre-wrap;overflow-wrap:anywhere;border-radius:6px;padding:7px 9px;line-height:1.5} .cmp .was{background:#fef2f2} .cmp .now{background:#f0fdf4}
+  #dlg{position:fixed;inset:0;background:rgba(15,23,42,.55);display:none;align-items:center;justify-content:center;z-index:20}
+  #dlg .box{background:#fff;border-radius:12px;padding:20px 24px;width:min(720px,94vw);box-shadow:0 20px 50px rgba(0,0,0,.35)}
+  #dlg h2{margin:0 0 8px;font-size:19px} #dlg p{margin:0 0 10px;color:var(--muted);line-height:1.6}
+  #dlg textarea{width:100%;height:180px;border:1px solid #cbd5e1;border-radius:6px;padding:8px;font-family:Consolas,"Microsoft JhengHei",monospace;font-size:14px;white-space:pre}
+  #dlg ol{margin:0 0 12px;padding-left:22px;line-height:1.7} #dlg code{background:#f1f5f9;border-radius:4px;padding:0 5px}
+  #drop{border:2px dashed #cbd5e1;border-radius:10px;padding:26px 16px;text-align:center;line-height:2} #drop.over{border-color:var(--accent);background:#f5f3ff}
+  #dlg details{margin-top:12px} #dlg summary{cursor:pointer;color:var(--muted)} #dlg details p{margin-top:8px}
+  #dlgMsg.ok{color:#166534} #dlgMsg:not(:empty){margin-top:10px}
+  #dlgMsg{white-space:pre-line;color:var(--bad);max-height:150px;overflow:auto;line-height:1.6} .btns{display:flex;gap:8px;margin-top:10px}
+</style>
+</head>
+<body>
+<header>
+  <h1>檢查抽審資料</h1>
+  <label>費用年月 <select id="month"></select></label>
+  <label>醫師 <select id="doctor"></select></label>
+  <span id="count"></span>
+  <button id="reload" title="在 Cooper 改過病歷或補了附件之後按這個">重新讀取病歷</button>
+  <button id="importBtn">匯入抽審名單</button>
+  <button id="changesBtn" title="用這個工具改過病歷的患者，給助理更新電子病歷用">病歷更動清單</button>
+  <div id="mode" class="mode practice" style="display:none"><span id="modeText"></span><button id="modeBtn"></button></div>
+</header>
+<main>
+  <div id="list"></div>
+  <div id="viewer">
+    <div id="tabs"></div>
+    <div id="stage"><div id="stageMsg"></div><div id="filmInfo" style="display:none"></div></div>
+    <div id="tools">
+      <span>亮度</span><input type="range" id="bri" min="40" max="250" value="100">
+      <span>對比</span><input type="range" id="con" min="40" max="300" value="100">
+      <button id="inv">反白</button><button id="fit">還原</button><button id="gridBtn" style="display:none"></button>
+      <span style="color:#94a3b8">滾輪放大縮小、拖曳移動、↑ ↓ 換張、← → 換病人</span>
+    </div>
+    <div id="thumbs"></div>
+  </div>
+  <div id="chart"></div>
+</main>
+<div id="dlg"><div class="box">
+  <h2>匯入抽審名單</h2>
+  <ol>
+    <li>從健保署 VPN 下載那個月的抽審資料。</li>
+    <li>找檔名裡有 <code>.SMP.CSV</code> 或 <code>.SMP.TXT</code> 的檔案，兩個內容一樣，選一個就好。PDF 和 <code>HELP_PBC.TXT</code> 不用。</li>
+    <li>放到下面。壓縮檔不用解開，也可以把整個資料夾拖進來。</li>
+  </ol>
+  <div id="drop">把檔案拖到這裡，或<br><button id="pick" class="main">選擇檔案…</button><input type="file" id="file" accept=".csv,.txt,.zip" multiple hidden></div>
+  <details id="paste"><summary>沒有檔案，改用貼上</summary>
+    <p>從 Excel 把名單整塊複製，貼在下面。一行一筆，<b>流水號在最前面</b>，後面要有就醫日期或身分證號。</p>
+    <p><label>費用年月 <input type="text" id="impMonth" size="6" maxlength="5"></label></p>
+    <textarea id="impText" spellcheck="false" placeholder="流水號　身分證號　份數　姓名　出生日期　就醫日期　治療結束日　醫師"></textarea>
+    <div class="btns"><button id="impGo" class="main">匯入貼上的名單</button></div>
+  </details>
+  <div id="dlgMsg"></div>
+  <div class="btns"><button id="impForce" style="display:none"></button><button id="impCancel">取消</button></div>
+</div></div>
+<div id="cf"><div class="box">
+  <h2 id="cfTitle"></h2><div id="cfWho"></div><div id="cfBody"></div>
+  <div class="btns"><button id="cfGo" class="main"></button><button id="cfNo">回去再改</button></div>
+</div></div>
+<script>
+/*__SAMPLING_TOKEN__*/
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let cases = [], month = '', cur = null, images = null, tab = 'attached', pics = [], idx = 0, grid = false, live = false;
+let confirmed = {};    // case id -> when 「醫師確認」 was pressed, on any PC
+let edit = null;    // the line being corrected: { v, l, vals: { s, o, a, t, p, r } }
+const FIELDS = [['s', '主訴'], ['o', '檢查'], ['a', '診斷'], ['t', '處置'], ['p', '計畫'], ['r', '備註']];
+const view = { scale: 1, x: 0, y: 0, fitScale: 1, inv: false };
+
+async function api(path, params, body){
+  const url = path + (body ? '' : '?' + new URLSearchParams({ t: TOKEN, ...params }));
+  let res;
+  try { res = await fetch(url, body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Token': TOKEN }, body: JSON.stringify(body) } : {}); }
+  catch (e) { throw new Error('連不到本機程式（健保附件工具的視窗是不是關掉了？）'); }
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(d.error || ('錯誤 ' + res.status));
+  return d;
+}
+
+// ---- list ----
+async function start(want){
+  try {
+    const months = (await api('/api/months', {})).months || [];
+    $('month').innerHTML = months.map(m => `<option value="${m}">${m.slice(0, 3)} 年 ${+m.slice(3)} 月</option>`).join('');
+    if (!months.length) { cases = []; month = ''; cur = null; blank('還沒有匯入抽審名單。', '請按上面的「匯入抽審名單」。'); return; }
+    $('month').value = months.includes(want) ? want : months[0];
+    await load();
+  } catch (e) { blank(e.message, ''); }
+}
+function blank(a, b){ $('list').innerHTML = `<div class="empty">${esc(a)}<br>${esc(b)}</div>`; $('chart').innerHTML = ''; $('count').textContent = ''; $('doctor').innerHTML = ''; images = null; setTab('attached'); $('stageMsg').textContent = ''; }
+async function load(fresh){
+  const m = month = $('month').value, keep = fresh && cur ? cur.id : '';
+  $('list').innerHTML = '<div class="empty">讀取 Cooper 病歷中…（約 10 秒）</div>'; $('reload').disabled = true;
+  try {
+    const d = await api('/api/cases', { m, fresh: fresh ? 1 : 0 });
+    if (m !== month) return;
+    cases = d.cases; confirmed = d.confirmed; live = d.live; edit = null; setMode();
+    const docs = [...new Set(cases.map(c => c.doctor))], was = localStorage.getItem('sampling_doctor') || '';
+    $('doctor').innerHTML = `<option value="">全部醫師（${cases.length}）</option>` + docs.map(n => `<option value="${esc(n)}">${esc(n)}（${cases.filter(c => c.doctor === n).length}）</option>`).join('');
+    $('doctor').value = docs.includes(was) ? was : '';
+    drawList(); const l = mine(); if (l.length) select((l.find(c => c.id === keep) || l[0]).id);
+    if (!d.checked) {
+      const k = await api('/api/checks', { m });
+      if (m !== month) return;
+      for (const c of cases) c.warn = k.warn[c.id] || [];
+    }
+    checked = m; drawList(); if (!edit) drawChart();
+  } catch (e) { if (m === month) { if (cases.length && cur) { $('count').textContent = e.message; } else blank(e.message, ''); } }
+  finally { $('reload').disabled = false; }
+}
+let checked = '';
+function mine(){
+  const d = $('doctor').value, docs = [...new Set(cases.map(c => c.doctor))];
+  return cases.filter(c => !d || c.doctor === d).sort((a, b) => docs.indexOf(a.doctor) - docs.indexOf(b.doctor) || a.serial - b.serial);
+}
+function drawList(){
+  const l = mine(), all = new Set(cases.map(c => c.doctor)), left = n => cases.filter(c => (!n || c.doctor === n) && !confirmed[c.id]).length; let html = '', doc = null;
+  for (const o of $('doctor').options) { const n = left(o.value); o.textContent = `${o.value || '全部醫師'}（${n ? `還有 ${n} 筆沒確認` : '都確認了'}）`; }
+  if (!$('doctor').value && cases.length) html = left('') ? `<div id="todo"><b>還沒確認 ${left('')} 筆</b>${[...all].filter(left).map(n => `<div><span>${esc(n)}</span><span>${left(n)} 筆</span></div>`).join('')}</div>` : '<div id="todo" class="done"><b>全部都確認了</b></div>';
+  for (const c of l) {
+    if (c.doctor !== doc) { doc = c.doctor; const n = cases.filter(x => x.doctor === doc).length; html += `<h3>${esc(doc)} 醫師　已確認 ${n - left(doc)}／${n}</h3>`; }
+    html += `<button class="pt ${cur && cur.id === c.id ? 'cur' : ''}" data-id="${esc(c.id)}"><span class="sn">${c.serial}</span><span class="nm">${esc(c.name || c.pid)}</span>${c.warn.length ? `<span class="w" title="${esc(c.warn.join('\n'))}">⚠</span>` : ''}${confirmed[c.id] ? `<span class="ok" title="醫師確認 ${esc(confirmed[c.id])}">✔</span>` : ''}<span class="dt">${esc(c.to.slice(5))}</span></button>`;
+  }
+  $('list').innerHTML = html || '<div class="empty">沒有資料。</div>';
+  for (const b of $('list').querySelectorAll('.pt')) b.onclick = () => select(b.dataset.id);
+  const k = $('list').querySelector('.pt.cur'); if (k) k.scrollIntoView({ block: 'nearest' });
+  const w = l.filter(c => c.warn.length).length;
+  $('count').textContent = checked === month ? `${l.length} 筆` + (w ? `，${w} 筆有要留意的地方` : '') : `${l.length} 筆，檢查附件中…`;
+}
+function select(id){
+  if (cur && cur.id !== id && !leaveOk()) return;
+  edit = null;
+  cur = cases.find(c => c.id === id) || null; drawList(); drawChart(); $('chart').scrollTop = 0; if (cur) loadImages(cur);
+}
+function move(n){ const l = mine(), i = l.findIndex(c => cur && c.id === cur.id) + n; if (l[i]) select(l[i].id); }
+
+// ---- chart ----
+function drawChart(){
+  const c = cur; if (!c) { $('chart').innerHTML = ''; return; }
+  const l = mine(), i = l.indexOf(c);
+  $('chart').innerHTML = `
+    <div id="nav"><button id="prev" ${i > 0 ? '' : 'disabled'}>上一位 <kbd>←</kbd></button><button id="next" ${i < l.length - 1 ? '' : 'disabled'}>下一位 <kbd>→</kbd></button></div>
+    <div id="who">${esc(c.name)}<small>${esc(c.pid)}</small></div>
+    <div id="meta">流水號 ${c.serial}　${esc(c.sex)}　${c.age == null ? '' : c.age + ' 歲'}（${esc(c.birth.replace(/^0?(\d+)(\d\d)(\d\d)$/, '$1/$2/$3'))} 生）<br>${esc(c.from)}${c.to !== c.from ? ' ～ ' + esc(c.to) : ''}　${esc(c.doctor)} 醫師</div>
+    ${c.warn.length ? `<div class="note"><b>要留意</b><br>${c.warn.map(w => '・' + esc(w)).join('<br>')}</div>` : ''}
+    ${c.visits.map((v, vi) => `<section class="visit ${v.inCase ? '' : 'other'}">
+      <h2>${esc(v.date)}<small>${esc(v.doctor)} 醫師${v.exam ? '　診察費 ' + esc(v.exam) : ''}${v.inCase ? '' : '　同一療程，不在這件申報裡'}</small></h2>
+      ${v.sign ? `<div class="item dx">電子病歷已經送到待簽區（${esc(v.sign)}），這裡不能改，要改請在 Cooper 處理。</div>` : ''}
+      ${v.lines.map((x, li) => `<div class="item ${isEdit(vi, li) ? 'editing' : ''}">${v.sign || edit ? '' : `<button class="ed" data-v="${vi}" data-l="${li}">修改</button>`}<b class="c">${esc(x.codes.join(' ') || x.item)}</b> ${esc(x.name)} ${x.tooth ? `<span class="tooth">${esc(x.tooth)}</span>` : ''} ${esc(x.part)}
+        ${x.icd ? `<div class="dx">${esc(x.icd)} ${esc(x.icdName)}</div>` : ''}
+        ${isEdit(vi, li) ? editForm(x) : `<dl>${FIELDS.map(([k, n]) => x[k] ? `<dt>${n}</dt><dd>${esc(x[k])}</dd>` : '').join('')}</dl>`}
+        ${x.msg ? `<div class="msg">${esc(x.msg)}</div>` : ''}</div>`).join('')}
+      ${v.drugs.length ? `<div class="item"><b>處方</b>${v.drugs.map(d => `<div>${esc(d.name || d.code)}　<span class="dx">每次 ${esc(d.dose)}　${esc(d.freq)}　${esc(d.days)} 天</span></div>`).join('')}</div>` : ''}
+    </section>`).join('')}
+    <div id="confirm">${confirmed[c.id] ? `<b>✔ 醫師已確認（${esc(confirmed[c.id])}）</b><button id="cfmBtn">取消確認</button>` : '<button id="cfmBtn" class="main">醫師確認</button>'}</div>`;
+  $('cfmBtn').onclick = () => confirmCase(c);
+  $('prev').onclick = () => move(-1); $('next').onclick = () => move(1);
+  for (const b of $('chart').querySelectorAll('.ed')) b.onclick = () => startEdit(+b.dataset.v, +b.dataset.l);
+  if (edit) wireEdit();
+}
+
+// ---- 醫師確認 ----
+async function confirmCase(c){
+  const done = !confirmed[c.id];
+  if (done && edit) { alert('這一筆還在修改中，請先寫入或取消，再按「醫師確認」。'); return; }
+  $('cfmBtn').disabled = true;
+  try { const d = await api('/api/confirm', null, { month, id: c.id, done }); if (d.month === month) { confirmed = d.confirmed; drawList(); } } catch (e) { alert(e.message); }
+  if (!edit) { const y = $('chart').scrollTop; drawChart(); $('chart').scrollTop = y; } else $('cfmBtn').disabled = false;
+}
+// Another PC may have confirmed some meanwhile.
+window.addEventListener('focus', async () => {
+  if (!cases.length || $('reload').disabled) return;
+  const m = month; try { const d = await api('/api/confirmed', { m }); if (m !== month || JSON.stringify(d.confirmed) === JSON.stringify(confirmed)) return; confirmed = d.confirmed; drawList(); if (!edit) drawChart(); } catch (e) {}
+});
+
+// ---- correcting the chart ----
+const lineOf = () => cur.visits[edit.v].lines[edit.l];
+const isEdit = (v, l) => !!edit && edit.v === v && edit.l === l;
+const tidy = s => s.replace(/\r\n?/g, '\n').split('\n').map(x => x.trimEnd()).join('\n').trim();
+const changed = () => edit ? FIELDS.filter(([k]) => tidy(edit.vals[k]) !== tidy(lineOf()[k])) : [];
+function leaveOk(){ return !changed().length || confirm('這一筆有還沒寫入的修改，要放棄嗎？'); }
+function startEdit(v, l){
+  const x = cur.visits[v].lines[l]; x.msg = '';
+  edit = { v, l, vals: Object.fromEntries(FIELDS.map(([k]) => [k, x[k].replace(/\r\n?/g, '\n')])) }; drawChart();
+}
+function editForm(x){
+  return `<dl>${FIELDS.map(([k, n]) => `<dt>${n}</dt><dd><textarea data-k="${k}" spellcheck="false" rows="${Math.min(14, edit.vals[k].split('\n').reduce((s, t) => s + 1 + Math.floor(t.length / 46), 0))}">${esc(edit.vals[k])}</textarea></dd>`).join('')}</dl>
+    <div class="btns"><button id="edGo" class="main" disabled>${live ? '寫入 Cooper' : '練習寫入'}</button><button id="edNo">取消</button></div><div id="edMsg" class="msg err"></div>`;
+}
+function wireEdit(){
+  const mark = () => { const c = changed().map(f => f[0]); for (const t of $('chart').querySelectorAll('textarea')) t.classList.toggle('chg', c.includes(t.dataset.k)); $('edGo').disabled = !c.length; };
+  const grow = t => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; };
+  for (const t of $('chart').querySelectorAll('textarea')) { grow(t); t.oninput = () => { edit.vals[t.dataset.k] = t.value; grow(t); mark(); }; }
+  $('edNo').onclick = () => { if (leaveOk()) { edit = null; drawChart(); } };
+  $('edGo').onclick = askWrite; mark();
+}
+function askWrite(){
+  const x = lineOf(), v = cur.visits[edit.v];
+  $('cfTitle').textContent = live ? '確定要改 Cooper 裡的病歷嗎？' : '練習模式：不會改到 Cooper';
+  $('cfWho').textContent = `${cur.name}（${cur.pid}）　${v.date}　${x.codes.join(' ') || x.item} ${x.name} ${x.tooth}`;
+  $('cfBody').innerHTML = changed().map(([k, n]) => `<div class="cmp"><b>${n}</b><div class="was"><small>原本</small>\n${esc(tidy(x[k])) || '（空白）'}</div><div class="now"><small>改成</small>\n${esc(tidy(edit.vals[k])) || '（清空）'}</div></div>`).join('');
+  $('cfGo').textContent = live ? '確定寫入 Cooper' : '練習寫入'; $('cf').style.display = 'flex'; $('cfNo').focus();
+}
+$('cfNo').onclick = () => $('cf').style.display = 'none';
+$('cfGo').onclick = async () => {
+  const x = lineOf(), changes = {}; for (const [k] of changed()) changes[k] = { old: x[k], new: edit.vals[k] };
+  $('cfGo').disabled = $('cfNo').disabled = true; $('cfGo').textContent = '寫入中…';
+  try {
+    const d = await api('/api/write', null, { month, id: cur.id, ikey: x.ikey, live, changes });
+    Object.assign(x, d.texts); edit = null;
+    x.msg = d.live ? '✔ 已寫入 Cooper，也讀回來核對過了。' + '\n' + (d.note || '已記到「病歷更動清單」，助理會看到是哪位患者。') + (d.listed ? '\n電子病歷上傳清單裡，這次就診還是改之前的內容，要在 Cooper 重新產生並加簽。' : '') : '✔ 練習寫入完成，Cooper 裡的病歷沒有改。';
+    drawChart();
+  } catch (e) { $('edMsg').textContent = '沒有寫入：' + e.message; }
+  finally { $('cfGo').disabled = $('cfNo').disabled = false; $('cf').style.display = 'none'; }
+};
+window.addEventListener('beforeunload', e => { if (changed().length) e.preventDefault(); });
+function setMode(){
+  $('mode').style.display = ''; $('mode').className = 'mode ' + (live ? 'live' : 'practice');
+  $('modeText').textContent = live ? '正式模式：修改會寫進 Cooper 病歷' : '練習模式：不會寫進 Cooper';
+  $('modeBtn').textContent = live ? '改回練習模式' : '改成正式寫入'; $('modeBtn').title = '「填寫 finding」頁面也會一起切換';
+}
+$('modeBtn').onclick = async () => {
+  if (!leaveOk()) return;
+  if (!live && !confirm('改成正式模式之後，按「寫入 Cooper」會真的改 Cooper 裡的病歷（「填寫 finding」頁面也一樣）。\n\n要改成正式模式嗎？')) return;
+  try { await api('/api/mode', null, { live: !live }); edit = null; await load(); } catch (e) { alert(e.message); }
+};
+
+// ---- pictures ----
+async function loadImages(c){
+  images = null; setTab('attached'); $('stageMsg').textContent = '找 X 光片和附件中…';
+  try {
+    const d = await api('/api/images', { m: month, id: c.id });
+    if (cur !== c) return;
+    images = d; setTab(d.attached.length || !d.films.length ? 'attached' : 'films');
+  } catch (e) { if (cur === c) $('stageMsg').textContent = e.message; }
+}
+function setTab(name){
+  tab = name; const a = images ? images.attached : [], f = images ? images.films : [];
+  $('tabs').innerHTML = `<button data-t="attached" class="${tab === 'attached' ? 'on' : ''}">已附在 Cooper 的圖${images ? `（${a.length}）` : ''}</button><button data-t="films" class="${tab === 'films' ? 'on' : ''}">X 光系統的片子${images ? `（${f.length}）` : ''}</button>`;
+  for (const b of $('tabs').children) b.onclick = () => setTab(b.dataset.t);
+  pics = tab === 'attached'
+    ? a.map(x => ({ src: '/api/attached?' + new URLSearchParams({ t: TOKEN, m: month, id: cur.id, v: x.v, i: x.i }), cap: `${x.date}${x.tooth ? '　牙位 ' + x.tooth : ''}${x.inCase ? '' : '　（同療程的另一次就診）'}`, full: x.name }))
+    : f.map(x => ({ src: '/api/film?' + new URLSearchParams({ t: TOKEN, f: x.file }), cap: `${x.kind}　${x.date}${x.older ? '　不是就診當天拍的' : ''}`, full: x.source, older: x.older }));
+  idx = 0; grid = pics.length > 1;
+  $('thumbs').innerHTML = pics.map((p, i) => `<img data-i="${i}" src="${esc(p.src)}" title="${esc(p.cap)}">`).join('');
+  for (const t of $('thumbs').children) t.onclick = () => { idx = +t.dataset.i; grid = false; show(); };
+  show();
+  if (images && !pics.length) $('stageMsg').textContent = (tab === 'attached' ? 'Cooper 裡這件還沒有附任何圖。' : '找不到這件的 X 光片。') + (tab === 'films' && images.notes.length ? '\n' + images.notes.join('\n') : '');
+}
+function show(){
+  const stage = $('stage'); for (const o of stage.querySelectorAll('img,#grid')) o.remove();
+  const on = grid && pics.length > 1; stage.classList.toggle('grid', on);
+  for (const t of $('thumbs').children) t.classList.toggle('cur', on || +t.dataset.i === idx);
+  $('gridBtn').style.display = pics.length > 1 ? '' : 'none'; $('gridBtn').textContent = on ? '一次看一張' : '全部並排';
+  const p = pics[idx]; $('filmInfo').style.display = p ? 'block' : 'none'; if (!p) return;
+  $('stageMsg').textContent = '';
+  if (on) {
+    $('filmInfo').className = ''; $('filmInfo').textContent = `並排 ${pics.length} 張　點一張放大`;
+    const g = document.createElement('div'); g.id = 'grid';
+    g.innerHTML = pics.map((x, i) => `<div class="tile" data-i="${i}"><img draggable="false" src="${esc(x.src)}"><span class="cap ${x.older ? 'older' : ''}">${esc(x.cap)}</span></div>`).join('');
+    stage.appendChild(g); for (const t of g.children) t.onclick = () => { idx = +t.dataset.i; grid = false; show(); };
+    layoutGrid(); applyView(); return;
+  }
+  $('filmInfo').textContent = `${p.cap}　（${idx + 1}／${pics.length}，${p.full}）`; $('filmInfo').className = p.older ? 'older' : '';
+  const img = new Image(); img.draggable = false;
+  img.onload = () => { if (pics[idx] !== p || grid && pics.length > 1) return; for (const o of stage.querySelectorAll('img')) o.remove(); stage.appendChild(img); fitFilm(); };
+  img.onerror = () => { if (pics[idx] === p) $('stageMsg').textContent = '打不開這張圖：' + p.full; };
+  img.src = p.src;
+}
+function layoutGrid(){
+  const g = $('grid'); if (!g) return;
+  const n = g.children.length, s = $('stage').getBoundingClientRect(); let best = 1, size0 = 0;
+  for (let c = 1; c <= n; c++) { const r = Math.ceil(n / c), size = Math.min(s.width / c, (s.height - 42) / r * 1.3); if (size > size0) { size0 = size; best = c; } }
+  g.style.gridTemplateColumns = `repeat(${best}, 1fr)`; g.style.gridTemplateRows = `repeat(${Math.ceil(n / best)}, 1fr)`;
+}
+function applyView(){
+  const filter = `brightness(${$('bri').value}%) contrast(${$('con').value}%)` + (view.inv ? ' invert(1)' : '');
+  const g = $('grid'); if (g) { for (const i of g.querySelectorAll('img')) i.style.filter = filter; return; }
+  const img = $('stage').querySelector('img'); if (!img) return;
+  img.style.transform = `translate(-50%,-50%) translate(${view.x}px,${view.y}px) scale(${view.scale})`; img.style.filter = filter;
+}
+function fitFilm(){
+  if ($('grid')) { layoutGrid(); return; }
+  const img = $('stage').querySelector('img'); if (!img) return;
+  const s = $('stage').getBoundingClientRect();
+  view.fitScale = Math.min(s.width / img.naturalWidth, s.height / img.naturalHeight) * 0.98; view.scale = view.fitScale; view.x = view.y = 0; applyView();
+}
+$('gridBtn').onclick = () => { grid = !grid; show(); };
+$('stage').addEventListener('wheel', e => { e.preventDefault(); if ($('grid')) return; view.scale = Math.max(view.fitScale * 0.5, Math.min(view.fitScale * 12, view.scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15))); applyView(); }, { passive: false });
+let from = null;
+$('stage').addEventListener('mousedown', e => { if ($('grid')) return; from = { x: e.clientX - view.x, y: e.clientY - view.y }; $('stage').classList.add('drag'); e.preventDefault(); });
+window.addEventListener('mousemove', e => { if (!from) return; view.x = e.clientX - from.x; view.y = e.clientY - from.y; applyView(); });
+window.addEventListener('mouseup', () => { from = null; $('stage').classList.remove('drag'); });
+$('stage').addEventListener('dblclick', fitFilm);
+$('bri').oninput = applyView; $('con').oninput = applyView; $('bri').onchange = $('con').onchange = e => e.target.blur();    // or the arrow keys stay with the slider
+$('inv').onclick = () => { view.inv = !view.inv; applyView(); };
+$('fit').onclick = () => { $('bri').value = $('con').value = 100; view.inv = false; fitFilm(); applyView(); };
+window.addEventListener('resize', fitFilm);
+
+// ---- import ----
+function openImport(){ const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1); $('impMonth').value = `${d.getFullYear() - 1911}${String(d.getMonth() + 1).padStart(2, '0')}`; $('impText').value = ''; $('paste').open = false; $('impCancel').textContent = '取消'; say(''); $('dlg').style.display = 'flex'; }
+function say(t, ok){ $('dlgMsg').textContent = t; $('dlgMsg').className = ok ? 'ok' : ''; $('impForce').style.display = 'none'; }
+let lastImport = null;    // [path, body], sent again by 只匯入對得上的
+async function doImport(path, body, force){
+  lastImport = [path, body]; const btns = ['impGo', 'impForce', 'pick']; for (const b of btns) $(b).disabled = true; say('跟申報資料核對中…', true);
+  try {
+    const d = await api(path, null, { ...body, force });
+    if (d.saved) {
+      const diff = !d.had ? '' : d.added.length || d.removed.length ? `\n跟原本的 ${d.had} 筆比：` + [d.added.length ? `多了流水號 ${d.added.join('、')}` : '', d.removed.length ? `少了流水號 ${d.removed.join('、')}` : ''].filter(Boolean).join('；') : '\n跟原本匯入的一樣。';
+      say(`✔ 已匯入 ${d.month.slice(0, 3)} 年 ${+d.month.slice(3)} 月的抽審名單 ${d.found} 筆${d.problems.length ? `（有 ${d.problems.length} 筆對不上，沒有匯入）` : '，全部跟申報資料對得上'}。` + diff, true);
+      $('impCancel').textContent = '開始檢查'; cur = null; start(d.month); return;
+    }
+    say(`${+d.month.slice(3)} 月的名單還沒有匯入。名單 ${d.rows} 筆，對得上 ${d.found} 筆，有問題的：\n` + d.problems.join('\n'));
+    $('impForce').style.display = d.found ? '' : 'none'; $('impForce').textContent = `只匯入對得上的 ${d.found} 筆`;
+  } catch (e) { say(e.message); }
+  finally { for (const b of btns) $(b).disabled = false; }
+}
+// What was picked or dropped: the list is found among it, the rest is left alone.
+async function takeFiles(files){
+  const ok = files.filter(f => /\.(csv|txt|zip)$/i.test(f.name) && !/^HELP|\.pdf/i.test(f.name) && f.size < 1e6);
+  if (!ok.length) { say(files.length ? `這裡面沒有抽審名單：${files.slice(0, 5).map(f => f.name).join('、')}\n請選檔名裡有 .SMP.CSV 或 .SMP.TXT 的那一個。` : '沒有讀到檔案。'); return; }
+  const rank = f => /\.smp\.csv/i.test(f.name) ? 0 : /\.smp\.txt/i.test(f.name) ? 1 : 2, months = new Set(ok.map(f => (f.name.match(/-(1\d{4})-\d-/) || [])[1]).filter(Boolean));
+  if (months.size > 1) { say(`這裡面有 ${months.size} 個月的名單（${[...months].join('、')}），請一次放一個月。`); return; }
+  const f = ok.sort((a, b) => rank(a) - rank(b))[0];
+  const data = await new Promise((done, bad) => { const r = new FileReader(); r.onload = () => done(r.result.split(',')[1] || ''); r.onerror = () => bad(r.error); r.readAsDataURL(f); }).catch(() => null);
+  if (data === null) { say(`讀不到「${f.name}」，請再選一次。`); return; }
+  await doImport('/api/importfile', { name: f.name, data }, false);
+}
+async function filesIn(entry){    // a dropped folder, with the folders in it
+  if (entry.isFile) return new Promise(r => entry.file(f => r([f]), () => r([])));
+  const rd = entry.createReader(), all = [];
+  for (;;) { const part = await new Promise(r => rd.readEntries(r, () => r([]))); if (!part.length) break; for (const e of part) all.push(...await filesIn(e)); }
+  return all;
+}
+$('pick').onclick = () => $('file').click();
+$('file').onchange = () => { const l = [...$('file').files]; $('file').value = ''; if (l.length) takeFiles(l); };
+$('dlg').addEventListener('dragover', e => { e.preventDefault(); $('drop').classList.add('over'); });
+$('dlg').addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop').classList.remove('over'); });
+$('dlg').addEventListener('drop', async e => {
+  e.preventDefault(); $('drop').classList.remove('over'); if ($('pick').disabled) return;
+  const got = await Promise.all([...e.dataTransfer.items].map(i => i.webkitGetAsEntry()).filter(Boolean).map(filesIn)); takeFiles(got.flat());
+});
+$('changesBtn').onclick = () => window.open('/changes', '_blank');
+$('importBtn').onclick = () => { if (leaveOk()) { edit = null; if (cur) drawChart(); openImport(); } }; $('impCancel').onclick = () => $('dlg').style.display = 'none';
+$('impGo').onclick = () => doImport('/api/import', { month: $('impMonth').value, text: $('impText').value }, false); $('impForce').onclick = () => doImport(...lastImport, true); $('impText').oninput = () => $('impForce').style.display = 'none';
+
+window.addEventListener('keydown', e => {
+  if ($('dlg').style.display === 'flex') { if (e.key === 'Escape') $('dlg').style.display = 'none'; return; }
+  if ($('cf').style.display === 'flex') return;
+  if (e.ctrlKey || e.altKey || e.metaKey || /^(SELECT|INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
+  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); move(e.key === 'ArrowRight' ? 1 : -1); }
+  else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && pics.length > 1) { e.preventDefault(); if (grid) grid = false; else idx = (idx + (e.key === 'ArrowDown' ? 1 : -1) + pics.length) % pics.length; show(); }
+});
+$('month').onchange = () => { if (!leaveOk()) { $('month').value = month; return; } edit = null; $('month').blur(); cur = null; load(); };
+$('doctor').onchange = () => { if (!leaveOk()) { $('doctor').value = localStorage.getItem('sampling_doctor') || ''; return; } edit = null; localStorage.setItem('sampling_doctor', $('doctor').value); $('doctor').blur(); cur = null; drawList(); const l = mine(); if (l.length) select(l[0].id); };
+$('reload').onclick = () => { if (leaveOk()) { edit = null; load(true); } };
+start();
+</script>
+</body>
+</html>

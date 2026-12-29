@@ -23,7 +23,8 @@
 
 param(
     [switch]$Yes,       # skip the confirmation dialog (testing)
-    [switch]$ListOnly   # only say what would be done; nothing is downloaded or installed
+    [switch]$ListOnly,  # only say what would be done; nothing is downloaded or installed
+    [switch]$NoPrompt   # leave out the items that open a window for the person to fill in (implies no confirmation)
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -153,6 +154,7 @@ function Get-FfmpegSources {
 }
 
 $todo = @(Get-SetupReport | Where-Object { $_.Auto } | ForEach-Object { $_.Auto } | Select-Object -Unique)
+if ($NoPrompt) { $Yes = $true; $todo = @($todo | Where-Object { $_ -in 'ffmpeg', 'psqlodbc', 'vfpoledb', 'dimaxisdsn' }) }
 if ($todo.Count -eq 0) { Write-Host '沒有可以自動處理的項目。'; return }
 
 $lines = ($todo | ForEach-Object { '・' + $plan[$_] }) -join "`n"

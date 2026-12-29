@@ -117,6 +117,21 @@ namespace AttachmentTool
         Process fillProc;
         bool fillReady;
         const string FillUrl = "http://localhost:8790/";
+        // 「檢查抽審資料」 (sampling_server.ps1): the cases 健保署 drew, films and chart side by side; look only.
+        // 「病歷更動清單」 is a page of the same server: whose chart was changed, for the assistant.
+        readonly Button sampleButton = new Button();
+        readonly Button changesButton = new Button();
+        // 「重新產生上傳清單」 (make_list.ps1 -Remake): the days whose list is older than the chart.
+        readonly Button remakeButton = new Button();
+        Process sampleProc;
+        // Upload lists made before the chart was written (stale_list_check.ps1): counted on start and every half hour.
+        Process staleProc;
+        int staleCount;
+        string staleMonths = "";    // one line per visit month, with the date its claim is due
+        bool stalePrompted, stalePromptPending, promptOpen;
+        readonly System.Windows.Forms.Timer staleTimer = new System.Windows.Forms.Timer();
+        bool sampleReady;
+        const string SampleUrl = "http://localhost:8791/";
         readonly Label statusLabel = new Label();
         readonly Label hintLabel = new Label();
         readonly Panel statusStripe = new Panel();
@@ -199,7 +214,7 @@ namespace AttachmentTool
             listButton.Text = "逐日寫入上傳清單"; listButton.Size = new Size(164, 34); listButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             listButton.Location = new Point(780 - 164 - 18, 12);
             StyleButton(listButton, Color.White, Blue, Blue);
-            listButton.Click += delegate { OpenMakeList(); };
+            listButton.Click += delegate { OpenMakeList(false); };
             practiceBox.Text = "練習模式：整個流程照走，但不會真的寫入 Cooper"; practiceBox.AutoSize = true; practiceBox.ForeColor = Ink; practiceBox.Location = new Point(20, 84);
             startButton.Text = "開始找片，開啟審核頁面"; startButton.Size = new Size(236, 42); startButton.Location = new Point(18, 114);
             StyleButton(startButton, Blue, Color.White, Color.Empty);
@@ -239,15 +254,27 @@ namespace AttachmentTool
             Label f2 = new Label(); f2.Text = "到"; f2.AutoSize = true; f2.ForeColor = Ink; f2.Location = new Point(250, 48);
             findTo.Format = DateTimePickerFormat.Custom; findTo.CustomFormat = "yyyy/MM/dd"; findTo.Width = 130; findTo.Location = new Point(278, 44);
             findTo.MaxDate = DateTime.Today; findTo.Value = DateTime.Today;
-            findingButton.Text = "列出還沒填的"; findingButton.Size = new Size(150, 42); findingButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            findingButton.Location = new Point(780 - 150 - 18, 18);
+            findingButton.Text = "列出還沒填的"; findingButton.Size = new Size(140, 33); findingButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            findingButton.Location = new Point(780 - 140 - 18, 8);    // three buttons: above the date row, not beside it
             StyleButton(findingButton, Color.White, Color.FromArgb(124, 58, 237), Color.FromArgb(124, 58, 237));
             findingButton.Click += delegate { StartFindingCheck(); };
-            fillButton.Text = "填寫 finding"; fillButton.Size = new Size(150, 42); fillButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            fillButton.Location = new Point(findingButton.Left - 150 - 8, 18);
+            fillButton.Text = "填寫 finding"; fillButton.Size = new Size(140, 33); fillButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            fillButton.Location = new Point(findingButton.Left - 140 - 8, 8);
             StyleButton(fillButton, Color.FromArgb(124, 58, 237), Color.White, Color.Empty);
             fillButton.Click += delegate { StartFill(); };
-            findCard.Controls.AddRange(new Control[] { h3, f1, findFrom, f2, findTo, fillButton, findingButton });
+            sampleButton.Text = "檢查抽審資料"; sampleButton.Size = new Size(140, 33); sampleButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            sampleButton.Location = new Point(fillButton.Left - 140 - 8, 8);
+            StyleButton(sampleButton, Color.FromArgb(124, 58, 237), Color.White, Color.Empty);
+            sampleButton.Click += delegate { StartSample(""); };
+            changesButton.Text = "病歷更動清單"; changesButton.Size = new Size(140, 28); changesButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            changesButton.Location = new Point(findingButton.Left, 45);
+            StyleButton(changesButton, Color.White, Color.FromArgb(124, 58, 237), Color.FromArgb(124, 58, 237));
+            changesButton.Click += delegate { StartSample("changes"); };
+            remakeButton.Text = "重新產生上傳清單"; remakeButton.Size = new Size(168, 28); remakeButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            remakeButton.Location = new Point(changesButton.Left - 168 - 8, 45);
+            StyleButton(remakeButton, Color.White, Color.FromArgb(124, 58, 237), Color.FromArgb(124, 58, 237));
+            remakeButton.Click += delegate { OpenMakeList(true); };
+            findCard.Controls.AddRange(new Control[] { h3, f1, findFrom, f2, findTo, sampleButton, fillButton, findingButton, remakeButton, changesButton });
 
             // ---- status ----
             statusCard.Location = new Point(20, 454); statusCard.Size = new Size(780, 98);
@@ -291,7 +318,7 @@ namespace AttachmentTool
             FormClosing += OnClosing;
             ApplyArguments(Environment.GetCommandLineArgs());
             // Check this PC on every start (a few seconds), unless told to do something else.
-            Shown += delegate { if (proc == null && !skipAutoCheck) RunCheck(); if (!skipAutoCheck) StartUpdateCheck(); };
+            Shown += delegate { if (proc == null && !skipAutoCheck) RunCheck(); if (!skipAutoCheck) { StartUpdateCheck(); StartStaleCheck(); staleTimer.Interval = 30 * 60 * 1000; staleTimer.Tick += delegate { StartStaleCheck(); }; staleTimer.Start(); } };
         }
         bool skipAutoCheck;
 
@@ -485,6 +512,80 @@ namespace AttachmentTool
             fillButton.Text = "填寫 finding";
         }
 
+        // 檢查抽審資料: like 填寫 finding, started once, then the button reopens the page.
+        void StartSample(string page)
+        {
+            if (sampleProc != null) { if (sampleReady) OpenUrl(SampleUrl + page); return; }
+            if (!File.Exists(Path.Combine(baseDir, "sampling_server.ps1")) || !File.Exists(PowerShell32)) { ScriptsPresent(); return; }
+            sampleReady = false;
+            sampleButton.Text = "啟動中…";
+            AppendLog("=== 檢查抽審資料 ===");
+            try { sampleProc = LaunchSide("sampling_server.ps1", page == "" ? "" : "-Page " + page, OnSampleLine, OnSampleExited); }
+            catch (Exception ex) { sampleProc = null; sampleButton.Text = "檢查抽審資料"; MessageBox.Show("無法啟動：" + ex.Message, "健保附件工具"); }
+        }
+
+        void OnSampleLine(string line)
+        {
+            if (line.StartsWith("##stale")) { OnStaleLine(line); return; }
+            AppendLog("[抽審] " + line);
+            if (line.Contains("抽審檢視頁面已就緒")) { sampleReady = true; sampleButton.Text = "開啟抽審頁面"; }
+            else if (line.Contains("執行中斷：")) MessageBox.Show("抽審頁面沒有啟動：\n\n" + line.Replace("執行中斷：", ""), "健保附件工具", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+
+        void OnSampleExited(Process p)
+        {
+            if (p != sampleProc) return;
+            try { p.Dispose(); } catch { }
+            sampleProc = null; sampleReady = false;
+            sampleButton.Text = "檢查抽審資料";
+        }
+
+        // 2026-12-28, the clinic: 「可否自動檢查提醒助理需要重新產生上傳清單」. Reads Cooper only.
+        void StartStaleCheck()
+        {
+            if (staleProc != null || !File.Exists(Path.Combine(baseDir, "stale_list_check.ps1")) || !File.Exists(PowerShell32)) return;
+            try { staleProc = LaunchSide("stale_list_check.ps1", "", OnStaleLine, delegate(Process p) { try { p.Dispose(); } catch { } staleProc = null; }); }
+            catch { staleProc = null; }
+        }
+        void OnStaleLine(string line)
+        {
+            int n;
+            if (line.StartsWith("##stalemonths")) { staleMonths = StaleMonthText(line.Substring(13)); return; }
+            if (!line.StartsWith("##stale ")) { AppendLog("[上傳清單] " + line); return; }
+            if (!int.TryParse(line.Substring(8).Trim(), out n)) return;
+            staleCount = n;
+            changesButton.Text = n > 0 ? "要重新產生 " + n : "病歷更動清單";
+            StyleButton(changesButton, n > 0 ? Color.FromArgb(185, 28, 28) : Color.White, n > 0 ? Color.White : Color.FromArgb(124, 58, 237), n > 0 ? Color.Empty : Color.FromArgb(124, 58, 237));
+            tips.SetToolTip(changesButton, n > 0 ? "病歷更動清單：先產生上傳清單、之後才補寫病歷的有 " + n + " 次就診，要重新產生上傳清單" : "");
+            MaybePromptStale();
+        }
+        // "202612=22/8" -> 12 月：22 次就診（8 天），1/20 前要做完. The clinic's assistant (2026-12-28): last month's
+        // claim is sent before the 20th, and the charts can be changed until then.
+        static string StaleMonthText(string s)
+        {
+            StringBuilder b = new StringBuilder();
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(s, @"(\d{4})(\d\d)=(\d+)/(\d+)"))
+            {
+                int month = int.Parse(m.Groups[2].Value); DateTime due = new DateTime(int.Parse(m.Groups[1].Value), month, 20).AddMonths(1);
+                b.Append("・" + month + " 月：" + m.Groups[3].Value + " 次就診（" + m.Groups[4].Value + " 天），" + (DateTime.Today > due ? "申報期限 " + due.Month + "/20 已過，加簽送出前請先跟助理確認" : due.Month + "/20 申報前要做完") + "\n");
+            }
+            return b.ToString();
+        }
+        // Asked once a day on each PC, and not while something else is running or being asked.
+        void MaybePromptStale()
+        {
+            if (staleCount == 0 || stalePrompted) return;
+            if (proc != null || promptOpen) { stalePromptPending = true; return; }
+            string mark = Path.Combine(baseDir, "finding_reports\\stale_reminded.txt"), today = DateTime.Today.ToString("yyyyMMdd");
+            stalePrompted = true;
+            try { if (File.Exists(mark) && File.ReadAllText(mark).Trim() == today) return; Directory.CreateDirectory(Path.GetDirectoryName(mark)); File.WriteAllText(mark, today); } catch { }
+            promptOpen = true;
+            DialogResult a = MessageBox.Show(this, "有 " + staleCount + " 次就診，要重新產生上傳清單。\n" + staleMonths + "\n原因：上傳清單先產生了，醫師之後才補寫 finding 或修改病歷。病歷內容是新的，但上傳清單裡的病歷還是舊的。\n\n沒有重新產生就加簽送出，送出去的會是舊病歷。\n\n要現在打開「病歷更動清單」，看是哪些患者、改了什麼嗎？\n（重新產生：按主視窗的「重新產生上傳清單」）", "健保附件工具", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            promptOpen = false;
+            if (a == DialogResult.Yes) StartSample("changes");
+            if (updatePromptPending) { updatePromptPending = false; MaybePromptUpdate(); }
+        }
+
         void OnPerioExited(Process p)
         {
             if (p != perioProc) return;
@@ -648,10 +749,13 @@ namespace AttachmentTool
         void MaybePromptUpdate()
         {
             if (updateAvailable.Length == 0 || updatePrompted) return;
-            if (proc != null || (perioProc != null && !perioProc.HasExited)) { updatePromptPending = true; return; }
-            updatePrompted = true;
-            if (MessageBox.Show(this, "健保附件工具有新版本（" + updateAvailable + "）。\n\n要現在更新嗎？只換程式檔，這台電腦的設定、密碼和資料都不會動。\n\n（按「否」之後，也可以隨時按右上角的「有新版本」更新。）", "健保附件工具：有新版本", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+            if (proc != null || promptOpen || (perioProc != null && !perioProc.HasExited)) { updatePromptPending = true; return; }
+            updatePrompted = true; promptOpen = true;
+            DialogResult answer = MessageBox.Show(this, "健保附件工具有新版本（" + updateAvailable + "）。\n\n要現在更新嗎？只換程式檔，這台電腦的設定、密碼和資料都不會動。\n\n（按「否」之後，也可以隨時按右上角的「有新版本」更新。）", "健保附件工具：有新版本", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+            promptOpen = false;
+            if (answer == DialogResult.Yes)
                 RunUpdate(true);
+            else if (stalePromptPending) { stalePromptPending = false; MaybePromptStale(); }
         }
 
         void RunUpdate() { RunUpdate(false); }
@@ -746,22 +850,22 @@ namespace AttachmentTool
         }
 
         // Its own window; in 練習模式 it works on a copy.
-        void OpenMakeList()
+        void OpenMakeList(bool remake)
         {
             if (listProc != null && !listProc.HasExited) return;
             string script = Path.Combine(baseDir, "make_list.ps1");
             if (!File.Exists(script) || !File.Exists(PowerShell32)) { ScriptsPresent(); return; }
             ProcessStartInfo psi = new ProcessStartInfo();
             psi.FileName = PowerShell32;
-            psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -STA -File \"" + script + "\"" + (practiceBox.Checked ? " -Practice" : "");
+            psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -STA -File \"" + script + "\"" + (remake ? " -Remake" : "") + (practiceBox.Checked ? " -Practice" : "");
             psi.WorkingDirectory = baseDir; psi.UseShellExecute = false; psi.CreateNoWindow = true;
             try
             {
                 listProc = new Process(); listProc.StartInfo = psi; listProc.EnableRaisingEvents = true;
-                listProc.Exited += delegate { Post(delegate { listButton.Enabled = true; }); };
-                listProc.Start(); listButton.Enabled = false;
+                listProc.Exited += delegate { Post(delegate { listButton.Enabled = remakeButton.Enabled = true; if (remake) StartStaleCheck(); }); };
+                listProc.Start(); listButton.Enabled = remakeButton.Enabled = false;
             }
-            catch (Exception ex) { listProc = null; listButton.Enabled = true; MessageBox.Show("打不開逐日寫入上傳清單：" + ex.Message, "健保附件工具"); }
+            catch (Exception ex) { listProc = null; listButton.Enabled = remakeButton.Enabled = true; MessageBox.Show("打不開" + (remake ? "重新產生" : "逐日寫入") + "上傳清單：" + ex.Message, "健保附件工具"); }
         }
 
         void StartResume()
@@ -843,6 +947,7 @@ namespace AttachmentTool
             proc = null;
             SetRunning(false);
             if (updatePromptPending) { updatePromptPending = false; Post(delegate { MaybePromptUpdate(); }); }    // after this run's result is on screen
+            if (stalePromptPending) { stalePromptPending = false; Post(delegate { MaybePromptStale(); }); }
             if (stoppedByUser) return;
             if (wasInstall) { RunCheck(); return; }    // show where things stand now
             if (wasUpdate)
@@ -913,6 +1018,8 @@ namespace AttachmentTool
             KillTree(perioProc); perioProc = null;
             KillTree(findingProc); findingProc = null;
             KillTree(fillProc); fillProc = null;
+            KillTree(sampleProc); sampleProc = null;
+            staleTimer.Stop(); KillTree(staleProc); staleProc = null;
         }
     }
 }

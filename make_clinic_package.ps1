@@ -70,10 +70,10 @@ $json = $settings | ConvertTo-Json -Depth 10
 if ($json -match '(?i)"[^"]*(password|passwd|pwd|secret|api_?key|token)[^"]*"\s*:') { throw '設定檔裡有看起來像密碼或 API key 的欄位，沒有做成安裝包。' }
 
 # ---- files ----
-$files = @(Get-ChildItem -LiteralPath $root -File | Where-Object { $_.Extension -in '.ps1', '.md', '.ahk', '.cmd' -or $_.Name -in 'LICENSE', '.gitignore', 'installed_version.json', '健保附件工具.exe', 'finding_form.html', 'perio_form.html', 'review_tool_shell.html' })
+$files = @(Get-ChildItem -LiteralPath $root -File | Where-Object { $_.Extension -in '.ps1', '.md', '.ahk', '.cmd' -or $_.Name -in 'LICENSE', '.gitignore', 'installed_version.json', '健保附件工具.exe', 'finding_form.html', 'perio_form.html', 'review_tool_shell.html', 'sampling_view.html', 'chart_changes.html' })
 $files += @('docs', 'launcher', 'tools' | ForEach-Object { Get-ChildItem -LiteralPath (Join-Path $root $_) -Recurse -File -ErrorAction SilentlyContinue })
 $files = @($files | Where-Object { $_.FullName.Substring($root.Length + 1) -notmatch '^(docs\\work|tools\\installers)\\' -and $_.Name -notmatch '(\.csv|\.jpe?g|\.bmp|\.dcm|\.DBF|\.FPT|\.old|\.part|password.*\.txt|pgpass\.conf)$' -and $_.Name -notmatch '^待確認清單_' })
-foreach ($need in '健保附件工具.exe', 'site_config.ps1', 'run_attachment_review.ps1', 'install_clinic.ps1', '安裝健保附件工具.cmd', 'review_tool_shell.html') {
+foreach ($need in '健保附件工具.exe', 'site_config.ps1', 'sampling_view.html', 'chart_changes.html', 'run_attachment_review.ps1', 'install_clinic.ps1', '安裝健保附件工具.cmd', 'review_tool_shell.html') {
     if (-not ($files | Where-Object { $_.FullName -eq (Join-Path $root $need) })) { throw "少了 $need，沒有做成安裝包。" }
 }
 

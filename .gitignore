@@ -60,3 +60,7 @@ finding_reports/
 # Packages for this clinic's other PCs (make_clinic_package.ps1): they name its servers.
 安裝包/
 clinic_settings.json
+
+# 抽審名單 (sampling_data.ps1) when kept on this PC: chart numbers.
+sampling_lists/
+chart_changes/

@@ -6,7 +6,8 @@
 #   -Quiet       ask nothing, open no windows, install nothing (testing)
 #   -NoShortcut  no desktop shortcut
 
-param([switch]$Quiet, [switch]$NoShortcut)
+#   -NoAsk       install as usual but never stop to ask; what could not be opened is listed at the end
+param([switch]$Quiet, [switch]$NoShortcut, [switch]$NoAsk)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $root = $PSScriptRoot.TrimEnd('\')
@@ -47,7 +48,7 @@ $asked = @{}
 foreach ($x in $want) {
     $ok = $false; try { $ok = [IO.Directory]::Exists($x[1]) } catch {}
     $pc = $(if ($x[1] -like '\\*') { ($x[1] -split '\\')[2] } else { '' })
-    if (-not $ok -and $pc -and -not $Quiet -and -not $asked[$pc]) {
+    if (-not $ok -and $pc -and -not $Quiet -and -not $NoAsk -and -not $asked[$pc]) {
         $asked[$pc] = $true
         Write-Host "打不開$($x[0])：$($x[1])" -ForegroundColor Yellow
         Write-Host "現在幫你打開。請用在 $pc 那台有權限的帳號登入，並勾選「記住我的認證」。"
@@ -60,7 +61,13 @@ foreach ($x in $want) {
 
 Step '4. 缺少的元件'
 if ($Quiet) { & $ps32 -NoProfile -ExecutionPolicy Bypass -File "$root\install_prereqs.ps1" -ListOnly }
-else { Write-Host '請先在這台電腦打開酷博士，程式才找得到它的資料夾。'; [void](Read-Host '酷博士開好之後按 Enter'); & $ps32 -NoProfile -ExecutionPolicy Bypass -STA -File "$root\install_prereqs.ps1" }
+else {
+    # Only asks when Cooper's folder is not found by itself (it is, wherever Cooper was ever opened).
+    & $ps32 -NoProfile -ExecutionPolicy Bypass -Command ". '$($root.Replace("'", "''"))\site_config.ps1'; if (-not `$script:Site.CooperRoot) { exit 7 }"
+    if ($LASTEXITCODE -eq 7 -and $NoAsk) { Warn '找不到酷博士的資料夾。在這台電腦打開一次酷博士之後，程式就會自己找到' }
+    elseif ($LASTEXITCODE -eq 7) { Write-Host '找不到酷博士的資料夾。請先在這台電腦打開酷博士，程式才找得到。'; [void](Read-Host '酷博士開好之後按 Enter') }
+    & $ps32 -NoProfile -ExecutionPolicy Bypass -STA -File "$root\install_prereqs.ps1" $(if ($NoAsk) { '-NoPrompt' } else { '-Yes' })
+}
 
 Step '5. 桌面捷徑'
 if ($NoShortcut -or $Quiet) { Write-Host '（略過）' }
@@ -76,5 +83,8 @@ Step '6. 總檢查'
 
 Write-Host ''
 if ($todo.Count) { Write-Host '還有這些要注意：' -ForegroundColor Yellow; $todo | ForEach-Object { Write-Host "  - $_" }; Write-Host '處理好之後，可以再執行一次這個安裝。' }
-Write-Host 'API key 不會跟著安裝包走。這台電腦要用 AI 辨識的話，開啟程式後按「AI 設定」，自己輸入一次。'
+# This package never holds a key; a clinic's own installer may have saved one in this Windows account already.
+$hasKey = $false; try { . "$root\vision_providers.ps1"; $hasKey = Test-VisionReady } catch {}
+if ($hasKey) { Write-Host '[OK]   這台電腦已經有 AI 辨識的 API key' -ForegroundColor Green }
+else { Write-Host '這台電腦還沒有 API key。要用 AI 辨識的話，開啟程式後按「AI 設定」，自己輸入一次。' }
 Write-Host '第一次上傳請先傳一張，到酷博士確認看得到，再傳其他的。'
